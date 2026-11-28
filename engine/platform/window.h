@@ -33,6 +33,8 @@ public:
     int pixelWidth() const { return pixelWidth_; }
     int pixelHeight() const { return pixelHeight_; }
     bool minimized() const { return minimized_; }
+    // Drawable pixels per window point (1 at 100% display scale, 1.5 at 150%...).
+    float pixelDensity() const;
 
 private:
     SDL_Window* window_ = nullptr;

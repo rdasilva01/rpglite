@@ -38,6 +38,9 @@ public:
 
     bool mouseDown(MouseButton button) const;
     bool mousePressed(MouseButton button) const;
+    // Cursor position in window points (multiply by Window::pixelDensity() for pixels).
+    float mouseX() const { return mouseX_; }
+    float mouseY() const { return mouseY_; }
     float mouseDeltaX() const { return mouseDx_; }
     float mouseDeltaY() const { return mouseDy_; }
     float wheel() const { return wheel_; }
@@ -50,6 +53,8 @@ private:
 
     std::array<std::uint8_t, kKeyCount> keys_{};
     std::array<std::uint8_t, kButtonCount> buttons_{};
+    float mouseX_ = 0.0f;
+    float mouseY_ = 0.0f;
     float mouseDx_ = 0.0f;
     float mouseDy_ = 0.0f;
     float wheel_ = 0.0f;

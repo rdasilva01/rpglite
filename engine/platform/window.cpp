@@ -57,6 +57,11 @@ bool Window::create(const WindowDesc& desc) {
         destroy();
         return false;
     }
+#ifndef NDEBUG
+    if (!gl::enableDebugOutput()) {
+        logInfo("GL debug output not available");
+    }
+#endif
 
     if (!SDL_GL_SetSwapInterval(desc.vsync ? 1 : 0)) {
         logInfo("could not set vsync=%d: %s", desc.vsync ? 1 : 0, SDL_GetError());
@@ -104,6 +109,11 @@ void Window::handleEvent(const SDL_Event& event) {
 
 void Window::swapBuffers() {
     SDL_GL_SwapWindow(window_);
+}
+
+float Window::pixelDensity() const {
+    const float density = window_ ? SDL_GetWindowPixelDensity(window_) : 0.0f;
+    return density > 0.0f ? density : 1.0f;
 }
 
 void Window::setTitle(const char* title) {

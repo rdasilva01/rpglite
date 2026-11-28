@@ -43,10 +43,20 @@ endfunction()
 # --- Engine (static library, knows nothing about the game) --------------------
 add_library(engine STATIC
   engine/app/app.cpp
+  engine/core/file.cpp
   engine/core/fixed_timestep.cpp
   engine/core/log.cpp
   engine/gfx/gl.cpp
+  engine/gfx/mesh.cpp
+  engine/gfx/mesh_data.cpp
+  engine/gfx/shader.cpp
+  engine/gfx/texture_array.cpp
+  engine/math/noise.cpp
+  engine/proc/material_library.cpp
+  engine/proc/pattern.cpp
+  engine/proc/texture_recipe.cpp
   engine/platform/input.cpp
+  engine/platform/screenshot.cpp
   engine/platform/time.cpp
   engine/platform/window.cpp
 )
@@ -56,10 +66,14 @@ rpglite_target_defaults(engine)
 
 # --- Game ---------------------------------------------------------------------
 add_executable(rpglite
+  game/gallery.cpp
   game/main.cpp
+  game/materials.cpp
   game/rpg_app.cpp
 )
 target_link_libraries(rpglite PRIVATE engine)
+# Shaders and data/ are read from the source tree at runtime, so edits show up with F5 and no rebuild.
+target_compile_definitions(rpglite PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
 rpglite_target_defaults(rpglite)
 
 # --- Tests --------------------------------------------------------------------
@@ -78,6 +92,12 @@ if(RPGLITE_BUILD_TESTS)
   add_executable(rpglite_tests
     tests/test_main.cpp
     tests/core/fixed_timestep_test.cpp
+    tests/gfx/mesh_data_test.cpp
+    tests/math/math_test.cpp
+    tests/math/noise_test.cpp
+    tests/proc/material_library_test.cpp
+    tests/proc/pattern_test.cpp
+    tests/proc/texture_recipe_test.cpp
   )
   target_link_libraries(rpglite_tests PRIVATE engine doctest::doctest)
   rpglite_target_defaults(rpglite_tests)

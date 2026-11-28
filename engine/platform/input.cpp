@@ -57,6 +57,8 @@ void Input::handleEvent(const SDL_Event& event) {
             }
             break;
         case SDL_EVENT_MOUSE_MOTION:
+            mouseX_ = event.motion.x;
+            mouseY_ = event.motion.y;
             mouseDx_ += event.motion.xrel;
             mouseDy_ += event.motion.yrel;
             break;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace engine {
 
@@ -13,7 +14,8 @@ struct AppConfig {
     int height = 720;
     bool vsync = true;
     unsigned ticksPerSecond = 60;
-    std::uint64_t quitAfterFrames = 0;  // >0: exit after this many frames (smoke runs)
+    std::uint64_t quitAfterFrames = 0;      // >0: exit after this many frames (smoke runs)
+    const char* screenshotPath = nullptr;  // with quitAfterFrames: save the last frame as PNG here
 };
 
 struct AppContext {
@@ -21,6 +23,7 @@ struct AppContext {
     Input& input;
     double tickSeconds;          // length of one simulation tick
     bool quitRequested = false;  // the app sets this to exit at the end of the frame
+    std::string status;          // shown in the window title next to the frame stats
 };
 
 // The game implements this, and engine::run drives it.

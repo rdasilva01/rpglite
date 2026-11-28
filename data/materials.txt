@@ -1,0 +1,136 @@
+# rpglite materials: palettes and texture recipes.
+# Edit this file while the game runs and press F5 to rebake every texture.
+#
+# size <pixels>
+#     Tile size for every texture. Pattern sizes and spacings should divide it, or the
+#     tiles won't repeat seamlessly.
+#
+# palette <name> <color> <color> ...
+#     1 to 8 colors from game/palette.h, used as slots 0, 1, 2...
+#     Convention: 0 = base, 1 = shade, 2 = highlight, 3 = ink (usually Black).
+#     The Patterns view (Tab in game) shows every pattern on every palette.
+#
+# material <name> <palette>
+#     Followed by layers, applied top to bottom. Pixels start on slot 0.
+#     fill <slot>
+#     <pattern> [key=value ...] | <rule> <rule> ...
+#
+# Rules paint a slot where the pattern matches:
+#     all:N    every pixel
+#     ink:N    the pattern's marks (mortar, seams, edges, dots, stripes, blades...)
+#     gap:N    every pixel that isn't ink
+#     v<0.3:N  where the value is below 0.3. The value is random per brick, cell,
+#     v>0.7:N  plank, dot or stripe, or the noise value itself.
+#
+# Patterns and their parameters (defaults in brackets). Every pattern also takes seed=N.
+#     solid
+#     noise    scale=4 octaves=3 threshold=0.5  blotches; ink where value > threshold
+#     speckle  density=0.1                      single random pixels
+#     checker  size=4
+#     stripes  period=8 width=2 dir=h           dir: h v / \
+#     bricks   w=8 h=4 mortar=1                 ink = mortar
+#     planks   h=4 len=16 seam=1                boards with random joints; ink = seams
+#     dots     spacing=8 radius=2 jitter=0.5
+#     cells    count=4 edge=1                   cobbles (voronoi); ink = edges
+#     waves    length=16 spacing=8 amp=1.5      ink = wave lines
+#     scales   w=8 h=4                          shingles / fish scales; ink = arcs
+#     strokes  count=40 len=3 dir=v             short lines (blades, grain)
+#     border   width=1                          frame; value = distance from edge
+
+size 32
+
+# --- palettes:   base       shade     highlight    ink ---------------------------
+palette grass    Grass      Moss      Mint         Forest
+palette leaves   Moss       Forest    Grass        Black
+palette dirt     Dirt       Bark      Sand         Umber
+palette sand     Sand       Dirt      Butter       Bark
+palette stone    Stone      Slate     StoneLight   Black
+palette brick    Peach      Clay      PeachLight   Black
+palette wood     Bark       Umber     Dirt         Black
+palette roof     Pink       Rose      PinkLight    Black
+palette water    Sky        Blue      SkyLight     Cream
+palette crystal  Lavender   Violet    LavenderLight Black
+palette snow     Cream      StoneLight SkyLight    Stone
+palette ore      Stone      Slate     StoneLight   Black   Yellow   Butter
+
+# --- ground -------------------------------------------------------------------
+material grass grass
+  fill 0
+  noise scale=4 | v<0.35:1 v>0.7:2
+  strokes count=48 len=3 | ink:2
+  strokes count=24 len=2 seed=7 | ink:1
+
+material dirt dirt
+  fill 0
+  noise scale=4 octaves=2 | v<0.4:1 v>0.75:2
+  speckle density=0.05 | ink:1
+  dots spacing=16 radius=1.5 jitter=1 | ink:3
+
+material sand sand
+  fill 0
+  waves length=32 spacing=8 amp=1.5 | ink:1
+  speckle density=0.05 | ink:2
+
+material snow snow
+  fill 0
+  noise scale=4 | v<0.3:1 v>0.75:2
+  speckle density=0.03 | ink:2
+
+material water water
+  fill 0
+  noise scale=2 | v<0.35:1
+  waves length=16 spacing=8 amp=1 | ink:3
+
+material cobble stone
+  fill 0
+  cells count=4 edge=1.5 | v<0.3:1 v>0.75:2 ink:3
+
+# --- building -----------------------------------------------------------------
+material brick brick
+  fill 0
+  bricks w=8 h=4 mortar=1 | v<0.35:1 v>0.75:2 ink:3
+
+material stone_wall stone
+  fill 0
+  bricks w=16 h=8 mortar=1 | v<0.3:1 v>0.7:2
+  speckle density=0.04 | ink:1
+  bricks w=16 h=8 mortar=1 | ink:3
+
+material planks wood
+  fill 0
+  planks h=8 len=32 seam=1 | v<0.35:1 v>0.7:2 ink:3
+
+material roof roof
+  fill 0
+  scales w=8 h=4 | v<0.3:1 v>0.75:2 ink:3
+
+material crate wood
+  fill 0
+  planks h=8 len=32 seam=1 | v<0.35:1 ink:3
+  border width=3 | ink:2
+  border width=1 | ink:3
+
+# --- nature -------------------------------------------------------------------
+material bark wood
+  fill 0
+  stripes period=4 width=1 dir=v | ink:1
+  strokes count=16 len=6 dir=v | ink:3
+
+material leaves leaves
+  fill 0
+  dots spacing=8 radius=3 jitter=1 | ink:2
+  speckle density=0.08 | ink:1
+  dots spacing=8 radius=1 jitter=1 seed=5 | ink:3
+
+# --- special ------------------------------------------------------------------
+material crystal crystal
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  stripes period=16 width=1 dir=\ | ink:1
+  border width=1 | ink:3
+
+material gold_ore ore
+  fill 0
+  cells count=4 edge=1.5 | v<0.3:1 v>0.75:2 ink:3
+  dots spacing=8 radius=1 jitter=1 | ink:4
+  dots spacing=16 radius=1 jitter=1 seed=3 | ink:5
