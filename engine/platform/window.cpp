@@ -1,0 +1,113 @@
+#include "engine/platform/window.h"
+
+#include <SDL3/SDL.h>
+#define SDL_MAIN_HANDLED  // only declare SDL_SetMainReady; don't replace main()
+#include <SDL3/SDL_main.h>
+
+#include "engine/core/log.h"
+#include "engine/gfx/gl.h"
+
+namespace engine {
+namespace {
+
+gl::ProcAddress loadGlProc(const char* name) {
+    return reinterpret_cast<gl::ProcAddress>(SDL_GL_GetProcAddress(name));
+}
+
+}  // namespace
+
+Window::~Window() {
+    destroy();
+}
+
+bool Window::create(const WindowDesc& desc) {
+    // The game uses a plain main() and never includes SDL_main.h.
+    SDL_SetMainReady();
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        logError("SDL_Init failed: %s", SDL_GetError());
+        return false;
+    }
+    sdlStarted_ = true;
+
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+#ifndef NDEBUG
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
+#endif
+
+    window_ = SDL_CreateWindow(desc.title, desc.width, desc.height,
+                               SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!window_) {
+        logError("SDL_CreateWindow failed: %s", SDL_GetError());
+        destroy();
+        return false;
+    }
+
+    context_ = SDL_GL_CreateContext(window_);  // also makes it current
+    if (!context_) {
+        logError("OpenGL 3.3 core context creation failed: %s", SDL_GetError());
+        destroy();
+        return false;
+    }
+
+    if (!gl::load(&loadGlProc)) {
+        destroy();
+        return false;
+    }
+
+    if (!SDL_GL_SetSwapInterval(desc.vsync ? 1 : 0)) {
+        logInfo("could not set vsync=%d: %s", desc.vsync ? 1 : 0, SDL_GetError());
+    }
+
+    SDL_GetWindowSizeInPixels(window_, &pixelWidth_, &pixelHeight_);
+    logInfo("OpenGL %s | %s", reinterpret_cast<const char*>(gl::GetString(gl::VERSION)),
+            reinterpret_cast<const char*>(gl::GetString(gl::RENDERER)));
+    return true;
+}
+
+void Window::destroy() {
+    if (context_) {
+        SDL_GL_DestroyContext(context_);
+        context_ = nullptr;
+    }
+    if (window_) {
+        SDL_DestroyWindow(window_);
+        window_ = nullptr;
+    }
+    if (sdlStarted_) {
+        SDL_Quit();
+        sdlStarted_ = false;
+    }
+}
+
+void Window::handleEvent(const SDL_Event& event) {
+    switch (event.type) {
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            pixelWidth_ = event.window.data1;
+            pixelHeight_ = event.window.data2;
+            break;
+        case SDL_EVENT_WINDOW_MINIMIZED:
+            minimized_ = true;
+            break;
+        case SDL_EVENT_WINDOW_RESTORED:
+        case SDL_EVENT_WINDOW_MAXIMIZED:
+        case SDL_EVENT_WINDOW_SHOWN:
+            minimized_ = false;
+            break;
+        default:
+            break;
+    }
+}
+
+void Window::swapBuffers() {
+    SDL_GL_SwapWindow(window_);
+}
+
+void Window::setTitle(const char* title) {
+    SDL_SetWindowTitle(window_, title);
+}
+
+}  // namespace engine

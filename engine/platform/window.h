@@ -1,0 +1,46 @@
+#pragma once
+
+struct SDL_Window;
+struct SDL_GLContextState;
+union SDL_Event;
+
+namespace engine {
+
+struct WindowDesc {
+    const char* title = "rpglite";
+    int width = 1280;
+    int height = 720;
+    bool vsync = true;
+};
+
+// The OS window and its OpenGL 3.3 core context, with GL functions loaded.
+// There is only one per process, and it also owns SDL startup and shutdown.
+class Window {
+public:
+    Window() = default;
+    ~Window();
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+
+    bool create(const WindowDesc& desc);  // logs the reason and returns false on failure
+    void destroy();
+
+    void handleEvent(const SDL_Event& event);
+    void swapBuffers();
+    void setTitle(const char* title);
+
+    // Drawable size in pixels. On high-DPI screens this can differ from the requested size.
+    int pixelWidth() const { return pixelWidth_; }
+    int pixelHeight() const { return pixelHeight_; }
+    bool minimized() const { return minimized_; }
+
+private:
+    SDL_Window* window_ = nullptr;
+    SDL_GLContextState* context_ = nullptr;
+    int pixelWidth_ = 0;
+    int pixelHeight_ = 0;
+    bool minimized_ = false;
+    bool sdlStarted_ = false;
+};
+
+}  // namespace engine
