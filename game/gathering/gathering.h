@@ -70,6 +70,10 @@ struct GatherXp {
     std::string skill;
     float xp = 0.0f;
 };
+struct GatherDone {
+    std::string resource;  // its id in data/resources.txt
+    std::string skill;     // the skill it trains
+};
 struct GatherMessage {
     engine::Vec3 position;
     std::string text;
@@ -82,6 +86,7 @@ struct GatherEvents {
     std::vector<ItemStack> picked;        // straight into the inventory (picked by hand)
     std::vector<GatherXp> xp;
     std::vector<GatherMessage> messages;  // floating text: "Needs Mining 12"
+    std::vector<GatherDone> gathered;     // resources gathered this tick (the Guide hears of them)
     float hitstop = 0.0f;                 // freeze the swing this long (PlayerCombat::impact)
     float shake = 0.0f;                   // camera shake to add, 0..1
     void clear() { *this = {}; }

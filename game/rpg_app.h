@@ -33,6 +33,7 @@
 #include "game/gathering/gathering.h"
 #include "game/gathering/gathering_view.h"
 #include "game/gathering/resources.h"
+#include "game/guide/journal.h"
 #include "game/items/inventory.h"
 #include "game/items/items.h"
 #include "game/lighting.h"
@@ -159,7 +160,17 @@ public:
     bool playing() const { return cursorCaptured_ && !windowOpen(); }
     // A window is open (inventory, chest, crafting, trade, skills, forging): the cursor is
     // free, camera and player stop.
-    bool windowOpen() const { return screen_.isOpen() || skillsScreen_.isOpen() || forgeScreen_.isOpen(); }
+    bool windowOpen() const {
+        return screen_.isOpen() || skillsScreen_.isOpen() || forgeScreen_.isOpen() || journal_.open();
+    }
+    // The Guide and the character editor (game/guide/journal.cpp): the pause menu's Guide and
+    // Character buttons open them (until then J and L do); either pauses the world while open.
+    // The Guide opens on `entry` if given. guideUnread: something unlocked isn't read yet (the
+    // Guide button's dot). noteGuide: an event for the Guide's unlocks (game/guide/guide.h).
+    void openGuide(std::string_view entry = {});
+    void openCharacterEditor();
+    bool guideUnread() const;
+    void noteGuide(const GuideEvent& event, bool quiet = false);
 
 private:
     bool loadShaders();
@@ -248,6 +259,15 @@ private:
     void reloadGame();  // F9: back to the last save
     void tickSaves(engine::AppContext& ctx);
     void saveOnExit(const engine::AppContext& ctx);
+
+    // The Guide and the character editor (game/guide/journal.cpp).
+    bool loadGuide();
+    bool tickJournal(engine::AppContext& ctx);  // true: one of them is open and the world is paused
+    void watchGuide();                          // what changed since the last tick, told to the Guide
+    void closeJournal();
+    void restoreGuide(const GuideState& state);
+    void drawJournal(engine::AppContext& ctx, engine::UiBatch& batch, const ui::Canvas& canvas);
+    void renderEditorPreview(engine::AppContext& ctx);
 
     // Start options (game/start_options.cpp): the setup the command line asks for, and the
     // drivers that keep acting while the game runs.
@@ -421,6 +441,9 @@ private:
     SkyState sky_;                 // as of the last tick
     AmbientLife ambient_;
     float timeSpeed_ = 1.0f;       // F4 held: the clock runs fast
+
+    // The Guide and the character editor.
+    Journal journal_;
 
     // The command line (start_options.h), and its drivers' counters.
     RpgOptions options_;

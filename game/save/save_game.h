@@ -13,6 +13,7 @@
 #include "engine/math/vec.h"
 #include "game/character/appearance.h"
 #include "game/creatures/creatures.h"
+#include "game/guide/guide.h"
 #include "game/items/inventory.h"
 #include "game/save/save_format.h"
 #include "game/trade/trade.h"
@@ -80,6 +81,8 @@ struct SaveGame {
     TradeState trade;
     // Forging ([forging]): the tricks discovered and techniques read in books.
     std::set<std::string> forgingKnown;
+    // The Guide ([guide]): the entries unlocked (read or not), and counted conditions' progress.
+    GuideState guide;
 };
 
 // One section of the file: its name, and how to write it and read one of its lines (false:

@@ -478,8 +478,28 @@ bool readForging(SaveLine& l, SaveGame& g) {
     return true;
 }
 
+// --- [guide] ------------------------------------------------------------------------------------
+
+void writeGuide(const SaveGame& g, SaveWriter& w) {
+    for (const auto& [id, read] : g.guide.entries) w.line("entry").word(id).flag(read);  // std::map: sorted
+    for (const auto& [key, n] : g.guide.counts) w.line("count").word(key).i(n);
+}
+
+bool readGuide(SaveLine& l, SaveGame& g) {
+    if (l.key() == "entry") {
+        std::string id = l.text();
+        const bool read = l.flag();
+        if (!id.empty()) g.guide.entries[std::move(id)] = read;  // unknown ids are kept
+    } else if (l.key() == "count") {
+        std::string key = l.text();
+        const int n = l.i32();
+        if (!key.empty() && n > 0) g.guide.counts[std::move(key)] = n;
+    }
+    return true;
+}
+
 // The sections in file order. New ones go anywhere (readers don't care about the order).
-constexpr std::array<SaveSectionDef, 13> kSections = {{
+constexpr std::array<SaveSectionDef, 14> kSections = {{
     {"game", writeGame, readGame},
     {"clock", writeClock, readClock},
     {"player", writePlayer, readPlayer},
@@ -493,6 +513,7 @@ constexpr std::array<SaveSectionDef, 13> kSections = {{
     {"wallet", writeWallet, readWallet},
     {"vendors", writeVendors, readVendors},
     {"forging", writeForging, readForging},
+    {"guide", writeGuide, readGuide},
 }};
 
 }  // namespace
