@@ -12,6 +12,10 @@ struct WindowDesc {
     int width = 1280;
     int height = 720;
     bool vsync = true;
+    // A window for scripted runs (screenshots, tests): it never takes the keyboard focus or
+    // the real mouse. It opens without activating, ignores the real mouse (Input keeps the
+    // position the run sets), and mouse warps and relative mode only move that virtual mouse.
+    bool background = false;
 };
 
 // The OS window and its OpenGL 3.3 core context, with GL functions loaded.
@@ -31,8 +35,12 @@ public:
     void setTitle(const char* title);
     // Hides the cursor and keeps reporting mouse motion at the screen edges (mouse look).
     void setRelativeMouseMode(bool enabled);
-    // Moves the cursor to (x, y) in window points (Input::mouseX/Y units).
+    // Moves the cursor to (x, y) in window points (Input::mouseX/Y units). A background
+    // window only records it for takeVirtualWarp.
     void warpMouse(float x, float y);
+    bool background() const { return background_; }
+    // A background window's last warp, once (engine::run hands it to Input).
+    bool takeVirtualWarp(float& x, float& y);
     // Replaces the system mouse cursor with an image: `rgba` holds width x height pixels, 4
     // bytes each (row 0 at the top), the hot spot at (hotX, hotY). Returns false (and keeps
     // the current cursor) if the system refuses it.
@@ -56,6 +64,9 @@ private:
     int pixelHeight_ = 0;
     bool minimized_ = false;
     bool sdlStarted_ = false;
+    bool background_ = false;
+    bool warpPending_ = false;
+    float warpX_ = 0.0f, warpY_ = 0.0f;
 };
 
 }  // namespace engine

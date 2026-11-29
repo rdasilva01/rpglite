@@ -53,6 +53,8 @@ public:
     // down). Its yaw and spin are picked from its id, so runs are repeatable. Returns the id.
     std::uint32_t spawn(std::string_view item, int count, engine::Vec3 position, engine::Vec3 velocity,
                         int quality = 0);
+    // The same for a whole stack: its quality and a forged piece's shape stay with it.
+    std::uint32_t spawn(const ItemStack& stack, engine::Vec3 position, engine::Vec3 velocity);
 
     // One fixed tick for every item still moving. maxStack (may be empty: no merging)
     // gives the most of an item one stack holds, for merging.
@@ -92,6 +94,12 @@ engine::MeshData extrudeIcon(const IconPixels& icon, float size, float thickness
 // props may be null (icons only). Rigid: no wind sway.
 engine::MeshData groundItemModel(const ItemDef& item, const PropModels* props);
 
+// Whether a stack on the ground is drawn as its forged weapon model (a forged piece of a
+// class whose models take its shape: CombatView::collectGround) instead of here.
+bool forgedOnGround(const ItemStack& stack, const ItemDef* def);
+// Where a ground item lies (its model's frame), blended between ticks.
+engine::Mat4 groundItemPose(const GroundItem& item, float alpha);
+
 // GPU models for every item, and drawing.
 class GroundItemModels {
 public:
@@ -99,7 +107,7 @@ public:
     void build(const ItemDb& db, const PropModels& props);
     // With the lit shader bound (modelLocation = its uModel): every item within
     // maxDistance of `eye`, blended between ticks by alpha. A stack of 2+ shows two
-    // copies, 5+ three.
+    // copies, 5+ three. Forged pieces aren't drawn here (forgedOnGround).
     void draw(GLint modelLocation, const GroundItems& items, float alpha, engine::Vec3 eye, float maxDistance) const;
     // One item's model held up at `at` (world), facing along `yaw`, at `scale` of its size on
     // the ground: food in the hand while eating.
@@ -113,6 +121,7 @@ private:
     const Model& model(const std::string& item) const;
 
     std::unordered_map<std::string, Model> models_;
+    const ItemDb* db_ = nullptr;
     Model unknown_;
 };
 

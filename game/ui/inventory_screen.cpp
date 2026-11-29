@@ -8,6 +8,7 @@
 #include "engine/ui/font.h"
 #include "game/items/items.h"
 #include "game/skills/skills.h"
+#include "game/ui/forged_silhouette.h"
 #include "game/trade/values.h"
 
 namespace rpg {
@@ -210,7 +211,11 @@ void InventoryScreen::openChest(std::uint64_t chestId, std::string title) {
 void InventoryScreen::close(PlayerInventory& inventory, const Items& items, std::vector<ItemStack>& drops) {
     if (!held_.empty()) {
         const int left = inventory.add(items.db(), held_);
-        if (left > 0) drops.push_back({held_.item, left, held_.quality});
+        if (left > 0) {
+            ItemStack rest = held_;
+            rest.count = left;
+            drops.push_back(std::move(rest));
+        }
         held_.clear();
     }
     mode_ = Mode::Closed;
@@ -277,7 +282,7 @@ void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std:
             const ItemStack* stack = slotStack(view, ctx);
             if (!stack || stack->empty()) return;
             if (view.group == Group::Stock) {
-                trade = {TradeRequest::Kind::Buy, stack->item, -1, input.shiftDown(), stack->quality};
+                trade = {TradeRequest::Kind::Buy, stack->item, -1, input.shiftDown(), stack->quality, stack->shape};
             } else {
                 trade = {TradeRequest::Kind::Sell, stack->item, playerSlot(view), input.shiftDown(), stack->quality};
             }
@@ -326,7 +331,9 @@ void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std:
         drops.push_back(held_);
         held_.clear();
     } else {
-        drops.push_back({held_.item, 1, held_.quality});
+        ItemStack one = held_;
+        one.count = 1;
+        drops.push_back(std::move(one));
         if (--held_.count <= 0) held_.clear();
     }
 }
@@ -409,7 +416,7 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
 
     // Tooltip for the hovered item.
     const ItemStack* hoveredStack = hovered ? slotStack(*hovered, ctx) : nullptr;
-    if (held_.empty() && hoveredStack && !hoveredStack->empty()) drawTooltip(batch, ctx, layout, *hovered, *hoveredStack);
+    if (held_.empty() && hoveredStack && !hoveredStack->empty()) drawTooltip(batch, ctx, *hovered, *hoveredStack);
 
     // The held stack follows the mouse, on top of everything.
     if (!held_.empty()) {
@@ -468,7 +475,7 @@ void InventoryScreen::drawTrade(engine::UiBatch& batch, const Context& ctx, cons
     batch.text(layout.footer.right() - batch.textWidth(right, s) - u, layout.footer.y, right, s, rgba(Pal::Slate));
 }
 
-void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, const Layout& layout, const SlotView& hovered,
+void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, const SlotView& hovered,
                                   const ItemStack& stack) const {
     const ui::Canvas& canvas = ctx.canvas;
     const int s = canvas.scale;
@@ -488,6 +495,7 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
     struct Extra {
         std::string text;
         Pal color;
+        bool silhouette = false;  // the forged shape's picture goes under this line
     };
     std::vector<Extra> extras;
     // A forged piece's quality and what it does: "Fine: damage +8%, worth x1.5".
@@ -535,8 +543,12 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
     if (def && !def->teaches.empty()) {
         extras.insert(extras.begin(), {"RMB in hand: read it", Pal::Violet});
     }
-    // The details (held Shift): what it really does with this quality and the player's skill.
+    // The details (held Shift): what it really does with this quality and the player's skill,
+    // and a forged piece's shape as the anvil left it.
     std::vector<Extra> details;
+    const ui::Silhouette silhouette = ctx.shift ? ui::silhouetteOf(stack.shape) : ui::Silhouette{};
+    const engine::Vec2 silhouetteBox = ui::silhouetteBox(canvas, silhouette);
+    if (!silhouette.empty()) details.push_back({"Forged shape:", Pal::Slate, true});
     if (def) {
         const auto num = [](float v) {
             char text[24];
@@ -600,35 +612,17 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
     w = std::max(w, batch.textWidth(qualityLine, s));
     for (const std::string& line : lines) w = std::max(w, batch.textWidth(line, s));
     for (const Extra& e : extras) w = std::max(w, batch.textWidth(e.text, s));
+    if (!silhouette.empty()) w = std::max(w, silhouetteBox.x);
     const float lineH = u * static_cast<float>(batch.font().lineHeight);
+    const float pictureH = silhouette.empty() ? 0.0f : silhouetteBox.y + u * 2;
     const float h = u * 8 + lineH * (qualityLine.empty() ? 2.0f : 3.0f) +
                     (lines.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(lines.size())) +
-                    (extras.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(extras.size()));
-    // Beside the window holding the slot (right, else left), level with the slot, so it
-    // never hides other slots; above the window if neither side has room.
-    const float boxW = w + u * 12;
-    const auto screenW = static_cast<float>(canvas.pixelWidth), screenH = static_cast<float>(canvas.pixelHeight);
-    UiRect panel = hovered.rect;
-    for (const PanelView& p : layout.panels) {
-        if (p.rect.contains(hovered.rect.x, hovered.rect.y)) panel = p.rect;
-    }
-    float y = hovered.rect.y - u * 2;
-    const auto fits = [&](float x) {
-        if (x < u * 2 || x + boxW > screenW - u * 2) return false;
-        const UiRect box{x, y, boxW, h};
-        return std::none_of(layout.panels.begin(), layout.panels.end(), [&](const PanelView& p) {
-            return box.x < p.rect.right() && p.rect.x < box.right() && box.y < p.rect.bottom() && p.rect.y < box.bottom();
-        });
-    };
-    float x = panel.right() + u * 4;
-    if (!fits(x)) x = panel.x - u * 4 - boxW;
-    if (!fits(x)) {
-        x = std::min(hovered.rect.x, screenW - boxW - u * 2);
-        y = panel.y - h - u * 4;
-    }
-    x = std::round(std::max(x, 0.0f) / u) * u;
-    y = std::round(std::clamp(y, u * 2, std::max(u * 2, screenH - h - u * 2)) / u) * u;
-    ui::drawPanel(batch, canvas, {x, y, boxW, h}, Pal::PeachLight);
+                    (extras.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(extras.size())) + pictureH;
+    // At the mouse, up and left of the cursor's tip, following it (flipped where the screen
+    // ends): the space up and right of the pointer stays clear.
+    const UiRect box = ui::tooltipRect(canvas, ctx.mouse, w + u * 12, h);
+    const float x = box.x, y = box.y, boxW = box.w;
+    ui::drawPanel(batch, canvas, box, Pal::PeachLight);
     if (stack.quality != 0) {  // a forged piece: the tooltip framed in its quality's color
         batch.border({x + u, y + u, boxW - 2 * u, h - 2 * u}, u, rgba(quality.color));
     }
@@ -650,6 +644,11 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
     for (const Extra& e : extras) {
         batch.text(x + u * 6, ty, e.text, s, rgba(e.color));
         ty += lineH;
+        if (e.silhouette) {
+            const ItemDef* item = db.find(stack.item);
+            ui::drawSilhouette(batch, canvas, silhouette, ui::metalTones(item ? item->look.metal : std::string()), x + u * 6, ty);
+            ty += pictureH;
+        }
     }
 }
 

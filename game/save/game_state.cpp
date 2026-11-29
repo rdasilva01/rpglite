@@ -22,9 +22,18 @@ double msSince(std::uint64_t startNs) {
 }
 
 // A stack that falls from `at` and settles where it lands.
-GroundItem fallingItem(const std::string& item, int count, Vec3 at, int quality = 0) {
+GroundItem fallingItem(const std::string& item, int count, Vec3 at) {
     GroundItem g;
-    g.stack = {item, count, quality};
+    g.stack = {item, count};
+    g.position = at;
+    return g;
+}
+
+// The same for some of a stack, keeping its quality and a forged piece's shape.
+GroundItem fallingItem(const ItemStack& stack, int count, Vec3 at) {
+    GroundItem g;
+    g.stack = stack;
+    g.stack.count = count;
     g.position = at;
     return g;
 }
@@ -141,7 +150,7 @@ void RpgApp::captureGame(SaveGame& out) const {
     if (const ItemStack& held = screen_.held(); !held.empty()) {
         const int left = out.inventory.add(items_.db(), held);
         if (left > 0) {
-            out.groundItems.push_back(fallingItem(held.item, left, p.position + Vec3{0.0f, 0.5f, 0.0f}, held.quality));
+            out.groundItems.push_back(fallingItem(held, left, p.position + Vec3{0.0f, 0.5f, 0.0f}));
         }
     }
     for (const GatherDrop& d : gathering_.pendingDrops()) out.groundItems.push_back(fallingItem(d.item, d.count, d.position));

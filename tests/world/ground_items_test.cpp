@@ -198,3 +198,33 @@ TEST_CASE("ground items: only stacks of the same quality merge; the quality stay
         if (g.stack.quality == kMaxQuality) CHECK(g.stack.count == 1);
     }
 }
+
+TEST_CASE("ground items: a forged piece keeps its shape; other shapes don't merge with it") {
+    ForgedShape a;
+    a.length = 30;
+    a.thick.fill(64);
+    a.center.fill(112);
+    ForgedShape b = a;
+    b.thick[0] = 20;
+    GroundItems items;
+    items.spawn(ItemStack{"coin", 2, 1, a}, {0.0f, 2.5f, 0.0f}, {});
+    items.spawn(ItemStack{"coin", 2, 1, b}, {0.1f, 2.7f, 0.0f}, {});  // another shape: stays apart
+    items.spawn(ItemStack{"coin", 1, 1, a}, {0.0f, 2.9f, 0.1f}, {});  // ...but meets its own
+    run(items, flat, 200);
+    REQUIRE(items.size() == 2);
+    for (const GroundItem& g : items.items()) {
+        CHECK(g.stack.quality == 1);
+        if (g.stack.shape == a) CHECK(g.stack.count == 3);
+        if (g.stack.shape == b) CHECK(g.stack.count == 2);
+    }
+    // Forged weapons are drawn as their weapon model; anything else as before.
+    ItemDef sword;
+    sword.id = "sword";
+    sword.weapon = WeaponClass::Sword;
+    ItemDef bow = sword;
+    bow.weapon = WeaponClass::Bow;
+    CHECK(forgedOnGround(ItemStack{"sword", 1, 1, a}, &sword));
+    CHECK_FALSE(forgedOnGround(ItemStack{"sword", 1, 1}, &sword));
+    CHECK_FALSE(forgedOnGround(ItemStack{"bow", 1, 1, a}, &bow));
+    CHECK_FALSE(forgedOnGround(ItemStack{"sword", 1, 1, a}, nullptr));
+}

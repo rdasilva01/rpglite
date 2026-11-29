@@ -235,3 +235,82 @@ TEST_CASE("inventory: stacks only merge with the same quality; every rule keeps 
     CHECK(c.remove("ingot", 30) == 3 + 2 + 10);
     CHECK(c.empty());
 }
+
+TEST_CASE("inventory: forged pieces of different shapes never merge; every rule keeps the shape") {
+    ItemDb db = testDb();
+    ItemDef ingot;
+    ingot.id = "ingot";
+    ingot.maxStack = 10;
+    db.add(ingot);
+    ForgedShape a;
+    a.length = 30;
+    a.thick.fill(64);
+    a.center.fill(112);
+    ForgedShape b = a;
+    b.thick[5] = 80;  // one column a cell thicker
+    const ItemStack pieceA{"ingot", 1, 1, a}, pieceB{"ingot", 1, 1, b}, plain{"ingot", 1, 1};
+    CHECK(pieceA.sameKind(pieceA));
+    CHECK_FALSE(pieceA.sameKind(pieceB));
+    CHECK_FALSE(pieceA.sameKind(plain));
+    CHECK(plain.sameKind("ingot", 1));
+    CHECK_FALSE(pieceA.sameKind("ingot", 1));
+    CHECK(pieceA.sameKind("ingot", 1, a));
+
+    Container c(4);
+    CHECK(c.add(db, pieceA) == 0);
+    CHECK(c.add(db, pieceB) == 0);
+    CHECK(c.add(db, pieceA) == 0);  // tops up its own shape only
+    CHECK(c.add(db, plain) == 0);
+    CHECK(c[0].count == 2);
+    CHECK(c[0].shape == a);
+    CHECK(c[1].count == 1);
+    CHECK(c[1].shape == b);
+    CHECK(c[2].shape.empty());
+    CHECK(c.count("ingot", 1) == 4);                  // counts ignore the shape
+    CHECK(c.room(db, pieceA) == 8 + 10);              // its own stack and the empty slot
+    CHECK(c.room(db, "ingot", 1, 0, -1) == 9 + 10);  // the plain stack and the empty slot
+
+    // Clicks: another shape swaps instead of merging; half a stack keeps its shape.
+    ItemStack cursor = pieceB;
+    leftClickSlot(cursor, c[0], db);
+    CHECK(c[0].shape == b);
+    CHECK(cursor.shape == a);
+    CHECK(cursor.count == 2);
+    ItemStack half;
+    rightClickSlot(half, cursor, db);
+    CHECK(half.shape == a);
+    CHECK(half.count == 1);
+    rightClickSlot(half, c[3], db);  // put one down in the empty slot
+    CHECK(c[3].shape == a);
+    CHECK(half.empty());
+    CHECK(half.shape.empty());  // a cleared stack forgets it
+    // A shift-click carries it across.
+    Container chest(2);
+    CHECK(quickMove(c[3], chest, db) == 1);
+    CHECK(chest[0].shape == a);
+}
+
+TEST_CASE("forged shapes: one hex word, read back exactly; anything else is no shape") {
+    ForgedShape s;
+    s.length = 38;
+    for (int k = 0; k < kShapeColumns; ++k) {
+        s.thick[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(16 + 7 * k);
+        s.center[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(112 + (k % 3));
+        s.edge[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(k * 11);
+    }
+    const std::string text = encodeShape(s);
+    CHECK(text.size() == 2 * (2 + 3 * kShapeColumns));
+    CHECK(text.find_first_not_of("0123456789abcdef") == std::string::npos);
+    REQUIRE(decodeShape(text).has_value());
+    CHECK(*decodeShape(text) == s);
+    CHECK(encodeShape(ForgedShape{}).empty());
+    CHECK_FALSE(decodeShape("").has_value());
+    CHECK_FALSE(decodeShape(text.substr(1)).has_value());            // cut short
+    CHECK_FALSE(decodeShape("02" + text.substr(2)).has_value());     // another version
+    CHECK_FALSE(decodeShape(text.substr(0, 10) + "zz" + text.substr(12)).has_value());
+    // Samples: column middles exactly, linear between, level past the ends.
+    CHECK(s.at((0.5f + 3.0f) / kShapeColumns).thick == doctest::Approx(s.thickness(3)));
+    CHECK(s.at((1.0f + 3.0f) / kShapeColumns).thick == doctest::Approx(0.5f * (s.thickness(3) + s.thickness(4))));
+    CHECK(s.at(0.0f).thick == doctest::Approx(s.thickness(0)));
+    CHECK(s.at(1.0f).thick == doctest::Approx(s.thickness(kShapeColumns - 1)));
+}

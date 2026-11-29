@@ -251,4 +251,32 @@ float shapeFit(const ForgeProfile& piece, const ForgeProfile& target, int* shift
     return best;
 }
 
+ForgedShape forgedShape(const ForgeProfile& p) {
+    ForgedShape out;
+    const int f = p.first(), l = p.last();
+    if (f < 0) return out;
+    const int length = l - f + 1;
+    out.length = static_cast<std::uint8_t>(length);
+    const float width = static_cast<float>(length) / static_cast<float>(kShapeColumns);
+    const auto byte = [](float v) { return static_cast<std::uint8_t>(std::clamp(std::lround(v), 0L, 255L)); };
+    for (int k = 0; k < kShapeColumns; ++k) {
+        const float a = static_cast<float>(f) + width * static_cast<float>(k), b = a + width;
+        float metal = 0.0f, center = 0.0f, edge = 0.0f;
+        for (int j = std::max(f, static_cast<int>(std::floor(a))); j <= l && static_cast<float>(j) < b; ++j) {
+            const float overlap = std::min(b, static_cast<float>(j + 1)) - std::max(a, static_cast<float>(j));
+            if (overlap <= 0.0f) continue;
+            const auto c = static_cast<std::size_t>(j);
+            const float m = p.thick[c] * overlap;
+            metal += m;
+            center += m * p.center[c];
+            edge += m * p.edge[c];
+        }
+        const auto o = static_cast<std::size_t>(k);
+        out.thick[o] = byte(metal / width * kShapeUnit);
+        out.center[o] = byte((metal > 1e-6f ? center / metal : static_cast<float>(kForgeRows) * 0.5f) * kShapeUnit);
+        out.edge[o] = byte((metal > 1e-6f ? std::clamp(edge / metal, 0.0f, 1.0f) : 0.0f) * 255.0f);
+    }
+    return out;
+}
+
 }  // namespace rpg

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,6 +18,8 @@
 #include "game/combat/weapon_models.h"
 #include "game/combat/weapons.h"
 #include "game/creatures/creatures.h"
+#include "game/forging/forge_data.h"
+#include "game/forging/forge_piece.h"
 #include "game/items/items.h"
 #include "game/player/player_controller.h"
 #include "game/player/vitals.h"
@@ -1112,4 +1116,144 @@ TEST_CASE("weapon models: every class builds, flat-shaded with a smooth outline 
         CHECK(engine::length(v.position) < std::sqrt(3.0f));
     }
     CHECK_FALSE(buildArrowModel({}).vertices.empty());
+}
+
+namespace {
+
+// A mesh as solids: its triangles joined into parts through corners at the same place.
+// Closed: every edge is walked once each way (no holes, one winding); each part's signed
+// volume is positive when its faces point out.
+struct SolidCheck {
+    bool closed = true;
+    int parts = 0;
+    float smallestVolume = 1e9f;
+};
+SolidCheck checkSolid(const engine::MeshData& m) {
+    std::map<std::array<long long, 3>, int> weld;
+    std::vector<int> id(m.vertices.size());
+    for (std::size_t i = 0; i < m.vertices.size(); ++i) {
+        const Vec3 p = m.vertices[i].position;
+        const std::array<long long, 3> key = {std::llround(p.x * 1e4f), std::llround(p.y * 1e4f), std::llround(p.z * 1e4f)};
+        id[i] = weld.emplace(key, static_cast<int>(weld.size())).first->second;
+    }
+    std::vector<int> parent(weld.size());
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto root = [&](int v) {
+        while (parent[static_cast<std::size_t>(v)] != v) v = parent[static_cast<std::size_t>(v)] = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(v)])];
+        return v;
+    };
+    std::map<std::pair<int, int>, int> edges;
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const int c[3] = {id[m.indices[t]], id[m.indices[t + 1]], id[m.indices[t + 2]]};
+        for (int k = 0; k < 3; ++k) {
+            const int a = c[k], b = c[(k + 1) % 3];
+            if (a == b) continue;
+            ++edges[{a, b}];
+            parent[static_cast<std::size_t>(root(a))] = root(b);
+        }
+    }
+    SolidCheck out;
+    for (const auto& [edge, n] : edges) {
+        const auto back = edges.find({edge.second, edge.first});
+        if (back == edges.end() || back->second != n) out.closed = false;
+    }
+    std::map<int, float> volume;
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const Vec3 a = m.vertices[m.indices[t]].position, b = m.vertices[m.indices[t + 1]].position,
+                   c = m.vertices[m.indices[t + 2]].position;
+        volume[root(id[m.indices[t]])] += engine::dot(a, engine::cross(b, c)) / 6.0f;
+    }
+    out.parts = static_cast<int>(volume.size());
+    for (const auto& [part, v] : volume) out.smallestVolume = std::min(out.smallestVolume, v);
+    return out;
+}
+
+// The model's corners below a height (scaled model space), sorted: the grip and what's
+// fitted around it.
+std::vector<std::array<float, 3>> cornersBelow(const engine::MeshData& m, float y) {
+    std::vector<std::array<float, 3>> out;
+    for (const engine::LitVertex& v : m.vertices) {
+        if (v.position.y < y) out.push_back({v.position.x, v.position.y, v.position.z});
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+ForgedShape scaledShape(ForgedShape s, float thick, int length) {
+    for (std::uint8_t& t : s.thick) t = static_cast<std::uint8_t>(std::clamp(std::lround(t * thick), 0L, 255L));
+    s.length = static_cast<std::uint8_t>(length);
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("weapon models: a forged piece's part comes from its shape; the grip stays at the origin") {
+    const std::optional<std::string> text = engine::readTextFile(RPGLITE_ASSET_DIR "/data/forging.txt");
+    REQUIRE(text);
+    ForgeDb db;
+    std::vector<std::string> errors;
+    REQUIRE(ForgeDb::parse(*text, db, errors));
+    // Where each class's forged part starts (scaled model space): what's below is the grip.
+    const std::map<WeaponClass, float> gripBelow = {{WeaponClass::Sword, 0.12f},  {WeaponClass::Dagger, 0.08f},
+                                                    {WeaponClass::Spear, 1.0f},   {WeaponClass::Axe, 0.36f},
+                                                    {WeaponClass::Hammer, 0.36f}, {WeaponClass::Pickaxe, 0.36f}};
+    for (const ForgeClass& c : db.classes()) {
+        CAPTURE(c.name);
+        REQUIRE(forgedModel(c.weapon));
+        const ItemDef item = weaponItem(c.weapon, 1.0f);
+        const WeaponModelData designed = buildWeaponModel(item, {});
+        const ForgedShape target = forgedShape(c.target);
+        const auto along = [&](const WeaponModelData& m) {  // how far the forged part reaches
+            const bool blade = c.weapon == WeaponClass::Sword || c.weapon == WeaponClass::Dagger || c.weapon == WeaponClass::Spear;
+            float reach = 0.0f;
+            for (const engine::LitVertex& v : m.flat.vertices) reach = std::max(reach, blade ? v.position.y : -v.position.z);
+            return reach;
+        };
+        float lastReach = 0.0f;
+        for (const ForgedShape& shape : {target, scaledShape(target, 1.6f, target.length), scaledShape(target, 0.6f, 48),
+                                         scaledShape(target, 1.0f, 6)}) {
+            const WeaponModelData forged = buildWeaponModel(item, {}, shape);
+            REQUIRE_FALSE(forged.flat.vertices.empty());
+            // The grip and its fittings are the designed model's, so held poses still fit.
+            CHECK(cornersBelow(forged.flat, gripBelow.at(c.weapon)) == cornersBelow(designed.flat, gripBelow.at(c.weapon)));
+            // Every part a closed solid, faces out.
+            const SolidCheck solid = checkSolid(forged.flat);
+            CHECK(solid.closed);
+            CHECK(solid.smallestVolume > 0.0f);
+            // The outline shell and the bone, as for any weapon.
+            CHECK(forged.mesh.vertices.size() > forged.flat.vertices.size());
+            for (const engine::SkinnedVertex& v : forged.mesh.vertices) CHECK(v.bone == 0);
+            // Its length within 0.75-1.3 of the design's, however long it was forged.
+            const float reach = along(forged), design = along(designed);
+            CHECK(reach > 0.7f * design);
+            CHECK(reach < 1.4f * design);
+            // The trail runs along the forged part, out to its end.
+            CHECK(engine::length(forged.trailTip - forged.trailBase) > 0.02f);
+            lastReach = reach;
+        }
+        // Forged from its own target, it's about the designed part's size.
+        CHECK(along(buildWeaponModel(item, {}, target)) == doctest::Approx(along(designed)).epsilon(0.12));
+        CHECK(lastReach < along(buildWeaponModel(item, {}, scaledShape(target, 0.6f, 48))));  // short pieces are shorter
+        // Laid on the ground: resting on y = 0, centered.
+        const engine::Mat4 lying = weaponLyingDown(c.weapon, designed.flat);
+        Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        for (const engine::LitVertex& v : designed.flat.vertices) {
+            const Vec3 p = engine::transformPoint(lying, v.position);
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        CHECK(lo.y == doctest::Approx(0.0f).epsilon(1e-4));
+        CHECK(lo.x + hi.x == doctest::Approx(0.0f).epsilon(1e-4));
+        CHECK(lo.z + hi.z == doctest::Approx(0.0f).epsilon(1e-4));
+        CHECK(hi.y < 0.25f);  // lying flat, not standing up
+    }
+    // Bows and staffs aren't forged: a shape doesn't change them.
+    ForgedShape any;
+    any.length = 20;
+    any.thick.fill(64);
+    for (const WeaponClass w : {WeaponClass::Bow, WeaponClass::Staff}) {
+        CHECK_FALSE(forgedModel(w));
+        CHECK(buildWeaponModel(weaponItem(w, 1.0f), {}, any).flat.vertices.size() ==
+              buildWeaponModel(weaponItem(w, 1.0f), {}).flat.vertices.size());
+    }
 }

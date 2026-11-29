@@ -26,16 +26,26 @@ int countIn(const std::map<std::string, int>& map, std::string_view item) {
 
 }  // namespace
 
-std::string stockKey(std::string_view item, int quality) {
+std::string stockKey(std::string_view item, int quality, const ForgedShape& shape) {
+    if (!shape.empty()) return std::string(item) + "@" + std::to_string(quality) + "#" + encodeShape(shape);
     if (quality == 0) return std::string(item);
     return std::string(item) + "@" + std::to_string(quality);
 }
 
+std::string stockKey(const ItemStack& stack) {
+    return stockKey(stack.item, stack.quality, stack.shape);
+}
+
 ItemStack stockEntry(std::string_view key, int count) {
+    ForgedShape shape;
+    if (const std::size_t hash = key.rfind('#'); hash != std::string_view::npos) {
+        shape = decodeShape(key.substr(hash + 1)).value_or(ForgedShape{});
+        key = key.substr(0, hash);
+    }
     const std::size_t at = key.rfind('@');
-    if (at == std::string_view::npos) return {std::string(key), count, 0};
+    if (at == std::string_view::npos) return {std::string(key), count, 0, shape};
     const std::optional<int> quality = engine::parseInt(key.substr(at + 1));
-    return {std::string(key.substr(0, at)), count, quality ? clampQuality(*quality) : 0};
+    return {std::string(key.substr(0, at)), count, quality ? clampQuality(*quality) : 0, shape};
 }
 
 std::int64_t tradeDay(double totalHours) {
@@ -105,10 +115,10 @@ std::vector<ItemStack> TradeDesk::stock() const {
     return out;
 }
 
-int TradeDesk::stockOf(std::string_view item, int quality) const {
-    const std::string key = stockKey(item, quality);
+int TradeDesk::stockOf(std::string_view item, int quality, const ForgedShape& shape) const {
+    const std::string key = stockKey(item, quality, shape);
     int n = countIn(state_->sold, key) - countIn(state_->bought, key);
-    if (quality == 0) {
+    if (quality == 0 && shape.empty()) {
         for (const ItemStack& s : dayStock_) {
             if (s.item == item) n += s.count;
         }
@@ -144,14 +154,16 @@ int TradeDesk::purse() const {
     return std::max(0, shop_->purseAt(where_) + state_->coins);
 }
 
-TradeResult TradeDesk::buy(std::string_view item, int count, int& wallet, Container& inventory, int quality) {
+TradeResult TradeDesk::buy(std::string_view item, int count, int& wallet, Container& inventory, int quality,
+                           const ForgedShape& shape) {
     TradeResult r;
     r.item = std::string(item);
     r.quality = quality;
-    const int have = stockOf(item, quality);
+    const ItemStack kind{r.item, 1, quality, shape};
+    const int have = stockOf(item, quality, shape);
     const int price = buyPrice(item, quality);
     const int affordable = std::max(wallet, 0) / price;
-    const int room = inventory.room(*items_, item, quality, 0, -1);
+    const int room = inventory.room(*items_, kind, 0, -1);
     // Whatever runs out first says why it stopped there.
     int n = std::max(count, 0);
     const auto limit = [&](int most, TradeBlock why) {
@@ -164,9 +176,11 @@ TradeResult TradeDesk::buy(std::string_view item, int count, int& wallet, Contai
     limit(affordable, TradeBlock::NoCoins);
     limit(room, TradeBlock::NoRoom);
     if (n <= 0) return r;
-    inventory.add(*items_, ItemStack{r.item, n, quality});
+    ItemStack bought = kind;
+    bought.count = n;
+    inventory.add(*items_, bought);
     wallet -= n * price;
-    state_->bought[stockKey(item, quality)] += n;
+    state_->bought[stockKey(kind)] += n;
     state_->coins += n * price;
     r.count = n;
     r.coins = n * price;
@@ -198,7 +212,7 @@ TradeResult TradeDesk::sell(ItemStack& slot, bool many, int& wallet) {
     while (n > 1 && sellTotal(slot.item, n - 1, q) == sellTotal(slot.item, n, q)) --n;
     const int coins = sellTotal(slot.item, n, q);
     wallet = std::min(kMaxCoins, wallet + coins);
-    state_->sold[stockKey(r.item, q)] += n;
+    state_->sold[stockKey(slot)] += n;  // a forged piece with its shape: they sell on that piece
     state_->coins -= coins;
     slot.count -= n;
     if (slot.count <= 0) slot.clear();

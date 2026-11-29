@@ -5,6 +5,8 @@
 
 #include "engine/gfx/texture_array.h"
 #include "engine/ui/ui_batch.h"
+#include "game/ui/forged_silhouette.h"
+#include "game/ui/ui_style.h"
 
 using namespace engine;
 
@@ -182,4 +184,82 @@ TEST_CASE("ui: outlined text draws the outline in 8 directions under the text") 
     CHECK(last.color.r == 255);
     CHECK(batch.vertices()[0].color.r == 0);
     CHECK(batch.draws().size() == 1);
+}
+
+
+TEST_CASE("tooltips: up and left of the cursor's tip, flipped where the screen ends, on the UI grid") {
+    const rpg::ui::Canvas canvas{3, 1600, 900};
+    const float u = 3.0f, gap = u * rpg::ui::kTooltipGap;
+    const float w = 120.0f * u, h = 50.0f * u;
+    // In the middle: its bottom-right corner just up and left of the tip.
+    engine::UiRect r = rpg::ui::tooltipRect(canvas, {800.0f, 450.0f}, w, h);
+    CHECK(r.right() <= 800.0f - gap);
+    CHECK(r.right() > 800.0f - gap - u);
+    CHECK(r.bottom() <= 450.0f - gap);
+    CHECK(r.bottom() > 450.0f - gap - u);
+    CHECK(r.w == w);
+    CHECK(r.h == h);
+    // It follows the mouse, snapped to whole UI pixels.
+    r = rpg::ui::tooltipRect(canvas, {801.4f, 452.2f}, w, h);
+    CHECK(std::fmod(r.x, u) == doctest::Approx(0.0f));
+    CHECK(std::fmod(r.y, u) == doctest::Approx(0.0f));
+    CHECK(r.right() <= 801.4f - gap);
+    CHECK(r.right() > 801.4f - gap - u);
+    // Near the left edge: to the right of the tip, still above it (the arrow hangs below).
+    r = rpg::ui::tooltipRect(canvas, {100.0f, 450.0f}, w, h);
+    CHECK(r.x >= 100.0f + gap);
+    CHECK(r.x < 100.0f + gap + u);
+    CHECK(r.bottom() <= 450.0f - gap);
+    // Near the top: below the tip, still to the left (clear of the arrow).
+    r = rpg::ui::tooltipRect(canvas, {800.0f, 60.0f}, w, h);
+    CHECK(r.y >= 60.0f + gap);
+    CHECK(r.right() <= 800.0f - gap);
+    // In the top-left corner: down and right, under the arrow.
+    const float arrowH = static_cast<float>(rpg::ui::cursorScale(canvas) * rpg::ui::kCursorArtHeight);
+    r = rpg::ui::tooltipRect(canvas, {30.0f, 30.0f}, w, h);
+    CHECK(r.y >= 30.0f + arrowH);
+    CHECK(r.x >= 30.0f);
+    // Bigger than the screen allows: kept on it.
+    r = rpg::ui::tooltipRect(canvas, {1590.0f, 890.0f}, 1500.0f, 850.0f);
+    CHECK(r.x >= 0.0f);
+    CHECK(r.y >= 0.0f);
+    CHECK(r.right() <= 1600.0f);
+    CHECK(r.bottom() <= 900.0f);
+    CHECK(rpg::ui::cursorScale(canvas) == 2);
+    CHECK(rpg::ui::cursorScale({5, 2560, 1440}) == 4);
+}
+
+TEST_CASE("forged silhouettes: a cell per forge cell, cropped to the rows the piece covers") {
+    using rpg::ui::Silhouette;
+    CHECK(rpg::ui::silhouetteOf(rpg::ForgedShape{}).empty());
+    // A bar 4 cells thick, 20 columns long, beveled along its second half.
+    rpg::ForgedShape bar;
+    bar.length = 20;
+    bar.thick.fill(64);
+    bar.center.fill(112);
+    for (int k = rpg::kShapeColumns / 2; k < rpg::kShapeColumns; ++k) bar.edge[static_cast<std::size_t>(k)] = 255;
+    const Silhouette s = rpg::ui::silhouetteOf(bar);
+    CHECK(s.width == 20);
+    CHECK(s.height == 4);
+    CHECK(s.at(0, 0) == Silhouette::Lit);     // its top row, lit
+    CHECK(s.at(0, 1) == Silhouette::Metal);
+    CHECK(s.at(0, 3) == Silhouette::Shade);   // its bottom row, shaded
+    CHECK(s.at(19, 0) == Silhouette::Glint);  // a beveled edge glints
+    CHECK(s.at(19, 3) == Silhouette::Glint);
+    CHECK(s.at(20, 0) == Silhouette::Empty);  // outside
+    CHECK(s.at(-1, 0) == Silhouette::Empty);
+    // A bend shows: the far end lower, the box taller.
+    rpg::ForgedShape bent = bar;
+    for (int k = 18; k < rpg::kShapeColumns; ++k) bent.center[static_cast<std::size_t>(k)] = 112 + 48;
+    const Silhouette b = rpg::ui::silhouetteOf(bent);
+    CHECK(b.height == 7);
+    CHECK(b.at(0, 0) != Silhouette::Empty);
+    CHECK(b.at(19, 0) == Silhouette::Empty);
+    CHECK(b.at(19, 6) != Silhouette::Empty);
+    // Its box: the piece at two UI pixels a cell, two pixels of room and a border around.
+    const engine::Vec2 box = rpg::ui::silhouetteBox({3, 1600, 900}, s);
+    CHECK(box.x == doctest::Approx(3.0f * (2 * 20 + 6)));
+    CHECK(box.y == doctest::Approx(3.0f * (2 * 4 + 6)));
+    CHECK(rpg::ui::metalTones("metal_gold").body == rpg::Pal::Yellow);
+    CHECK(rpg::ui::metalTones("anything").body == rpg::Pal::Stone);
 }

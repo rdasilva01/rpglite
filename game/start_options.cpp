@@ -25,11 +25,26 @@ Vec3 forwardOf(float yaw) {
     return {-std::sin(yaw), 0.0f, -std::cos(yaw)};
 }
 
-// "iron_sword@2": an item id and a quality (no "@": Common).
+// "iron_sword@2": an item id and a quality (no "@": Common); "iron_sword@2#<shape>" a
+// forged piece of that shape (encodeShape: the forging log prints it as "forged shape: ...").
 ItemStack itemWithQuality(std::string_view spec) {
+    ItemStack out;
+    out.count = 1;
+    if (const std::size_t hash = spec.find('#'); hash != std::string_view::npos) {
+        out.shape = decodeShape(spec.substr(hash + 1)).value_or(ForgedShape{});
+        if (out.shape.empty()) engine::logError("'%s': not a forged shape", std::string(spec.substr(hash + 1)).c_str());
+        spec = spec.substr(0, hash);
+    }
     const std::size_t at = spec.find('@');
-    if (at == std::string_view::npos) return {std::string(spec), 1, 0};
-    return {std::string(spec.substr(0, at)), 1, clampQuality(std::atoi(std::string(spec.substr(at + 1)).c_str()))};
+    out.item = std::string(spec.substr(0, at));
+    if (at != std::string_view::npos) out.quality = clampQuality(std::atoi(std::string(spec.substr(at + 1)).c_str()));
+    return out;
+}
+
+// Whether a stack is what a spec asks for: its item and quality, and its shape if the spec
+// gives one (without: any shape).
+bool matchesSpec(const ItemStack& s, const ItemStack& want) {
+    return !s.empty() && s.item == want.item && s.quality == want.quality && (want.shape.empty() || s.shape == want.shape);
 }
 
 // Options for screenshots and checks: a run with any of them is a test run, which neither
@@ -48,6 +63,7 @@ constexpr std::string_view kTestOptions[] = {
 // --- the command line --------------------------------------------------------------------------
 
 bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOptions& options) {
+    bool foreground = false;
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
         const bool hasValue = i + 1 < argc;
@@ -286,6 +302,8 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.autosaveSeconds = std::max(0.0f, std::strtof(argv[++i], nullptr));  // seconds between autosaves, 0: off
         } else if (std::strcmp(arg, "--reload-after") == 0 && hasValue) {
             options.reloadAfter = std::strtof(argv[++i], nullptr);  // simulated seconds, then F9 (reload the save) once
+        } else if (std::strcmp(arg, "--foreground") == 0) {
+            foreground = true;  // a scripted run that still takes the focus and the real mouse
         } else {
             engine::logError("unknown argument: %s", arg);
             return false;
@@ -295,6 +313,10 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
         config.quitAfterFrames = 60;
     }
     if (options.view != View::World) options.testRun = true;
+    // Scripted runs (screenshots, recordings, --quit-after...) open in the background: no
+    // focus taken, the real mouse never moved or grabbed.
+    const bool scripted = config.quitAfterFrames > 0 || config.screenshotPath || config.recordDir || options.testRun;
+    config.background = scripted && !foreground;
     return true;
 }
 
@@ -468,7 +490,7 @@ void RpgApp::applyTradeOptions(engine::AppContext& ctx) {
     // item[@quality]: the first slot holding it.
     const auto slotOf = [&](const ItemStack& want) {
         for (int i = 0; i < inventory_.slots.size(); ++i) {
-            if (inventory_.slots[i].sameKind(want) && !inventory_.slots[i].empty()) return i;
+            if (matchesSpec(inventory_.slots[i], want)) return i;
         }
         return -1;
     };
@@ -487,7 +509,17 @@ void RpgApp::applyTradeOptions(engine::AppContext& ctx) {
     each(options_.buy, [&](const std::string& spec, bool many) {
         const ItemStack want = itemWithQuality(spec);
         TradeWorld w = tradeWorld();
-        trading_.trade({TradeRequest::Kind::Buy, want.item, -1, many, want.quality}, w);
+        // Without a shape: the first piece of that item and quality in stock.
+        TradeRequest request{TradeRequest::Kind::Buy, want.item, -1, many, want.quality, want.shape};
+        if (want.shape.empty() && trading_.desk()) {
+            for (const ItemStack& s : trading_.desk()->stock()) {
+                if (matchesSpec(s, want)) {
+                    request.shape = s.shape;
+                    break;
+                }
+            }
+        }
+        trading_.trade(request, w);
         engine::logInfo("--buy %s: %d coins left; %s says \"%s\"", spec.c_str(), trading_.coins(),
                         trading_.traderName().c_str(), trading_.line().c_str());
     });
@@ -500,11 +532,11 @@ void RpgApp::applyTradeOptions(engine::AppContext& ctx) {
     for (const InventoryScreen::SlotView& view : layout.slots) {
         bool match = false;
         if (stock && view.group == InventoryScreen::Group::Stock) {
-            match = view.index < static_cast<int>(wares.size()) && wares[static_cast<std::size_t>(view.index)].sameKind(want);
+            match = view.index < static_cast<int>(wares.size()) && matchesSpec(wares[static_cast<std::size_t>(view.index)], want);
         } else if (!stock && view.group != InventoryScreen::Group::Stock) {
             const int slot = view.group == InventoryScreen::Group::Hotbar ? view.index
                                                                           : PlayerInventory::kBackpackBegin + view.index;
-            match = inventory_.slots[slot].sameKind(want) && !inventory_.slots[slot].empty();
+            match = matchesSpec(inventory_.slots[slot], want);
         }
         if (!match) continue;
         const float density = ctx.window.pixelDensity();
@@ -619,7 +651,7 @@ void RpgApp::applyStartOptions(engine::AppContext& ctx) {
     for (std::size_t i = 0; i < drops.size(); ++i) {
         const float row = static_cast<float>(i / 8), col = static_cast<float>(i % 8);
         const Vec3 p = player_.body().position + ahead * (2.5f + 1.0f * row) + across * ((col - 3.5f) * 0.75f);
-        spawnGroundItem(drops[i].item, drops[i].count, {p.x, ground_(p.x, p.z) + 0.3f, p.z}, {}, drops[i].quality);
+        spawnGroundItem(drops[i], {p.x, ground_(p.x, p.z) + 0.3f, p.z}, {});
     }
     if (options_.dropAll) {  // one of each item (a few of some) in an arc in front of the player
         const auto all = items_.db().items();
@@ -823,6 +855,18 @@ void RpgApp::tickForgeScript(float dt) {
         request(ForgeRequest::Kind::Reheat);
     } else if (what == "done") {
         closeWindow();
+    } else if (what == "hand") {  // after the quench: the piece just made into the hand slot
+        if (const std::optional<ForgeOutcome>& made = forging_.outcome()) {
+            for (int i = 0; i < inventory_.slots.size(); ++i) {
+                if (!inventory_.slots[i].sameKind(made->made)) continue;
+                if (i < PlayerInventory::kHotbarSlots) {
+                    inventory_.selected = i;
+                } else {
+                    std::swap(inventory_.slots[i], inventory_.selectedStack());
+                }
+                break;
+            }
+        }
     } else if (what == "aim") {  // aim:<technique>:<x>: aimed, the needle left swinging
         request(ForgeRequest::Kind::Select, parts.size() > 1 ? parts[1] : std::string());
         request(ForgeRequest::Kind::Aim, {}, number(2, s->piece().shape.middle()));
@@ -892,8 +936,8 @@ void RpgApp::applyCombatOptions() {
     if (!options_.hand.empty()) {
         if (options_.hand == "none") {
             inventory_.slots[inventory_.selected] = {};  // empty hands (screenshots of the body)
-        } else if (items_.db().find(options_.hand)) {
-            inventory_.slots[inventory_.selected] = {options_.hand, 1};
+        } else if (const ItemStack want = itemWithQuality(options_.hand); items_.db().find(want.item)) {
+            inventory_.slots[inventory_.selected] = want;  // item[@quality][#shape]
         } else {
             engine::logError("--hand: no item '%s' in data/items.txt", options_.hand.c_str());
         }
@@ -913,7 +957,10 @@ void RpgApp::applyCombatOptions() {
             if (c2 != std::string::npos) t = std::strtof(rest.substr(c2 + 1).c_str(), nullptr);
         }
         const bool dodge = cls == "dodge";
-        if (!dodge && cls != "unarmed") {  // hold the first item of that class
+        const ItemDef* held = handItem();
+        if (held && weaponClassName(held->weapon) == cls) {
+            // --hand already holds one of that class (a forged piece: --hand iron_sword@1#...): keep it
+        } else if (!dodge && cls != "unarmed") {  // hold the first item of that class
             for (const ItemDef& item : items_.db().items()) {
                 if (weaponClassName(item.weapon) == cls) {
                     inventory_.slots[inventory_.selected] = {item.id, 1};

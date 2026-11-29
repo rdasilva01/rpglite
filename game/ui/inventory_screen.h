@@ -129,8 +129,7 @@ private:
     std::optional<CraftingPanel::Context> craftingContext(const Context& ctx) const;
     std::string sideTitle() const;
     void syncStock(const Context& ctx) const;
-    void drawTooltip(engine::UiBatch& batch, const Context& ctx, const Layout& layout, const SlotView& hovered,
-                     const ItemStack& stack) const;
+    void drawTooltip(engine::UiBatch& batch, const Context& ctx, const SlotView& hovered, const ItemStack& stack) const;
     void drawTrade(engine::UiBatch& batch, const Context& ctx, const Layout& layout) const;
 
     Mode mode_ = Mode::Closed;

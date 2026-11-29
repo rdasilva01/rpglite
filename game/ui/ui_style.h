@@ -61,6 +61,21 @@ struct Canvas {
     float px(float units) const { return units * static_cast<float>(scale); }
 };
 
+// The cursor arrow's art is kCursorArtWidth x kCursorArtHeight art pixels, hanging down and
+// right from its tip (the hot spot), cursorScale(canvas) screen pixels each: one under the
+// UI's scale, at least 2.
+inline constexpr int kCursorArtWidth = 11;
+inline constexpr int kCursorArtHeight = 16;
+inline int cursorScale(const Canvas& c) { return c.scale - 1 > 2 ? c.scale - 1 : 2; }
+
+// Where an item tooltip w x h (screen pixels) goes with the mouse at `mouse`: up and left of
+// the cursor's tip, close, its bottom-right corner kTooltipGap UI pixels from it, so the
+// space up and right stays clear; where that's off the screen it flips below and/or to the
+// right (below and right: clear of the arrow, which hangs down-right from the tip). Kept on
+// screen and snapped to the UI pixel grid. Pure.
+inline constexpr int kTooltipGap = 3;
+engine::UiRect tooltipRect(const Canvas& canvas, engine::Vec2 mouse, float w, float h);
+
 // The hotbar row, shared by the HUD and the inventory window (which puts its own
 // hotbar row in the same place): slot i's rect in UI pixels.
 inline constexpr int kHotbarSlots = 8;

@@ -16,6 +16,7 @@ CursorImage cursorImage(int scale) {
         "#+o#.#oo#..", "#o#..#oo#..", "##....#oo#.", "......###..",
     };
     constexpr int kW = 11, kH = static_cast<int>(sizeof(kArt) / sizeof(kArt[0]));
+    static_assert(kW == kCursorArtWidth && kH == kCursorArtHeight, "tooltips keep clear of the arrow");
     scale = std::max(scale, 1);
     CursorImage image;
     image.width = kW * scale;
@@ -30,6 +31,30 @@ CursorImage cursorImage(int scale) {
         }
     }
     return image;
+}
+
+engine::UiRect tooltipRect(const Canvas& canvas, engine::Vec2 mouse, float w, float h) {
+    const float u = canvas.px(1.0f), gap = canvas.px(static_cast<float>(kTooltipGap)), edge = u * 2.0f;
+    const auto screenW = static_cast<float>(canvas.pixelWidth), screenH = static_cast<float>(canvas.pixelHeight);
+    const auto arrow = static_cast<float>(cursorScale(canvas));
+    const bool left = mouse.x - gap - w >= edge;  // room up and left of the tip?
+    const bool above = mouse.y - gap - h >= edge;
+    float x = left ? mouse.x - gap - w : mouse.x + gap;
+    float y = above ? mouse.y - gap - h : mouse.y + gap;
+    if (!left && !above) {  // down and right is where the arrow hangs: under it, else beside it
+        if (mouse.y + arrow * kCursorArtHeight + gap + h <= screenH - edge) {
+            y = mouse.y + arrow * kCursorArtHeight + gap;
+        } else {
+            x = mouse.x + arrow * kCursorArtWidth + gap;
+        }
+    }
+    // Onto the UI grid away from the tip, so the gap never shrinks; then onto the screen.
+    const bool onRight = x > mouse.x, below = y > mouse.y;
+    x = (onRight ? std::ceil(x / u) : std::floor(x / u)) * u;
+    y = (below ? std::ceil(y / u) : std::floor(y / u)) * u;
+    x = std::clamp(x, edge, std::max(edge, std::floor((screenW - w - edge) / u) * u));
+    y = std::clamp(y, edge, std::max(edge, std::floor((screenH - h - edge) / u) * u));
+    return {x, y, w, h};
 }
 
 engine::Rgba8 rgba(Pal entry, float alpha) {

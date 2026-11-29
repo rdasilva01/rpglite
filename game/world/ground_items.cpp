@@ -8,6 +8,7 @@
 #include "engine/math/hash.h"
 #include "engine/math/mat4.h"
 #include "engine/math/scalar.h"
+#include "game/combat/weapon_models.h"
 #include "game/world/prop_models.h"
 #include "game/world/props.h"
 
@@ -48,9 +49,14 @@ Bounds boundsOf(const MeshData& mesh) {
 }  // namespace
 
 std::uint32_t GroundItems::spawn(std::string_view item, int count, Vec3 position, Vec3 velocity, int quality) {
+    return spawn(ItemStack{std::string(item), count, quality}, position, velocity);
+}
+
+std::uint32_t GroundItems::spawn(const ItemStack& stack, Vec3 position, Vec3 velocity) {
     GroundItem g;
     g.id = nextId_++;
-    g.stack = {std::string(item), count, clampQuality(quality)};
+    g.stack = stack;
+    g.stack.quality = clampQuality(stack.quality);
     g.position = g.prevPosition = position;
     g.velocity = velocity;
     g.yaw = g.prevYaw = engine::unitFloat(engine::hash32(g.id)) * engine::kTwoPi;
@@ -238,8 +244,21 @@ MeshData groundItemModel(const ItemDef& item, const PropModels* props) {
     return extrudeIcon(item.icon, size, size / static_cast<float>(kIconSize) * kSlabPixels);
 }
 
+bool forgedOnGround(const ItemStack& stack, const ItemDef* def) {
+    return !stack.shape.empty() && def && forgedModel(def->weapon);
+}
+
+engine::Mat4 groundItemPose(const GroundItem& g, float alpha) {
+    PropInstance pose;
+    pose.position = engine::lerp(g.prevPosition, g.position, alpha);
+    pose.up = g.up;
+    pose.yaw = engine::lerp(g.prevYaw, g.yaw, alpha);
+    return propTransform(pose);
+}
+
 void GroundItemModels::build(const ItemDb& db, const PropModels& props) {
     models_.clear();
+    db_ = &db;
     for (const ItemDef& item : db.items()) {
         Model& model = models_[item.id];
         model.mesh.upload(groundItemModel(item, &props));
@@ -270,12 +289,9 @@ void GroundItemModels::draw(GLint modelLocation, const GroundItems& items, float
         if (g.stack.empty()) continue;
         const Vec3 p = engine::lerp(g.prevPosition, g.position, alpha);
         if (std::hypot(p.x - eye.x, p.z - eye.z) > maxDistance) continue;
+        if (db_ && forgedOnGround(g.stack, db_->find(g.stack.item))) continue;  // drawn as its weapon model
+        const engine::Mat4 base = groundItemPose(g, alpha);
         const Model& m = model(g.stack.item);
-        PropInstance pose;
-        pose.position = p;
-        pose.up = g.up;
-        pose.yaw = engine::lerp(g.prevYaw, g.yaw, alpha);
-        const engine::Mat4 base = propTransform(pose);
         const int copies = g.stack.count >= 5 ? 3 : (g.stack.count >= 2 ? 2 : 1);
         for (int c = 0; c < copies; ++c) {
             const Copy& k = kCopies[c];

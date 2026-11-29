@@ -88,11 +88,12 @@ public:
     PlayerInventory& inventory() { return inventory_; }
     // Gives the player items, with a pickup toast. What doesn't fit drops at their feet.
     void giveItems(std::string_view item, int count);
-    void giveStack(const ItemStack& stack);  // ...of any quality (forged pieces)
+    void giveStack(const ItemStack& stack);  // ...of any quality and shape (forged pieces)
     // Puts a stack in the world (loot drops, thrown items). It flies with `velocity`,
     // bounces and settles on the ground. Returns its id.
     std::uint32_t spawnGroundItem(std::string_view item, int count, engine::Vec3 position, engine::Vec3 velocity,
                                   int quality = 0);
+    std::uint32_t spawnGroundItem(const ItemStack& stack, engine::Vec3 position, engine::Vec3 velocity);
     GroundItems& groundItems() { return groundItems_; }
     // Chests: place() them (settlements), find them, read their contents.
     Chests& chests() { return chests_; }

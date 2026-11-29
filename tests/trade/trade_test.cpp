@@ -729,3 +729,49 @@ TEST_CASE("master smiths: a town's smith is a Master Smith and sells books of th
     errors.clear();
     CHECK_FALSE(ShopDb::parse("shop s\n  named castle Keep\n", db, errors));
 }
+
+TEST_CASE("trade desk: a forged piece sold is the very piece the trader sells on, shape and all") {
+    const ItemDb items = testItems();
+    ShopDef shop = testShop();
+    shop.purse = {100, 200, 300};
+    RecipeDb recipes;
+    const ItemValues values = ItemValues::compute(items, recipes, {});
+    VendorState state;
+    TradeDesk desk(shop, SettlementKind::Town, items, values, {}, state);
+
+    ForgedShape lumpy;
+    lumpy.length = 30;
+    lumpy.thick.fill(90);
+    lumpy.center.fill(112);
+    ForgedShape keen = lumpy;
+    keen.thick.fill(60);
+    Container bag(4);
+    bag[0] = {"sword", 1, 2, lumpy};
+    bag[1] = {"sword", 1, 2, keen};
+    int wallet = 0;
+    CHECK(desk.sell(bag[0], false, wallet).ok());
+    CHECK(state.sold.at(stockKey("sword", 2, lumpy)) == 1);
+    CHECK(desk.stockOf("sword", 2, lumpy) == 1);
+    CHECK(desk.stockOf("sword", 2, keen) == 0);
+    CHECK(desk.stockOf("sword", 2) == 0);  // no plain Superior sword either
+    const std::vector<ItemStack> stock = desk.stock();
+    REQUIRE(stock.size() == 1);
+    CHECK(stock[0].shape == lumpy);
+    CHECK(stock[0].quality == 2);
+    // Buying it back gets that piece; another shape isn't for sale.
+    wallet = 1000;
+    CHECK_FALSE(desk.buy("sword", 1, wallet, bag, 2, keen).ok());
+    const TradeResult back = desk.buy("sword", 1, wallet, bag, 2, lumpy);
+    CHECK(back.ok());
+    CHECK(bag[0].shape == lumpy);
+    CHECK(desk.stock().empty());
+    // Keys read back, shape and all; a bad shape reads as none.
+    const ItemStack entry = stockEntry(stockKey("sword", 2, lumpy), 3);
+    CHECK(entry.item == "sword");
+    CHECK(entry.quality == 2);
+    CHECK(entry.count == 3);
+    CHECK(entry.shape == lumpy);
+    CHECK(stockKey("sword", 0, lumpy) != stockKey("sword", 0));
+    CHECK(stockEntry("sword@1#nonsense", 1).shape.empty());
+    CHECK(stockEntry("sword@1#nonsense", 1).quality == 1);
+}

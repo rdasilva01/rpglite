@@ -551,8 +551,7 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
 
 void RpgApp::render(engine::AppContext& ctx, float alpha) {
     // The mouse cursor: the palette arrow, one size under the UI's pixel scale.
-    const int cursorScale =
-        std::max(2, ui::Canvas::forWindow(ctx.window.pixelWidth(), ctx.window.pixelHeight()).scale - 1);
+    const int cursorScale = ui::cursorScale(ui::Canvas::forWindow(ctx.window.pixelWidth(), ctx.window.pixelHeight()));
     if (cursorScale != cursorScale_) {
         const ui::CursorImage cursor = ui::cursorImage(cursorScale);
         ctx.window.setCursorImage(reinterpret_cast<const unsigned char*>(cursor.pixels.data()), cursor.width,
@@ -731,6 +730,7 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
     }
     const MaterialLookup layerOf = [&](std::string_view name) { return materials_.layerOf(name); };
     const ItemDef* hand = handItem();
+    const ForgedShape& handShape = inventory_.selectedStack().shape;  // a forged piece: its own model
 
     // Characters: the player and the villagers in view, bodies, ink outlines, then blob shadows.
     villagerView_.sync(villagers_, characters_.db(), layerOf, eye, kVillagerModelBudgetNs);
@@ -747,7 +747,8 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
         }
     }
     player_.collect(alpha, layers, ground_, drawList_);
-    combatView_.collect(hand, player_, layerOf, drawList_);
+    combatView_.collect(hand, handShape, player_, layerOf, drawList_);
+    combatView_.collectGround(groundItems_, items_.db(), layerOf, alpha, eye, kItemDrawDistance, drawList_);
     villagerView_.collect(villagers_, alpha, frame.frustum, eye, ground_, drawList_);
     const std::uint64_t creaturesStart = engine::nowNs();
     creatureView_.collect(creatures_, alpha, frame.frustum, eye, ground_, drawList_);
@@ -771,7 +772,7 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
     const std::uint64_t fxStart = engine::nowNs();
     fx_.clear();
     particles_.append(fx_, frame.camRight, frame.camUp, alpha);
-    combatView_.appendEffects(fx_, combat_, player_, hand, alpha, frame.camRight, frame.camUp, eye);
+    combatView_.appendEffects(fx_, combat_, player_, hand, handShape, alpha, frame.camRight, frame.camUp, eye);
     const std::uint64_t ambientStart = engine::nowNs();
     ambient_.append(fx_, {eye, frame.camRight, frame.camUp, &sky, alpha});
     ambientDrawNs_ += static_cast<double>(engine::nowNs() - ambientStart);
@@ -971,8 +972,10 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
     if (input.pressed(Key::Q) && !windowOpen()) {  // Q drops one, Ctrl+Q the whole stack
         ItemStack& hand = inventory_.selectedStack();
         if (!hand.empty()) {
-            const int count = input.ctrlDown() ? hand.count : 1;
-            dropInFront({hand.item, count, hand.quality});
+            ItemStack thrown = hand;  // its quality and shape go with it
+            thrown.count = input.ctrlDown() ? hand.count : 1;
+            const int count = thrown.count;
+            dropInFront(thrown);
             hand.count -= count;
             if (hand.count <= 0) hand.clear();
         }
@@ -1206,11 +1209,15 @@ void RpgApp::dropInFront(const ItemStack& stack) {
     if (stack.empty()) return;
     const Vec3 forward = forwardOf(player_.body().facing);
     const Vec3 hand = player_.body().position + Vec3{0.0f, 1.0f, 0.0f} + forward * 0.3f;
-    spawnGroundItem(stack.item, stack.count, hand, forward * kThrowSpeed + Vec3{0.0f, kThrowLift, 0.0f}, stack.quality);
+    spawnGroundItem(stack, hand, forward * kThrowSpeed + Vec3{0.0f, kThrowLift, 0.0f});
 }
 
 std::uint32_t RpgApp::spawnGroundItem(std::string_view item, int count, Vec3 position, Vec3 velocity, int quality) {
     return groundItems_.spawn(item, count, position, velocity, quality);
+}
+
+std::uint32_t RpgApp::spawnGroundItem(const ItemStack& stack, Vec3 position, Vec3 velocity) {
+    return groundItems_.spawn(stack, position, velocity);
 }
 
 void RpgApp::giveItems(std::string_view item, int count) {
@@ -1225,7 +1232,9 @@ void RpgApp::giveStack(const ItemStack& stack) {
     const int left = inventory_.add(items_.db(), stack);
     if (stack.count > left) hud_.itemToast(stack.item, stack.count - left, items_.db(), stack.quality);
     if (left > 0) {
-        spawnGroundItem(stack.item, left, player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, {}, stack.quality);
+        ItemStack rest = stack;
+        rest.count = left;
+        spawnGroundItem(rest, player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, {});
         hud_.toast("Inventory full", {}, Pal::Rose);
     }
 }

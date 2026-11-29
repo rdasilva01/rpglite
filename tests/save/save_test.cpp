@@ -32,6 +32,19 @@ namespace {
 
 constexpr std::uint32_t kSeed = 4242;
 
+// A forged piece's shape: a bar with a lump, bent a little at the end, beveled along.
+ForgedShape sampleShape(int lump) {
+    ForgedShape s;
+    s.length = 37;
+    for (int k = 0; k < kShapeColumns; ++k) {
+        const auto i = static_cast<std::size_t>(k);
+        s.thick[i] = static_cast<std::uint8_t>(k == lump ? 100 : 60 + k);
+        s.center[i] = static_cast<std::uint8_t>(112 + (k > 18 ? k - 18 : 0));
+        s.edge[i] = static_cast<std::uint8_t>(k * 10);
+    }
+    return s;
+}
+
 std::string utf8(const fs::path& p) {
     const std::u8string s = p.u8string();
     return {s.begin(), s.end()};
@@ -101,6 +114,8 @@ SaveGame sampleGame() {
     g.inventory.slots[0] = {"stone_axe", 1};
     g.inventory.slots[1] = {"iron_sword", 1, 2};      // a forged piece keeps its quality
     g.inventory.slots[2] = {"copper_axe", 1, -1};
+    g.inventory.slots[3] = {"iron_sword", 1, 1, sampleShape(4)};  // a forged piece keeps its shape
+    g.inventory.slots[4] = {"iron_hammer", 1, 0, sampleShape(9)};  // ...a Common one too
     g.inventory.slots[5] = {"log", 37};
     g.inventory.slots[31] = {"item_from_the_future", 2};  // unknown ids are kept
     g.skills = {{"woodcutting", 160.5f}, {"mining", 0.1f}, {"skill_from_the_future", 3.0f}};
@@ -135,6 +150,7 @@ SaveGame sampleGame() {
     opened.contents = Container(24);
     opened.contents[0] = {"log", 3};
     opened.contents[7] = {"gold_hammer", 1, 4};
+    opened.contents[8] = {"gold_axe", 1, 3, sampleShape(20)};
     opened.contents[23] = {"apple", 1};
     opened.filled = true;
     g.chests.push_back(opened);
@@ -167,6 +183,12 @@ SaveGame sampleGame() {
     GroundItem flawedFlying = flying;
     flawedFlying.stack = {"copper_spear", 1, -1};
     g.groundItems.push_back(flawedFlying);
+    GroundItem forgedLying = lying;
+    forgedLying.stack = {"iron_dagger", 1, 2, sampleShape(1)};
+    g.groundItems.push_back(forgedLying);
+    GroundItem forgedFlying = flying;
+    forgedFlying.stack = {"iron_pickaxe", 1, 0, sampleShape(22)};
+    g.groundItems.push_back(forgedFlying);
 
     g.kills = {{0x10, 270.5, 1}, {0x20, 0.0, 3}};
 
@@ -176,7 +198,9 @@ SaveGame sampleGame() {
     mara.coins = -38;
     mara.bought = {{"copper_sword", 1}, {"apple", 12}, {stockKey("iron_axe", 3), 1}};
     mara.sold = {{"iron_ore", 7}, {"item_from_the_future", 1}, {stockKey("iron_sword", 2), 2},
-                 {stockKey("iron_sword", -1), 1}};
+                 {stockKey("iron_sword", -1), 1}, {stockKey("iron_sword", 2, sampleShape(3)), 1},
+                 {stockKey("iron_axe", 0, sampleShape(5)), 1}};
+    mara.bought[stockKey("iron_spear", 4, sampleShape(6))] = 1;
     g.trade.vendors[0xfedcba9876543210ull] = mara;
     VendorState odo;
     odo.day = -1;  // before the first dawn
@@ -224,6 +248,7 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
         CHECK(a.inventory.slots[i].item == b.inventory.slots[i].item);
         CHECK(a.inventory.slots[i].count == b.inventory.slots[i].count);
         CHECK(a.inventory.slots[i].quality == b.inventory.slots[i].quality);
+        CHECK(a.inventory.slots[i].shape == b.inventory.slots[i].shape);
     }
     CHECK(a.skills == b.skills);
     CHECK(a.removedProps == b.removedProps);
@@ -266,6 +291,7 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
             CHECK(c.contents[i].item == found->contents[i].item);
             CHECK(c.contents[i].count == found->contents[i].count);
             CHECK(c.contents[i].quality == found->contents[i].quality);
+            CHECK(c.contents[i].shape == found->contents[i].shape);
         }
     }
     REQUIRE(a.groundItems.size() == b.groundItems.size());
@@ -274,6 +300,7 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
         CHECK(g.stack.item == h.stack.item);
         CHECK(g.stack.count == h.stack.count);
         CHECK(g.stack.quality == h.stack.quality);
+        CHECK(g.stack.shape == h.stack.shape);
         checkVec(g.position, h.position);
         checkVec(g.up, h.up);
         CHECK(g.yaw == h.yaw);
@@ -781,4 +808,37 @@ TEST_CASE("save: a forged piece's quality is an optional last word; older lines 
     CHECK(formatSave(plain).find("slot 0 iron_sword 1\n") != std::string::npos);
     plain.inventory.slots[0].quality = 1;
     CHECK(formatSave(plain).find("slot 0 iron_sword 1 1\n") != std::string::npos);
+}
+
+TEST_CASE("save: a forged piece's shape is an optional word after its quality; older games skip it") {
+    const ForgedShape shape = sampleShape(7);
+    const std::string word = encodeShape(shape);
+    SaveGame g;
+    std::string error;
+    const std::string text = fileWith(
+        "[inventory]\nslot 0 iron_sword 1 2 " + word + "\nslot 1 iron_sword 1 2\nslot 2 iron_axe 1 0 " + word +
+        "\nslot 3 iron_axe 1 1 shape_from_the_future\n"
+        "[chests]\nchest 1 0 0 0 0 4 1 0 - Chest\nitem 0 iron_axe 1 3 " + word + "\n"
+        "[ground_items]\nitem iron_spear 1 0 0 0 0 0 1 0 4 " + word + "\nflying log 2 0 0 0 0 0 1 0 0 1 0 0 0\n"
+        "[vendors]\nvendor 2a 3 10 0 0\nvendor_forged 2a 0 1 iron_sword 2 1 " + word + "\n");
+    REQUIRE_MESSAGE(parseSave(text, g, error), error);
+    CHECK(g.inventory.slots[0].shape == shape);
+    CHECK(g.inventory.slots[1].shape.empty());  // an older line
+    CHECK(g.inventory.slots[2].quality == 0);   // a Common forged piece
+    CHECK(g.inventory.slots[2].shape == shape);
+    CHECK(g.inventory.slots[3].quality == 1);  // a shape this game can't read: the designed one
+    CHECK(g.inventory.slots[3].shape.empty());
+    REQUIRE(g.chests.size() == 1);
+    CHECK(g.chests[0].contents[0].shape == shape);
+    REQUIRE(g.groundItems.size() == 2);
+    CHECK(g.groundItems[0].stack.shape == shape);
+    CHECK(g.groundItems[1].stack.shape.empty());
+    const VendorState& v = g.trade.vendors.at(0x2a);
+    CHECK(v.sold.at(stockKey("iron_sword", 2, shape)) == 1);
+    // Plain pieces write no shape; forged ones put it after their quality, even Common.
+    SaveGame forged;
+    forged.inventory.slots[0] = {"iron_sword", 1, 0, shape};
+    CHECK(formatSave(forged).find("slot 0 iron_sword 1 0 " + word + "\n") != std::string::npos);
+    // An older game reads the quality and ignores the word after it; the vendor_forged line
+    // is a key it doesn't know (the trader's stock loses those pieces, the save still loads).
 }

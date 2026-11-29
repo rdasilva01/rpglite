@@ -19,7 +19,7 @@ int Container::add(const ItemDb& db, const ItemStack& stack, int begin, int end)
     const int maxStack = db.maxStack(item);
     for (int i = begin; i < end && count > 0; ++i) {  // top up stacks of the same item and quality
         ItemStack& s = (*this)[i];
-        if (s.empty() || !s.sameKind(item, stack.quality) || s.count >= maxStack) continue;
+        if (s.empty() || !s.sameKind(stack) || s.count >= maxStack) continue;
         const int moved = std::min(count, maxStack - s.count);
         s.count += moved;
         count -= moved;
@@ -31,6 +31,7 @@ int Container::add(const ItemDb& db, const ItemStack& stack, int begin, int end)
         s.item = std::string(item);
         s.count = moved;
         s.quality = stack.quality;
+        s.shape = stack.shape;
         count -= moved;
     }
     return count;
@@ -41,14 +42,18 @@ int Container::room(const ItemDb& db, std::string_view item, int begin, int end)
 }
 
 int Container::room(const ItemDb& db, std::string_view item, int quality, int begin, int end) const {
+    return room(db, ItemStack{std::string(item), 1, quality}, begin, end);
+}
+
+int Container::room(const ItemDb& db, const ItemStack& kind, int begin, int end) const {
     end = clampEnd(end);
-    const int maxStack = db.maxStack(item);
+    const int maxStack = db.maxStack(kind.item);
     int room = 0;
     for (int i = begin; i < end; ++i) {
         const ItemStack& s = (*this)[i];
         if (s.empty()) {
             room += maxStack;
-        } else if (s.sameKind(item, quality)) {
+        } else if (s.sameKind(kind)) {
             room += std::max(0, maxStack - s.count);
         }
     }
@@ -79,7 +84,7 @@ int Container::count(std::string_view item) const {
 int Container::count(std::string_view item, int quality) const {
     int total = 0;
     for (const ItemStack& s : slots_) {
-        if (!s.empty() && s.sameKind(item, quality)) total += s.count;
+        if (!s.empty() && s.item == item && s.quality == quality) total += s.count;
     }
     return total;
 }
@@ -120,6 +125,7 @@ void rightClickSlot(ItemStack& cursor, ItemStack& slot, const ItemDb& db) {
         cursor.item = slot.item;
         cursor.count = half;
         cursor.quality = slot.quality;
+        cursor.shape = slot.shape;
         slot.count -= half;
         if (slot.count <= 0) slot.clear();
         return;
@@ -128,6 +134,7 @@ void rightClickSlot(ItemStack& cursor, ItemStack& slot, const ItemDb& db) {
         slot.item = cursor.item;
         slot.count = 1;
         slot.quality = cursor.quality;
+        slot.shape = cursor.shape;
     } else if (slot.sameKind(cursor) && slot.count < db.maxStack(slot.item)) {
         ++slot.count;
     } else {

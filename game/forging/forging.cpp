@@ -7,6 +7,7 @@
 #include "engine/core/log.h"
 #include "engine/math/hash.h"
 #include "game/crafting/crafting.h"
+#include "game/forging/forge_piece.h"
 
 namespace rpg {
 namespace {
@@ -174,6 +175,7 @@ void Forging::finish(ForgeWorld& w) {
         if (w.toast) w.toast("You discovered: " + (t ? t->name : id) + "!", Pal::Violet);
     }
     out.made = {s.setup().item, recipe_ ? std::max(1, recipe_->output.count) : 1, out.score.quality};
+    out.made.shape = forgedShape(s.piece().shape);  // the piece as it came off the anvil
     out.xp = recipe_ ? recipe_->xp * db_.xpScale(out.score.quality) : 0.0f;
     if (w.give) w.give(out.made);
     if (w.addXp && recipe_ && !recipe_->skill.empty() && out.xp > 0.0f) w.addXp(recipe_->skill, out.xp);
@@ -193,6 +195,7 @@ void Forging::finish(ForgeWorld& w) {
                     out.made.item.c_str(), out.score.quality, static_cast<double>(out.score.fit),
                     static_cast<double>(out.score.shape), static_cast<double>(out.score.timing),
                     static_cast<double>(out.score.steps), static_cast<double>(out.score.total), out.score.cracks);
+    engine::logInfo("forged shape: %s@%d#%s", out.made.item.c_str(), out.made.quality, encodeShape(out.made.shape).c_str());
     outcome_ = std::move(out);
 }
 

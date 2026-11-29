@@ -35,4 +35,10 @@ void applyStrike(ForgePiece& piece, StrikeEffect effect, float x, float amount, 
 // (if given) is where the target fits best (columns to move it by).
 float shapeFit(const ForgeProfile& piece, const ForgeProfile& target, int* shift = nullptr);
 
+// The shape a finished piece keeps (ItemStack::shape): its metal from the first column to
+// the last resampled into kShapeColumns columns, each the average thickness over its span
+// (so the metal is kept), its middle and bevel weighted by metal. Empty without metal.
+ForgedShape forgedShape(const ForgeProfile& profile);
+static_assert(kForgeRows * kShapeUnit < 256.0f && kForgeColumns < 256, "forged shapes store cells in bytes");
+
 }  // namespace rpg

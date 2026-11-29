@@ -15,6 +15,7 @@ struct AppConfig {
     bool vsync = true;
     unsigned ticksPerSecond = 60;
     std::uint64_t quitAfterFrames = 0;      // >0: exit after this many frames (smoke runs)
+    bool background = false;  // scripted runs: the window never takes the focus or the real mouse (WindowDesc)
     const char* screenshotPath = nullptr;  // with quitAfterFrames: save the last frame as PNG here
     // Recording: every frame advances the simulation by exactly fixedFrameNs (not real time), and
     // frames after recordFromFrame are saved as recordDir/frame_00000.png, 00001... (videos).

@@ -170,7 +170,8 @@ void Trading::trade(const TradeRequest& request, TradeWorld& w) {
     };
     TradeResult r;
     if (request.kind == TradeRequest::Kind::Buy) {
-        r = desk_->buy(request.item, request.many ? TradeDesk::kManyBuy : 1, coins_, *w.inventory, request.quality);
+        r = desk_->buy(request.item, request.many ? TradeDesk::kManyBuy : 1, coins_, *w.inventory, request.quality,
+                       request.shape);
         if (r.ok()) {
             if (w.coinToast) w.coinToast(-r.coins);
             if (w.itemToast) w.itemToast(r.item, r.count, r.quality);

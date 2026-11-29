@@ -10,6 +10,7 @@
 #include "game/character/character_builder.h"
 #include "game/palette.h"
 #include "game/ui/hud.h"
+#include "game/world/ground_items.h"
 
 namespace rpg {
 namespace {
@@ -61,26 +62,42 @@ void CombatView::clear() {
     arrow_.destroy();
 }
 
-const CombatView::Model* CombatView::model(const ItemDef& item, const MaterialLookup& layerOf) {
+std::string CombatView::keyOf(const ItemDef& item, const ForgedShape& shape) {
+    if (shape.empty() || !forgedModel(item.weapon)) return item.id;
+    return item.id + "#" + encodeShape(shape);
+}
+
+const CombatView::Model* CombatView::model(const ItemDef& item, const ForgedShape& shape, const MaterialLookup& layerOf) {
     if (item.weapon == WeaponClass::None) return nullptr;
-    auto it = models_.find(item.id);
+    const std::string key = keyOf(item, shape);
+    auto it = models_.find(key);
     if (it == models_.end()) {
         auto m = std::make_unique<Model>();
-        m->data = buildWeaponModel(item, layerOf);
+        m->forged = key != item.id;
+        m->data = buildWeaponModel(item, layerOf, m->forged ? shape : ForgedShape{});
+        m->lying = weaponLyingDown(item.weapon, m->data.flat);
         CharacterBuild build;
         build.mesh = m->data.mesh;
         build.rig.addBone("weapon", -1, {});
         m->model.upload(build);
         m->data.mesh.clear();  // on the GPU now
-        it = models_.emplace(item.id, std::move(m)).first;
+        m->data.flat.clear();
+        it = models_.emplace(key, std::move(m)).first;
     }
+    it->second->used = frame_;
     return it->second->model.empty() ? nullptr : it->second.get();
 }
 
-void CombatView::collect(const ItemDef* hand, const PlayerController& player, const MaterialLookup& layerOf,
-                         std::vector<CharacterInstance>& out) {
+void CombatView::collect(const ItemDef* hand, const ForgedShape& shape, const PlayerController& player,
+                         const MaterialLookup& layerOf, std::vector<CharacterInstance>& out) {
+    ++frame_;
+    // Forged pieces neither held nor seen on the ground for a while go (designed models stay,
+    // one per item); nothing this frame draws uses them yet.
+    std::erase_if(models_, [&](const auto& entry) {
+        return entry.second->forged && frame_ - entry.second->used > kForgedKeepFrames;
+    });
     if (!hand || player.model().empty()) return;
-    const Model* m = model(*hand, layerOf);
+    const Model* m = model(*hand, shape, layerOf);
     if (!m) return;
     CharacterInstance c;
     c.model = &m->model;
@@ -88,6 +105,24 @@ void CombatView::collect(const ItemDef* hand, const PlayerController& player, co
     for (Mat4& bone : c.skin) bone = Mat4{};
     c.flash = player.flash();
     out.push_back(c);
+}
+
+void CombatView::collectGround(const GroundItems& items, const ItemDb& db, const MaterialLookup& layerOf, float alpha,
+                               Vec3 eye, float maxDistance, std::vector<CharacterInstance>& out) {
+    for (const GroundItem& g : items.items()) {
+        if (g.stack.empty() || g.stack.shape.empty()) continue;
+        const ItemDef* def = db.find(g.stack.item);
+        if (!forgedOnGround(g.stack, def)) continue;
+        const Vec3 p = engine::lerp(g.prevPosition, g.position, alpha);
+        if (std::hypot(p.x - eye.x, p.z - eye.z) > maxDistance) continue;
+        const Model* m = model(*def, g.stack.shape, layerOf);
+        if (!m) continue;
+        CharacterInstance c;
+        c.model = &m->model;
+        c.world = groundItemPose(g, alpha) * m->lying;
+        for (Mat4& bone : c.skin) bone = Mat4{};
+        out.push_back(c);
+    }
 }
 
 bool CombatView::bowDrawn(const PlayerCombat& combat, float alpha) const {
@@ -128,7 +163,8 @@ void CombatView::drawArrows(GLint modelUniform, const PlayerCombat& combat, cons
 }
 
 void CombatView::appendEffects(engine::FxBatch& batch, const PlayerCombat& combat, const PlayerController& player,
-                               const ItemDef* hand, float alpha, Vec3 right, Vec3 up, Vec3 eye) {
+                               const ItemDef* hand, const ForgedShape& shape, float alpha, Vec3 right, Vec3 up,
+                               Vec3 eye) {
     // Shockwaves: a bright band racing out over the ground, thinning as it goes.
     for (const Shockwave& w : combat.shockwaves()) {
         const float t = engine::clamp(w.age / w.life, 0.0f, 1.0f);
@@ -168,7 +204,7 @@ void CombatView::appendEffects(engine::FxBatch& batch, const PlayerCombat& comba
                    ui::rgba(Pal::Cream, 0.55f), ui::rgba(Pal::Cream, 0.55f));
     }
     if (!hand || !player.alive() || player.model().empty()) return;
-    const auto it = models_.find(hand->id);
+    const auto it = models_.find(keyOf(*hand, shape));
     if (it == models_.end()) return;
     const WeaponModelData& data = it->second->data;
 

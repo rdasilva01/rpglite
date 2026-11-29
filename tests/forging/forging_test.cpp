@@ -648,6 +648,8 @@ TEST_CASE("forging: a piece takes its inputs, comes out at its quality with XP; 
     REQUIRE(given.size() == 1);
     CHECK(given[0].item == "iron_sword");
     CHECK(given[0].quality == 1);
+    CHECK_FALSE(given[0].shape.empty());  // the piece as it came off the anvil
+    CHECK(given[0].shape == forgedShape(forging.session()->piece().shape));
     CHECK(xp == doctest::Approx(sword->xp * db.xpScale(1)));
     CHECK(forging.inputsInProgress().empty());
     forging.close(w);
@@ -673,13 +675,30 @@ TEST_CASE("forging: a piece takes its inputs, comes out at its quality with XP; 
 }
 
 TEST_CASE("forging: scripts" * doctest::skip()) {
-    // --forge-script lines for screenshots: a decent smith's sword in several ways.
+    // --forge-script lines for screenshots: a decent smith's sword in several ways, then every
+    // other class done well (fine), sloppily (lumpy: off timing, a step skipped) and at its best.
     const ForgeDb& db = gameDb();
-    const auto show = [&](const char* label, const char* metal, Play play, const std::set<std::string>& known) {
-        const Played p = forge(db, WeaponClass::Sword, metal, play, known);
-        std::printf("%s: quality %d total %.2f\n  %s\n", label, p.score.quality, static_cast<double>(p.score.total),
-                    p.script.c_str());
+    const auto show = [&](const std::string& label, const char* metal, Play play, const std::set<std::string>& known,
+                          WeaponClass weapon = WeaponClass::Sword) {
+        const Played p = forge(db, weapon, metal, play, known);
+        std::printf("%s: quality %d total %.2f\n  %s\n", label.c_str(), p.score.quality,
+                    static_cast<double>(p.score.total), p.script.c_str());
     };
+    for (const WeaponClass w : {WeaponClass::Axe, WeaponClass::Spear, WeaponClass::Dagger, WeaponClass::Hammer,
+                                WeaponClass::Pickaxe}) {
+        const std::string name(weaponClassName(w));
+        Play good;
+        good.steps = instructions(db, w);
+        show(name + " fine", "iron", good, {}, w);
+        Play lumpy = good;
+        lumpy.timingOffset = 0.22f;
+        lumpy.steps.erase(lumpy.steps.begin());
+        show(name + " lumpy", "iron", lumpy, {}, w);
+        Play best = good;
+        best.steps.insert(best.steps.begin(), "fold");
+        best.steps.insert(best.steps.end() - 1, {"cool", "planishing", "planishing", "planishing", "reheat", "clay_temper"});
+        show(name + " legendary", "iron", best, {"folding", "clay_temper", "planishing"}, w);
+    }
     Play fine;
     fine.steps = instructions(db, WeaponClass::Sword);
     show("fine", "iron", fine, {});
@@ -696,4 +715,47 @@ TEST_CASE("forging: scripts" * doctest::skip()) {
     Play best = folded;
     best.steps.insert(best.steps.end() - 1, {"cool", "planishing", "planishing", "planishing", "reheat", "clay_temper"});
     show("legendary", "iron", best, {"folding", "clay_temper", "planishing"});
+}
+
+TEST_CASE("forging: a finished piece keeps its shape, resampled into the item's columns") {
+    // A plain bar: every column as thick, its length and metal kept, wherever it lay.
+    const ForgedShape plain = forgedShape(bar(10, 24, 4.0f));
+    CHECK(static_cast<int>(plain.length) == 24);
+    for (int k = 0; k < kShapeColumns; ++k) {
+        CHECK(plain.thickness(k) == doctest::Approx(4.0f));
+        CHECK(plain.middle(k) == doctest::Approx(static_cast<float>(kForgeRows) * 0.5f));
+        CHECK(plain.bevel(k) == 0.0f);
+    }
+    CHECK(plain.mass() == doctest::Approx(96.0f));
+    CHECK(forgedShape(bar(0, 24, 4.0f)) == plain);
+    CHECK(forgedShape(ForgeProfile{}).empty());
+    // Every class's target: its length, its metal (to the stored units), and each column the
+    // target's average over its span.
+    const ForgeDb& db = gameDb();
+    for (const ForgeClass& c : db.classes()) {
+        CAPTURE(c.name);
+        const ForgedShape s = forgedShape(c.target);
+        CHECK(static_cast<int>(s.length) == c.target.length());
+        CHECK(s.mass() == doctest::Approx(c.target.mass()).epsilon(0.02));
+        CHECK(decodeShape(encodeShape(s)) == s);
+    }
+    // The sword: a thin tang, a blade four cells wide and beveled, a point.
+    const ForgedShape sword = forgedShape(db.forClass(WeaponClass::Sword)->target);
+    CHECK(sword.thickness(1) == doctest::Approx(2.0f).epsilon(0.05));
+    CHECK(sword.thickness(12) == doctest::Approx(4.0f).epsilon(0.05));
+    CHECK(sword.thickness(kShapeColumns - 1) < 2.0f);
+    CHECK(sword.bevel(12) > 0.9f);
+    CHECK(sword.bevel(1) < 0.1f);
+    // The pickaxe is bent: both ends well under its middle.
+    const ForgedShape pick = forgedShape(db.forClass(WeaponClass::Pickaxe)->target);
+    CHECK(pick.middle(0) > pick.middle(12) + 2.0f);
+    CHECK(pick.middle(kShapeColumns - 1) > pick.middle(12) + 2.0f);
+    // A blow shows: drawing out the middle of a bar thins it there and lengthens it.
+    ForgePiece piece = billetFor(*db.forClass(WeaponClass::Sword));
+    const ForgedShape before = forgedShape(piece.shape);
+    applyStrike(piece, StrikeEffect::Draw, piece.shape.middle(), 1.0f, 4.0f);
+    const ForgedShape after = forgedShape(piece.shape);
+    CHECK(after.length > before.length);
+    CHECK(after.thickness(kShapeColumns / 2) < before.thickness(kShapeColumns / 2) - 0.5f);
+    CHECK(after.mass() == doctest::Approx(before.mass()).epsilon(0.02));
 }

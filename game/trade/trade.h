@@ -33,15 +33,19 @@ std::int64_t tradeDay(double totalHours);
 struct VendorState {
     std::int64_t day = 0;
     int coins = 0;  // taken in minus paid out (the purse left is the day's purse plus this)
-    // By stock key (stockKey: the item, or "item@quality" for one that isn't Common).
+    // By stock key (stockKey: the item, "item@quality" for one that isn't Common, and a
+    // forged piece's shape after a '#').
     std::map<std::string, int> bought;  // what the player bought from them
     std::map<std::string, int> sold;    // what the player sold them (they sell it on, at its quality)
     bool empty() const { return coins == 0 && bought.empty() && sold.empty(); }
 };
 
 // The key a VendorState counts an item of a quality under: "iron_sword" (Common) or
-// "iron_sword@2"; and back (an unknown or bad quality reads as Common).
-std::string stockKey(std::string_view item, int quality);
+// "iron_sword@2", and a forged piece "iron_sword@2#<its shape>" (encodeShape: the trader
+// sells on that very piece); and back (an unknown or bad quality reads as Common, a bad
+// shape as none).
+std::string stockKey(std::string_view item, int quality, const ForgedShape& shape = {});
+std::string stockKey(const ItemStack& stack);
 ItemStack stockEntry(std::string_view key, int count);
 
 // The wallet and every trader's changes today: plain data, saved as it is.
@@ -90,6 +94,7 @@ struct TradeRequest {
     int slot = -1;     // Sell: the player's slot (index into their container)
     bool many = false;
     int quality = 0;   // Buy: the stock item's quality
+    ForgedShape shape{};  // Buy: a forged piece's shape (ItemStack::shape)
 };
 
 // One trader's counter on one day: the shop's terms where they are, the day's stock and
@@ -112,7 +117,7 @@ public:
     // What's for sale now: the day's stock (all Common), less what the player bought, plus
     // what they sold (after it, in stock key order, at its quality). Empty entries are left out.
     std::vector<ItemStack> stock() const;
-    int stockOf(std::string_view item, int quality = 0) const;
+    int stockOf(std::string_view item, int quality = 0, const ForgedShape& shape = {}) const;
     // What one is worth to this desk: its value times its quality's.
     float worth(std::string_view item, int quality = 0) const;
     // What the player pays for one.
@@ -127,9 +132,11 @@ public:
     // Coins the trader can still pay out today.
     int purse() const;
 
-    // Buys up to `count` of a stock item (of a quality) into `inventory`, paying from
-    // `wallet`: as many as the stock, the wallet and the inventory's room allow.
-    TradeResult buy(std::string_view item, int count, int& wallet, Container& inventory, int quality = 0);
+    // Buys up to `count` of a stock item (of a quality; a forged piece: of its shape) into
+    // `inventory`, paying from `wallet`: as many as the stock, the wallet and the inventory's
+    // room allow.
+    TradeResult buy(std::string_view item, int count, int& wallet, Container& inventory, int quality = 0,
+                    const ForgedShape& shape = {});
     // Sells from a slot (at its quality): one lot (`many`: the whole stack), as much as the
     // purse covers.
     TradeResult sell(ItemStack& slot, bool many, int& wallet);

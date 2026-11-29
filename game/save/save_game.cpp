@@ -134,19 +134,33 @@ bool readPlayer(SaveLine& l, SaveGame& g) {
 
 // --- [inventory] --------------------------------------------------------------------------------
 
+// What a stack is beyond its item and count, last on its line, only when it isn't plain: its
+// quality, then a forged piece's shape (encodeShape). Older games read the quality and skip
+// the shape; older saves have neither.
+void writeKind(SaveWriter& w, const ItemStack& s) {
+    if (s.quality == 0 && s.shape.empty()) return;
+    w.i(s.quality);
+    if (!s.shape.empty()) w.word(encodeShape(s.shape));
+}
+
 void writeInventory(const SaveGame& g, SaveWriter& w) {
     w.line("hand").i(g.inventory.selected);
     const Container& slots = g.inventory.slots;
     for (int i = 0; i < slots.size(); ++i) {
         if (slots[i].empty()) continue;
         w.line("slot").i(i).word(slots[i].item).i(slots[i].count);
-        if (slots[i].quality != 0) w.i(slots[i].quality);  // optional: older saves are all Common
+        writeKind(w, slots[i]);  // optional: older saves are all Common
     }
 }
 
 // An optional quality at the end of an item's line (missing: Common).
 int readQuality(SaveLine& l) {
     return l.done() ? 0 : clampQuality(l.i32());
+}
+
+// An optional forged shape after it (missing, or one this game can't read: the designed shape).
+ForgedShape readShape(SaveLine& l) {
+    return l.done() ? ForgedShape{} : decodeShape(l.word()).value_or(ForgedShape{});
 }
 
 bool readInventory(SaveLine& l, SaveGame& g) {
@@ -157,9 +171,10 @@ bool readInventory(SaveLine& l, SaveGame& g) {
         std::string item = l.text();
         const int count = l.i32();
         const int quality = readQuality(l);
+        const ForgedShape shape = readShape(l);
         // A slot this game doesn't have (a bigger backpack, later) is left out.
         if (slot >= 0 && slot < g.inventory.slots.size() && count > 0 && !item.empty()) {
-            g.inventory.slots[slot] = {std::move(item), count, quality};
+            g.inventory.slots[slot] = {std::move(item), count, quality, shape};
         }
     }
     return true;
@@ -263,7 +278,7 @@ void writeChests(const SaveGame& g, SaveWriter& w) {
             const ItemStack& s = c->contents[i];
             if (s.empty()) continue;
             w.line("item").i(i).word(s.item).i(s.count);
-            if (s.quality != 0) w.i(s.quality);
+            writeKind(w, s);
         }
     }
 }
@@ -290,8 +305,9 @@ bool readChests(SaveLine& l, SaveGame& g) {
         std::string item = l.text();
         const int count = l.i32();
         const int quality = readQuality(l);
+        const ForgedShape shape = readShape(l);
         if (slot >= 0 && slot < contents.size() && count > 0 && !item.empty()) {
-            contents[slot] = {std::move(item), count, quality};
+            contents[slot] = {std::move(item), count, quality, shape};
         }
     }
     return true;
@@ -311,7 +327,7 @@ void writeGroundItems(const SaveGame& g, SaveWriter& w) {
             writeVec3(w, item.velocity);
             w.f(item.spin).i(item.bounces);
         }
-        if (item.stack.quality != 0) w.i(item.stack.quality);  // last, optional
+        writeKind(w, item.stack);  // last, optional
     }
 }
 
@@ -331,6 +347,7 @@ bool readGroundItems(SaveLine& l, SaveGame& g) {
         item.bounces = l.i32();
     }
     item.stack.quality = readQuality(l);
+    item.stack.shape = readShape(l);
     if (!item.stack.empty() && !item.stack.item.empty()) g.groundItems.push_back(std::move(item));
     return true;
 }
@@ -371,39 +388,47 @@ bool readWallet(SaveLine& l, SaveGame& g) {
 
 // What the player bought or sold of items that aren't Common goes on a second line,
 // "vendor_quality", right after: its id, then the same two lists of item, quality and count
-// (older games skip it; their stock keys hold "@").
+// (older games skip it; their stock keys hold "@"). Forged pieces (with a shape) go on a
+// third, "vendor_forged": item, quality, count and shape (encodeShape).
 void writeVendors(const SaveGame& g, SaveWriter& w) {
+    enum Kind { Common, Quality, Forged, Kinds };
+    const auto kindOf = [](const ItemStack& s) { return !s.shape.empty() ? Forged : (s.quality != 0 ? Quality : Common); };
     for (const auto& [id, v] : g.trade.vendors) {  // a std::map: in id order
         std::vector<ItemStack> lists[2];
-        std::size_t common[2] = {0, 0};
+        std::size_t counts[2][Kinds] = {};
         const std::map<std::string, int>* maps[2] = {&v.bought, &v.sold};
         for (int m = 0; m < 2; ++m) {
             for (const auto& [key, count] : *maps[m]) {
                 const ItemStack s = stockEntry(key, count);
-                if (s.quality == 0) ++common[m];
+                ++counts[m][kindOf(s)];
                 lists[m].push_back(s);
             }
         }
         w.line("vendor").id(id).i(v.day).i(v.coins);
         for (int m = 0; m < 2; ++m) {
-            w.u(common[m]);
+            w.u(counts[m][Common]);
             for (const ItemStack& s : lists[m]) {
-                if (s.quality == 0) w.word(s.item).i(s.count);
+                if (kindOf(s) == Common) w.word(s.item).i(s.count);
             }
         }
-        if (lists[0].size() == common[0] && lists[1].size() == common[1]) continue;
-        w.line("vendor_quality").id(id);
-        for (int m = 0; m < 2; ++m) {
-            w.u(lists[m].size() - common[m]);
-            for (const ItemStack& s : lists[m]) {
-                if (s.quality != 0) w.word(s.item).i(s.quality).i(s.count);
+        for (const Kind kind : {Quality, Forged}) {
+            if (counts[0][kind] == 0 && counts[1][kind] == 0) continue;
+            w.line(kind == Quality ? "vendor_quality" : "vendor_forged").id(id);
+            for (int m = 0; m < 2; ++m) {
+                w.u(counts[m][kind]);
+                for (const ItemStack& s : lists[m]) {
+                    if (kindOf(s) != kind) continue;
+                    w.word(s.item).i(s.quality).i(s.count);
+                    if (kind == Forged) w.word(encodeShape(s.shape));
+                }
             }
         }
     }
 }
 
 bool readVendors(SaveLine& l, SaveGame& g) {
-    if (l.key() == "vendor_quality") {
+    if (l.key() == "vendor_quality" || l.key() == "vendor_forged") {
+        const bool forged = l.key() == "vendor_forged";
         VendorState& v = g.trade.vendors[l.id()];
         for (std::map<std::string, int>* items : {&v.bought, &v.sold}) {
             const std::uint32_t count = l.u32();
@@ -412,7 +437,8 @@ bool readVendors(SaveLine& l, SaveGame& g) {
                 std::string item = l.text();
                 const int quality = clampQuality(l.i32());
                 const int n = l.i32();
-                if (!item.empty() && n > 0) (*items)[stockKey(item, quality)] += n;
+                const ForgedShape shape = forged ? decodeShape(l.word()).value_or(ForgedShape{}) : ForgedShape{};
+                if (!item.empty() && n > 0) (*items)[stockKey(item, quality, shape)] += n;
             }
         }
         return true;

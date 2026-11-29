@@ -117,6 +117,7 @@ add_library(game STATIC
   game/gathering/gathering.cpp
   game/gathering/gathering_view.cpp
   game/gathering/resources.cpp
+  game/items/forged_shape.cpp
   game/items/inventory.cpp
   game/items/items.cpp
   game/items/loot.cpp
@@ -148,6 +149,7 @@ add_library(game STATIC
   game/trade/values.cpp
   game/ui/floating_text.cpp
   game/ui/forge_screen.cpp
+  game/ui/forged_silhouette.cpp
   game/ui/crafting_panel.cpp
   game/ui/hud.cpp
   game/ui/inventory_screen.cpp
