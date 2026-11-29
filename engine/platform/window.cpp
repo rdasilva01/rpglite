@@ -40,11 +40,17 @@ bool Window::create(const WindowDesc& desc) {
 
     SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     background_ = desc.background;
-    if (background_) {  // scripted runs: show it without taking the focus from what the user is doing
+    if (background_) {  // scripted runs: out of the user's way (no focus, no taskbar button, off screen)
         SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
-        flags |= SDL_WINDOW_NOT_FOCUSABLE;
+        flags |= SDL_WINDOW_NOT_FOCUSABLE | SDL_WINDOW_UTILITY | SDL_WINDOW_HIDDEN;
     }
     window_ = SDL_CreateWindow(desc.title, desc.width, desc.height, flags);
+    if (window_ && background_) {
+        // Shown far off the desktop: it still renders and reads back (the compositor keeps a
+        // surface per window), but never covers what the user is doing.
+        SDL_SetWindowPosition(window_, -32000, -32000);
+        SDL_ShowWindow(window_);
+    }
     if (!window_) {
         logError("SDL_CreateWindow failed: %s", SDL_GetError());
         destroy();
