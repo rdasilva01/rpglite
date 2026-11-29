@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -7,6 +8,7 @@
 #include "engine/gfx/mesh.h"
 #include "engine/math/mat4.h"
 #include "engine/ui/ui_batch.h"
+#include "game/character/appearance.h"
 #include "game/character/character_renderer.h"
 #include "game/materials.h"
 #include "game/ui/ui_style.h"
@@ -18,7 +20,8 @@ namespace rpg {
 // outlined, each with its name below. Space turns them all around.
 class CharacterLineup {
 public:
-    void build(const CharacterDb& db, const MaterialLookup& layerOf);
+    // `dress` (optional) changes every look before it's built (equipment worn by all).
+    void build(const CharacterDb& db, const MaterialLookup& layerOf, const std::function<void(Appearance&)>& dress = {});
     void tick(float dt, bool toggleTurn);
 
     // The camera that frames every row: orthographic, looking down a little.

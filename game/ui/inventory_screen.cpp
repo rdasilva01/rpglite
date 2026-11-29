@@ -6,6 +6,7 @@
 
 #include "engine/platform/input.h"
 #include "engine/ui/font.h"
+#include "game/equipment/equipment_panel.h"
 #include "game/items/items.h"
 #include "game/skills/skills.h"
 #include "game/ui/forged_silhouette.h"
@@ -80,6 +81,7 @@ Pal categoryColor(ItemCategory category) {
         case ItemCategory::Tool: return Pal::Denim;
         case ItemCategory::Weapon: return Pal::Violet;
         case ItemCategory::Misc: return Pal::Slate;
+        case ItemCategory::Armor: return Pal::Forest;
     }
     return Pal::Slate;
 }
@@ -148,6 +150,21 @@ InventoryScreen::Layout InventoryScreen::layout(Mode mode, const ui::Canvas& can
         addGrid(layout, canvas, Group::Stock, rows * kColumns, x + ui::kPad, gridY, kPriceRow + ui::kSlotGap);
         layout.footer = canvas.rect(x + ui::kPad, y + tradeHeight(rows) - ui::kPad - kFooter + 3, gridWidth(),
                                     kFooter - 3);
+    } else if (mode == Mode::Inventory) {
+        // The Equipment panel (game/equipment) at the top left, over the backpack; the hand
+        // crafting to the right of both, from near the top down to the backpack's bottom.
+        const int width = std::clamp(canvas.width() - panelWidth() - kPanelGap - 2 * ui::kMargin, panelWidth(),
+                                     kCraftingMaxWidth);
+        playerX = (canvas.width() - (panelWidth() + kPanelGap + width)) / 2;
+        const int bottom = playerY + playerHeight;
+        const int height = std::min(kCraftingMaxHeight, bottom - ui::kMargin);
+        layout.crafting = canvas.rect(playerX + panelWidth() + kPanelGap, bottom - height, width, height);
+        layout.panels.push_back({layout.crafting, sideTitle});
+        const equipui::PanelLayout equip =
+            equipui::panelLayout(canvas, playerX, playerY - kPanelGap - equipui::panelHeight(), panelWidth());
+        layout.panels.push_back({equip.panel, "Equipment"});
+        for (int i = 0; i < kEquipSlots; ++i) layout.slots.push_back({Group::Equipment, i, equip.slots[static_cast<std::size_t>(i)]});
+        layout.equipStats = equip.stats;
     } else {  // the crafting panel to the left, from near the top down to the backpack's bottom
         const int width = std::clamp(canvas.width() - panelWidth() - kPanelGap - 2 * ui::kMargin, panelWidth(),
                                      kCraftingMaxWidth);
@@ -250,6 +267,7 @@ ItemStack* InventoryScreen::slotStack(const SlotView& view, Context& ctx) const 
             const std::size_t entry = static_cast<std::size_t>(stockScroll_ * kColumns + view.index);
             return entry < stock_.size() ? &stock_[entry] : nullptr;
         }
+        case Group::Equipment: return ctx.equipment ? &ctx.equipment->slots[view.index] : nullptr;
     }
     return nullptr;
 }
@@ -299,6 +317,14 @@ void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std:
         if (!view.rect.contains(ctx.mouse.x, ctx.mouse.y)) continue;
         ItemStack* slot = slotStack(view, ctx);
         if (!slot) return;
+        if (view.group == Group::Equipment) {  // worn things (game/equipment): only what fits goes on
+            if (left && input.shiftDown() && held_.empty()) {
+                unequipInto(*slot, ctx.inventory.slots, db, PlayerInventory::kBackpackBegin);
+            } else {
+                clickEquipSlot(held_, *slot, static_cast<EquipSlot>(view.index), db);
+            }
+            return;
+        }
         if (view.group == Group::Chest && ctx.wallet && held_.empty() && !slot->empty() && slot->item == ctx.walletItem) {
             *ctx.wallet += slot->count;  // coins go straight into the wallet
             slot->clear();
@@ -310,6 +336,8 @@ void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std:
                 quickMove(*slot, ctx.inventory.slots, db);
             } else if (ctx.chest) {
                 quickMove(*slot, *ctx.chest, db);
+            } else if (mode_ == Mode::Inventory && ctx.equipment && equipFrom(*slot, *ctx.equipment, ctx.inventory.slots, db)) {
+                // something wearable: put on (what was worn takes its place)
             } else if (view.group == Group::Hotbar) {
                 quickMove(*slot, ctx.inventory.slots, db, kBackpack);
             } else {
@@ -342,7 +370,10 @@ float InventoryScreen::top(const Context& ctx) const {
     float y = static_cast<float>(ctx.canvas.pixelHeight);
     const Layout layout = currentLayout(ctx);
     for (const PanelView& panel : layout.panels) {
-        if (layout.crafting.w <= 0.0f || panel.rect.x != layout.crafting.x) y = std::min(y, panel.rect.y);
+        // (The inventory window's crafting panel is at the right, under the toasts: it counts.)
+        if (mode_ == Mode::Inventory || layout.crafting.w <= 0.0f || panel.rect.x != layout.crafting.x) {
+            y = std::min(y, panel.rect.y);
+        }
     }
     return y;
 }
@@ -387,7 +418,10 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
     // Pass 2: icons (the trade window greys what the trader won't buy).
     for (const SlotView& view : layout.slots) {
         const ItemStack* stack = slotStack(view, ctx);
-        if (!stack || stack->empty()) continue;
+        if (!stack || stack->empty()) {
+            if (view.group == Group::Equipment) equipui::drawSilhouette(batch, canvas, static_cast<EquipSlot>(view.index), view.rect);
+            continue;
+        }
         if (trade && playerGroup(view.group) && !trade->buys(stack->item)) {
             batch.image(&ctx.items.icons(), db.iconLayer(stack->item),
                         {view.rect.x + u * ui::kIconInset, view.rect.y + u * ui::kIconInset, u * kIconSize, u * kIconSize},
@@ -413,6 +447,11 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
                       ctx.coinFlash > 0.0f ? Pal::Ochre : Pal::Black);
     }
     if (trade) drawTrade(batch, ctx, layout);
+    if (layout.equipStats.w > 0.0f) {  // under the worn things: what they give (over an empty slot: what goes there)
+        const ItemStack* over = hovered && hovered->group == Group::Equipment ? slotStack(*hovered, ctx) : nullptr;
+        equipui::drawStats(batch, canvas, layout.equipStats, ctx.equipStats,
+                           over && over->empty() ? std::optional<EquipSlot>(static_cast<EquipSlot>(hovered->index)) : std::nullopt);
+    }
 
     // Tooltip for the hovered item.
     const ItemStack* hoveredStack = hovered ? slotStack(*hovered, ctx) : nullptr;
@@ -491,6 +530,7 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
         kind += ", tier " + std::to_string(def->tier);
     }
     if (def && def->food.edible()) kind += " - heals " + std::to_string(static_cast<int>(std::lround(def->food.heal)));
+    if (def && def->equip.wearable()) kind = equipKind(*def);  // "Armor - Chest, tier 3" (game/equipment)
     // In the trade window: what it costs, or what the trader pays for it.
     struct Extra {
         std::string text;
@@ -513,6 +553,7 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
         qualityLine = quality.name + ":";
         if (def && def->weapon != WeaponClass::None) qualityLine += " damage " + percent(quality.damage) + ",";
         if (def && !def->tool.empty() && def->weapon == WeaponClass::None) qualityLine += " power " + percent(quality.power) + ",";
+        if (def && def->equip.stats.defense > 0.0f) qualityLine += " defense " + percent(quality.defense) + ",";
         qualityLine += " worth " + times(quality.value);
     }
     if (mode_ == Mode::Trade && ctx.trade) {
@@ -589,6 +630,7 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
             if (def->food.mana > 0.0f) food += ", " + num(def->food.mana) + " mana";
             details.push_back({food, Pal::Black});
         }
+        for (const EquipLine& line : equipDetails(db, stack, ctx.equipment)) details.push_back({line.text, line.color});
         if (ctx.values) {
             const float each = ctx.values->of(stack.item) * quality.value;
             if (each > 0.0f) {
@@ -645,8 +687,12 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
         batch.text(x + u * 6, ty, e.text, s, rgba(e.color));
         ty += lineH;
         if (e.silhouette) {
+            // In its metal's colors: a weapon's `look metal`, else (forged armor) its tier's metal.
             const ItemDef* item = db.find(stack.item);
-            ui::drawSilhouette(batch, canvas, silhouette, ui::metalTones(item ? item->look.metal : std::string()), x + u * 6, ty);
+            const std::string_view metal = !item ? std::string_view{}
+                                           : !item->look.metal.empty() ? std::string_view(item->look.metal)
+                                                                       : ui::tierMetal(item->tier);
+            ui::drawSilhouette(batch, canvas, silhouette, ui::metalTones(metal), x + u * 6, ty);
             ty += pictureH;
         }
     }

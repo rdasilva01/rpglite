@@ -25,8 +25,8 @@ Vec3 forwardOf(float yaw) {
     return {-std::sin(yaw), 0.0f, -std::cos(yaw)};
 }
 
-// "iron_sword@2": an item id and a quality (no "@": Common); "iron_sword@2#<shape>" a
-// forged piece of that shape (encodeShape: the forging log prints it as "forged shape: ...").
+}  // namespace
+
 ItemStack itemWithQuality(std::string_view spec) {
     ItemStack out;
     out.count = 1;
@@ -40,6 +40,8 @@ ItemStack itemWithQuality(std::string_view spec) {
     if (at != std::string_view::npos) out.quality = clampQuality(std::atoi(std::string(spec.substr(at + 1)).c_str()));
     return out;
 }
+
+namespace {
 
 // Whether a stack is what a spec asks for: its item and quality, and its shape if the spec
 // gives one (without: any shape).
@@ -56,7 +58,7 @@ constexpr std::string_view kTestOptions[] = {
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
     "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift", "--hurt",
-    "--guide-unlock",
+    "--guide-unlock", "--equip", "--equip-every",
 };
 
 }  // namespace
@@ -312,6 +314,10 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.reloadAfter = std::strtof(argv[++i], nullptr);  // simulated seconds, then F9 (reload the save) once
         } else if (std::strcmp(arg, "--guide-unlock") == 0 && hasValue) {
             options.guideUnlock = argv[++i];  // Guide entries unlocked at start (all: every one)
+        } else if (std::strcmp(arg, "--equip") == 0 && hasValue) {
+            options.equip = argv[++i];  // <item>[@<quality>],...|-<slot>: worn from the start (game/equipment)
+        } else if (std::strcmp(arg, "--equip-every") == 0 && hasValue) {
+            options.equipEvery = std::max(0.0f, std::strtof(argv[++i], nullptr));  // ...one every so many seconds instead
         } else if (std::strcmp(arg, "--foreground") == 0) {
             foreground = true;  // a scripted run that still takes the focus and the real mouse
         } else {
@@ -543,6 +549,9 @@ void RpgApp::applyTradeOptions(engine::AppContext& ctx) {
         bool match = false;
         if (stock && view.group == InventoryScreen::Group::Stock) {
             match = view.index < static_cast<int>(wares.size()) && matchesSpec(wares[static_cast<std::size_t>(view.index)], want);
+        } else if (!stock && view.group == InventoryScreen::Group::Equipment) {  // something worn
+            const ItemStack& worn = equipment_.slots[view.index];
+            match = matchesSpec(worn, want);
         } else if (!stock && view.group != InventoryScreen::Group::Stock) {
             const int slot = view.group == InventoryScreen::Group::Hotbar ? view.index
                                                                           : PlayerInventory::kBackpackBegin + view.index;

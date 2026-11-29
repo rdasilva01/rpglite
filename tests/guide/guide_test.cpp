@@ -180,9 +180,9 @@ TEST_CASE("guide: data/guide.txt parses, and every icon and subject is something
     }
     for (const SkillDef& s : skills.skills()) groups.insert(guideSubject(s.group));
     for (const OutfitDef* r : characters.roles()) roles.insert(r->id);
-    for (const ItemCategory c : {ItemCategory::Material, ItemCategory::Food, ItemCategory::Tool, ItemCategory::Weapon, ItemCategory::Misc}) {
-        categories.insert(std::string(categoryName(c)));
-    }
+    for (int c = 0; c <= static_cast<int>(kLastCategory); ++c) categories.insert(std::string(categoryName(static_cast<ItemCategory>(c))));
+    std::set<std::string> slots;  // equipment slots (game/equipment)
+    for (int i = 0; i < kEquipSlots; ++i) slots.insert(std::string(equipSlotName(static_cast<EquipSlot>(i))));
     const std::set<std::string> stations = {"hand", "workbench", "campfire", "furnace", "anvil"};
     const auto known = [&](const GuideCondition& c) -> bool {
         const std::string& s = c.subject;
@@ -194,7 +194,8 @@ TEST_CASE("guide: data/guide.txt parses, and every icon and subject is something
             case GuideEventKind::Gather: return resources.find(s) || skills.find(s);
             case GuideEventKind::Skill: return skills.find(s) || groups.contains(s);
             case GuideEventKind::Craft: return item || stations.contains(s);
-            case GuideEventKind::Forge: return item || classes.contains(s);
+            case GuideEventKind::Forge: return item || classes.contains(s) || slots.contains(s) || categories.contains(s);
+            case GuideEventKind::Equip: return (item && items.find(s)->equip.wearable()) || slots.contains(s) || s == "armor" || s == "accessory";
             case GuideEventKind::Learn: return forge.technique(s) || s == "trick" || s == "book";
             case GuideEventKind::Place: return stations.contains(s) && s != "hand";
             case GuideEventKind::Finisher: return finishers.contains(s) || classes.contains(s) || s == "unarmed";
@@ -244,6 +245,47 @@ TEST_CASE("guide: events unlock what they answer, once") {
     CHECK(ids(guide.notify(db, {GuideEventKind::Skill, "mining", "gathering", 12})) == std::vector<std::string>{"miner"});
     CHECK(guide.notify(db, {GuideEventKind::Forge, "iron_sword", "sword", 3}).empty());
     CHECK(ids(guide.notify(db, {GuideEventKind::Forge, "iron_sword", "sword", 4})) == std::vector<std::string>{"legend"});
+}
+
+TEST_CASE("guide: putting armor on and forging it (game/equipment)") {
+    const GuideDb db = parseGuide(R"(
+chapter armor Armor
+entry chest
+  title Chest armor
+  unlock equip chest
+entry trinket
+  title Trinkets
+  unlock equip accessory
+entry plate
+  title Forged plate
+  unlock forge armor
+entry fine_helm
+  title A fine helm
+  unlock forge head 1
+)");
+    Guide guide;
+    // Equip: the item, alt its slot, also armor or accessory.
+    GuideEvent helmet{GuideEventKind::Equip, "iron_helmet", "head"};
+    helmet.also = "armor";
+    CHECK(guide.notify(db, helmet).empty());
+    GuideEvent cuirass{GuideEventKind::Equip, "iron_cuirass", "chest"};
+    cuirass.also = "armor";
+    CHECK(ids(guide.notify(db, cuirass)) == std::vector<std::string>{"chest"});
+    GuideEvent ring{GuideEventKind::Equip, "silver_ring", "ring"};
+    ring.also = "accessory";
+    CHECK(ids(guide.notify(db, ring)) == std::vector<std::string>{"trinket"});
+    // Forge: armor answers to its slot and its category, weapons don't.
+    GuideEvent sword{GuideEventKind::Forge, "iron_sword", "sword", 2};
+    sword.also = "weapon";
+    CHECK(guide.notify(db, sword).empty());
+    GuideEvent common{GuideEventKind::Forge, "iron_helmet", "head", 0};
+    common.also = "armor";
+    CHECK(ids(guide.notify(db, common)) == std::vector<std::string>{"plate"});
+    GuideEvent fine = common;
+    fine.value = 1;
+    CHECK(ids(guide.notify(db, fine)) == std::vector<std::string>{"fine_helm"});
+    CHECK(parseGuideEvent("equip") == GuideEventKind::Equip);
+    CHECK(guideEventName(GuideEventKind::Equip) == "equip");
 }
 
 TEST_CASE("guide: counted conditions count matching events and their amounts") {

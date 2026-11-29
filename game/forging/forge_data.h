@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -116,6 +117,7 @@ struct ForgeStep {
 // A weapon class's forging: its instructions and the shape to aim for.
 struct ForgeClass {
     WeaponClass weapon = WeaponClass::None;
+    std::optional<EquipSlot> armor;  // an armor piece's class instead (`class head`...; game/equipment)
     std::string name;               // "Sword"
     std::vector<ForgeStep> steps;   // the instructions: "Draw out x3, Bevel x2, Point, Quench"
     ForgeProfile target;            // the shape (from its drawing)
@@ -183,6 +185,8 @@ public:
     const ForgeTuning& tuning() const { return tuning_; }
     const TechniqueDef* technique(std::string_view id) const;
     const ForgeClass* forClass(WeaponClass weapon) const;
+    const ForgeClass* forArmor(EquipSlot slot) const;  // armor pieces (game/equipment)
+    const ForgeClass* forItem(const ItemDef& item) const;  // by its weapon class, else its armor slot
     const ForgeMetal* metalOfTier(int tier) const;
     const ForgeMetal* metal(std::string_view id) const;
     // The XP a forged piece gives, as a share of its recipe's, by its quality.

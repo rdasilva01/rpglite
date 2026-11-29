@@ -88,7 +88,20 @@ shop tanner
   sells feather 4-12
   sells bone 2-5 50%
   sells antler 1-2 30%
+  # Leather goods and trinkets (game/equipment).
+  sells leather 2-5
+  sells cloth 2-6 70%
+  sells leather_gloves 1 50%
+  sells leather_boots 1 50%
+  sells leather_hood 1 40%
+  sells leather_pants 1 30%
+  sells leather_jerkin 1 25%
+  sells fur_cloak 1 20%
+  sells bone_charm 1 30%
+  sells fang_necklace 1 20%
   buys hide wool feather bone fang antler slime_gel
+  buys leather cloth leather_gloves leather_boots leather_hood leather_pants leather_jerkin fur_cloak
+  buys wool_cap wool_tunic wool_trousers wool_cloak bone_charm fang_necklace
 
 shop builder
   name Wood and Stone
@@ -144,7 +157,12 @@ shop general
   sells workbench 1 30%
   sells copper_ingot 2-4 40% town
   sells copper_pickaxe 1 30% town
+  sells wool_cap 1 40%
+  sells wool_tunic 1 30%
+  sells wool_trousers 1 30%
+  sells wool_cloak 1 20%
   buys category:material category:food flower
+  buys wool_cap wool_tunic wool_trousers wool_cloak
 
 shop smith
   name Smithy
@@ -165,6 +183,23 @@ shop smith
   sells weapon:spear 1 40%
   sells weapon:hammer 1 30%
   sells anvil 1 20%
+  # Armor (game/equipment), up to the tier the smith stocks there.
+  sells copper_helmet 1 30%
+  sells copper_cuirass 1 20%
+  sells copper_greaves 1 25%
+  sells copper_boots 1 30%
+  sells copper_gauntlets 1 30%
+  sells iron_helmet 1 25%
+  sells iron_cuirass 1 15%
+  sells iron_greaves 1 20%
+  sells iron_boots 1 25%
+  sells iron_gauntlets 1 25%
+  sells silver_helmet 1 15%
+  sells silver_cuirass 1 10%
+  sells silver_greaves 1 12%
+  sells silver_boots 1 15%
+  sells silver_gauntlets 1 15%
+  sells copper_ring 1 25%
   # A town's smith is a master: books of the craft (data/forging.txt) as well.
   sells book_folding 1 60% town
   sells book_normalizing 1 60% town
@@ -177,6 +212,11 @@ shop smith
   buys copper_ore iron_ore silver_ore gold_ore moonstone
   buys copper_ingot iron_ingot silver_ingot gold_ingot moonsteel_ingot
   buys weapon:sword weapon:dagger weapon:spear weapon:hammer tool:axe tool:pickaxe
+  buys copper_helmet copper_cuirass copper_greaves copper_boots copper_gauntlets copper_ring
+  buys iron_helmet iron_cuirass iron_greaves iron_boots iron_gauntlets
+  buys silver_helmet silver_cuirass silver_greaves silver_boots silver_gauntlets silver_ring
+  buys gold_helmet gold_cuirass gold_greaves gold_boots gold_gauntlets gold_amulet
+  buys moonsteel_helmet moonsteel_cuirass moonsteel_greaves moonsteel_boots moonsteel_gauntlets moonstone_ring
 
 shop tavern
   name Tavern
@@ -207,6 +247,7 @@ shop farmstead
   sells apple 3-8
   sells raw_meat 1-3 50%
   sells feather 2-6 50%
+  sells cloth 1-3 40%
   buys berries mushroom flower fiber hide
 
 shop herbalist

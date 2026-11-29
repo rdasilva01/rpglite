@@ -18,7 +18,7 @@
 #                           events (items: this many obtained). The events:
 #       obtain <item|category|class>  an item came into the inventory (picked up, taken
 #                                  from a chest, crafted, bought...); categories: material,
-#                                  food, tool, weapon, misc; weapon classes: sword, axe,
+#                                  food, tool, weapon, armor, misc; weapon classes: sword, axe,
 #                                  spear, dagger, hammer, bow, staff, pickaxe; the value is
 #                                  its quality
 #       hold <item|category|class> an item taken in hand
@@ -30,7 +30,12 @@
 #       craft <item|station>       something crafted (stations: hand, workbench, campfire,
 #                                  furnace, anvil)
 #       forge <item|class> [<quality>]  a piece forged at the anvil (quality -1 Flawed ..
-#                                  4 Legendary)
+#                                  4 Legendary); armor answers to its slot (head, chest,
+#                                  legs, feet, hands), and every piece to its category
+#                                  (weapon, tool, armor)
+#       equip <item|slot|armor|accessory> [<quality>]  something put on in the Equipment
+#                                  panel (slots: head, chest, legs, feet, hands, back,
+#                                  amulet, ring)
 #       learn <technique|trick|book>  a forging technique known (data/forging.txt): a trick
 #                                  discovered or a book read
 #       place <station>            a crafting station set down
@@ -244,7 +249,7 @@ entry crafting_skills
   icon handle
   unlock skill crafting 2
   hint Keep crafting to learn more.
-  text Woodworking, Smithing and Cooking grow with every craft. Higher tiers ask for more, and a recipe you can't make yet shows the level it needs.
+  text Woodworking, Smithing, Tailoring and Cooking grow with every craft. Higher tiers ask for more, and a recipe you can't make yet shows the level it needs.
 
 # --- forging ---------------------------------------------------------------------------
 chapter forging Forging
@@ -300,6 +305,37 @@ entry legendary
   unlock forge any 4
   hint Only the finest smiths learn this one.
   text You have forged a Legendary piece: few hands ever will. Its frame glows gold in your pack.
+
+# --- armor -----------------------------------------------------------------------------
+chapter armor Armor
+
+entry equipment
+  title Wearing armor
+  icon iron_helmet
+  unlock equip
+  unlock obtain armor
+  hint Find or make a piece of armor to learn more.
+  text The inventory's Equipment panel, at its top left, has a slot each for the head, chest, legs, feet, hands and back, and two for an amulet and a ring. Shift-click a piece in your pack to put it on; Shift-click it in its slot to take it off.
+  text Armor shows on you and softens every blow: 50 defense halves it, and no amount of it stops a blow entirely. Amulets and rings give health or damage instead.
+  tip Hold Shift over a piece to see what wearing it would change.
+
+entry armor_ladder
+  title Cloth, leather and metal
+  icon leather_jerkin
+  unlock obtain cloth
+  unlock obtain leather
+  unlock skill tailoring 2
+  hint Turn wool or hides into something to wear to learn more.
+  text At the workbench wool becomes cloth and hides become leather (Tailoring): caps, tunics, hoods, jerkins, boots and gloves.
+  text Metal armor comes from ingots at the anvil, tier by tier like the weapons: helmets, cuirasses, greaves, boots and gauntlets.
+
+entry forged_armor
+  title Forging armor
+  icon iron_cuirass
+  unlock forge armor
+  hint Pick Forge for a piece of metal armor at an anvil to learn more.
+  text Metal armor forges like a blade: thin plates drawn out and bent. A better piece's quality raises its defense.
+  text The plate keeps the shape you gave it: hold Shift over it to see.
 
 # --- combat and combos -----------------------------------------------------------------
 chapter combat Combat and combos
@@ -534,7 +570,7 @@ entry skills
   unlock open skills
   unlock skill any 2
   hint Press K to learn more.
-  text K opens the Skills window. You get better at what you do: gathering trains Woodcutting, Mining and Foraging; fighting Melee, Archery and Magic; crafting Woodworking, Smithing and Cooking.
+  text K opens the Skills window. You get better at what you do: gathering trains Woodcutting, Mining and Foraging; fighting Melee, Archery and Magic; crafting Woodworking, Smithing, Tailoring and Cooking.
   text Each level adds a little: more damage with a skill's weapons, more power behind each swing at a tree or a rock.
 
 entry journeyman

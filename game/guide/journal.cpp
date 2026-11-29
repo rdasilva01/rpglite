@@ -218,6 +218,20 @@ void RpgApp::watchGuide() {
         }
         w.hand = hand.empty() ? std::string() : hand.item;
     }
+    // Armor and accessories put on (game/equipment): a slot holding something new.
+    w.worn.resize(static_cast<std::size_t>(kEquipSlots));
+    for (int i = 0; i < kEquipSlots; ++i) {
+        const ItemStack& s = equipment_.slots[i];
+        std::string& had = w.worn[static_cast<std::size_t>(i)];
+        if (s.empty() ? had.empty() : had == s.item) continue;
+        if (!s.empty()) {
+            const auto slot = static_cast<EquipSlot>(i);
+            GuideEvent e{GuideEventKind::Equip, s.item, std::string(equipSlotName(slot)), s.quality};
+            e.also = isAccessory(slot) ? "accessory" : "armor";
+            note(e);
+        }
+        had = s.empty() ? std::string() : s.item;
+    }
     // Skill levels.
     for (const SkillDef& def : skills_.db().skills()) {
         if (!slow) break;
@@ -239,7 +253,14 @@ void RpgApp::watchGuide() {
     if (forged && !w.forged) {
         const ItemStack& made = forging_.outcome()->made;
         const ItemDef* def = items_.db().find(made.item);
-        note({GuideEventKind::Forge, made.item, def ? std::string(weaponClassName(def->weapon)) : std::string(), made.quality});
+        // Weapons and tools answer to their class, armor to its slot (and all to "armor").
+        const bool armor = def && def->weapon == WeaponClass::None && def->equip.wearable();
+        GuideEvent e{GuideEventKind::Forge, made.item,
+                     armor ? std::string(equipSlotName(*def->equip.slot))
+                           : (def ? std::string(weaponClassName(def->weapon)) : std::string()),
+                     made.quality};
+        if (def) e.also = std::string(categoryName(def->category));
+        note(e);
     }
     w.forged = forged;
     // Stations the player set down.

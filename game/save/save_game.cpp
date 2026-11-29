@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 
+#include "game/equipment/equipment_save.h"
 #include "game/palette.h"
 #include "game/world/props.h"
 
@@ -499,7 +500,7 @@ bool readGuide(SaveLine& l, SaveGame& g) {
 }
 
 // The sections in file order. New ones go anywhere (readers don't care about the order).
-constexpr std::array<SaveSectionDef, 14> kSections = {{
+constexpr std::array<SaveSectionDef, 15> kSections = {{
     {"game", writeGame, readGame},
     {"clock", writeClock, readClock},
     {"player", writePlayer, readPlayer},
@@ -514,9 +515,19 @@ constexpr std::array<SaveSectionDef, 14> kSections = {{
     {"vendors", writeVendors, readVendors},
     {"forging", writeForging, readForging},
     {"guide", writeGuide, readGuide},
+    {"equipment", writeEquipment, readEquipment},  // game/equipment/equipment_save.cpp
 }};
 
 }  // namespace
+
+void writeStackKind(SaveWriter& w, const ItemStack& stack) {
+    writeKind(w, stack);
+}
+
+void readStackKind(SaveLine& l, ItemStack& stack) {
+    stack.quality = readQuality(l);
+    stack.shape = readShape(l);
+}
 
 std::span<const SaveSectionDef> saveSections() {
     return kSections;

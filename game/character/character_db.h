@@ -115,7 +115,7 @@ struct HairStyleDef {
 
 // --- outfits -----------------------------------------------------------------------------
 
-// Equipment slots. Outfits fill them with pieces; equipped items will later replace pieces.
+// Equipment slots. Outfits fill them with pieces; equipped items replace pieces (game/equipment).
 enum class Slot : std::uint8_t { Head, Chest, Legs, Feet, Hands, Back, Count };
 inline constexpr std::size_t kSlotCount = static_cast<std::size_t>(Slot::Count);
 std::string_view slotName(Slot slot);

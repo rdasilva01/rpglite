@@ -5,6 +5,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "game/guide/character_editor.h"
 #include "game/guide/guide.h"
@@ -20,6 +21,7 @@ struct GuideWatch {
     bool synced = false;  // false: the next look takes a snapshot, unlocking quietly what it shows
     std::unordered_map<std::string, int> items;  // inventory counts per item
     std::string hand;
+    std::vector<std::string> worn;  // what's in each equipment slot (game/equipment)
     std::unordered_map<std::string, int> skills;  // levels
     std::set<std::string> known;                  // forging techniques
     std::unordered_map<std::uint64_t, int> alive;  // living creatures: id -> species

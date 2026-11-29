@@ -30,7 +30,7 @@ enum class GuideEventKind : std::uint8_t {
     Gather,    // a resource gathered (felled, mined, picked): its id, alt its skill
     Skill,     // a skill reached a level: the skill, value the level
     Craft,     // something crafted: the item, alt the station (hand, workbench...); amount times
-    Forge,     // a piece forged: the item, alt its weapon class, value its quality
+    Forge,     // a piece forged: the item, alt its weapon class (armor: its slot), also its category, value its quality
     Learn,     // a forging technique known: its id, alt "trick" (discovered) or "book" (read)
     Place,     // a crafting station set down: the station
     Finisher,  // a combo finisher struck: its name (lowercase_with_underscores), alt the weapon class
@@ -47,6 +47,7 @@ enum class GuideEventKind : std::uint8_t {
     Dawn,      // the sun came up (6:00)
     Rain,      // rain began
     Defeat,    // the player was knocked out
+    Equip,     // something put on (game/equipment): the item, alt its slot, also "armor" or "accessory"; value its quality
     Count
 };
 std::string_view guideEventName(GuideEventKind kind);

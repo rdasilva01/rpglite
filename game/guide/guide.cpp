@@ -13,6 +13,7 @@ namespace {
 constexpr std::array<std::string_view, static_cast<std::size_t>(GuideEventKind::Count)> kEventNames = {
     "start", "obtain", "hold",  "gather", "skill", "craft", "forge", "learn", "place",  "finisher", "dodge", "guard",
     "kill",  "enter",  "talk",  "trade",  "eat",   "open",  "coins", "night", "dawn", "rain",     "defeat",
+    "equip",
 };
 
 std::string countKey(std::string_view entry, int condition) {

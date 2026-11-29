@@ -1199,6 +1199,12 @@ TEST_CASE("weapon models: a forged piece's part comes from its shape; the grip s
                                                     {WeaponClass::Hammer, 0.36f}, {WeaponClass::Pickaxe, 0.36f}};
     for (const ForgeClass& c : db.classes()) {
         CAPTURE(c.name);
+        if (c.armor) {  // armor's classes (game/equipment) shape plates, not weapon models
+            CHECK(c.weapon == WeaponClass::None);
+            CHECK_FALSE(forgedModel(c.weapon));
+            CHECK(buildWeaponModel(weaponItem(c.weapon, 1.0f), {}, forgedShape(c.target)).mesh.vertices.empty());
+            continue;
+        }
         REQUIRE(forgedModel(c.weapon));
         const ItemDef item = weaponItem(c.weapon, 1.0f);
         const WeaponModelData designed = buildWeaponModel(item, {});

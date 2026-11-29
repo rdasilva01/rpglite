@@ -69,6 +69,7 @@ struct ForgeSetup {
     std::string recipe;        // the recipe it came from
     std::string metal;         // ForgeMetal id
     WeaponClass weapon = WeaponClass::None;
+    std::optional<EquipSlot> armor;  // an armor piece: its class by slot instead (game/equipment)
     int smithing = 1;          // the smith's level
     int recipeLevel = 1;       // the level the recipe needs
     std::uint32_t seed = 0;    // cracks are rolled from it

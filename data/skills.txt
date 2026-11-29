@@ -96,3 +96,9 @@ skill cooking
   group Crafting
   icon cooked_meat
   desc Meals from the campfire. Cooked food heals far more than raw.
+
+skill tailoring
+  name Tailoring
+  group Crafting
+  icon cloth
+  desc Cloth from wool and leather from hides, and the clothes and armor made of them.

@@ -192,6 +192,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
         for (const ItemStack& stack : rollLoot(*kit, seed_)) inventory_.add(items_.db(), stack.item, stack.count);
     }
     applyStartOptions(ctx);
+    applyEquipOptions();  // --equip
     if (!options_.talk.empty()) talkAtStart();
     if (!options_.trade.empty()) tradeAtStart(ctx);
     applyCombatOptions();
@@ -306,7 +307,7 @@ bool RpgApp::loadResources() {
 
 void RpgApp::buildPlayerModel() {
     const MaterialLookup layerOf = [&](std::string_view name) { return materials_.layerOf(name); };
-    player_.build(characters_.db(), playerAppearance_, layerOf);
+    player_.build(characters_.db(), wornAppearance(), layerOf);  // dressed in what's worn (game/equipment)
 }
 
 void RpgApp::setPlayerAppearance(Appearance appearance) {
@@ -463,6 +464,7 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
     ++worldTicks_;
     tickSaves(ctx);  // F6, F9, autosaves
     tickWindowsAndActions(ctx);
+    tickEquipment(dt);  // worn means shown; the gear's max health
     // Coins never stay in the inventory (from a chest, an old save...): into the wallet.
     const std::uint64_t coinsStart = engine::nowNs();
     if (const int coins = inventory_.count(kCoinItem); coins > 0) {
@@ -893,6 +895,8 @@ InventoryScreen::Context RpgApp::screenContext(engine::AppContext& ctx) {
     context.coinFlash = trading_.flash();
     context.walletItem = kCoinItem;
     context.values = &trading_.values();
+    context.equipment = &equipment_;  // the inventory window's Equipment panel
+    context.equipStats = equipmentStats();
     if (screen_.mode() == InventoryScreen::Mode::Trade) {
         context.trade = trading_.desk();
         context.traderName = trading_.traderName();
@@ -1445,7 +1449,9 @@ void RpgApp::renderShowcase(engine::AppContext& ctx, float alpha) {
 
 void RpgApp::renderCharacters(engine::AppContext& ctx, float alpha) {
     if (lineupDirty_) {
-        lineup_.build(characters_.db(), [&](std::string_view name) { return materials_.layerOf(name); });
+        // With --equip, everyone in the lineup wears it too (armor on every race and class).
+        lineup_.build(characters_.db(), [&](std::string_view name) { return materials_.layerOf(name); },
+                      [&](Appearance& a) { if (!options_.equip.empty()) dress(a, items_.db(), equipment_); });
         lineupDirty_ = false;
     }
     ctx.status = "Characters  (F1: next view, Space: turn them around)";
@@ -1499,6 +1505,7 @@ CombatWorld RpgApp::combatWorld() {
     const ItemDef* hand = handItem();
     w.damageScale = playerSkills_.damageScale(skills_.db(), skills_.db().forWeapon(hand ? hand->weapon : WeaponClass::None));
     if (hand) w.damageScale *= items_.db().quality(inventory_.selectedStack().quality).damage;  // a forged piece's quality
+    w.damageScale *= 1.0f + equipmentStats().damage;  // rings and amulets
     // With a tool in hand and no creature about, swings turn toward what it gathers.
     w.fallbackTarget = [this](Vec3 from, float yaw, float range, float halfAngle) -> std::optional<Vec3> {
         const ToolStats tool = toolStats(handItem());
@@ -1830,7 +1837,7 @@ void RpgApp::tickCreatures(engine::AppContext& ctx, float dt) {
 void RpgApp::hurtPlayer(float damage, Vec3 direction, float knockback, std::uint64_t attacker) {
     CreatureAttack attack;
     attack.creature = attacker;
-    attack.damage = damage;
+    attack.damage = damageAfterDefense(damage, equipmentStats().defense);  // armor softens every blow
     attack.direction = direction;
     attack.knockback = knockback;
     attack.from = player_.body().position - direction;

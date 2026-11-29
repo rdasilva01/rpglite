@@ -35,6 +35,9 @@ struct MetalTones {
     Pal body = Pal::Stone, lit = Pal::StoneLight, shade = Pal::Slate;
 };
 MetalTones metalTones(std::string_view material);
+// The metal material of an item tier (2 copper .. 6 moonsteel; "" otherwise): forged armor
+// names no `look metal`, its tier says what it was forged from.
+std::string_view tierMetal(int tier);
 
 // Its frame (a Sand box with an ink border) and the piece inked inside it, the box's
 // top-left at (x, y), screen pixels on the UI grid. silhouetteBox is the box's size.

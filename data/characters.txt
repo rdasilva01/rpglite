@@ -3,7 +3,7 @@
 #
 # A character is assembled from parts (game/character/character_builder.cpp builds the
 # shapes): a race, a hair style and hair color, and an outfit (a class for the player, a
-# role for villagers). Equipped items will later replace outfit pieces slot by slot.
+# role for villagers). Equipped items (data/items.txt: `wear`) replace outfit pieces slot by slot.
 #
 # Paints: wherever a color goes, write a palette color from game/palette.h (Rose), a
 # material from data/materials.txt (cloth_sky), "skin" or "hair" (the character's own).

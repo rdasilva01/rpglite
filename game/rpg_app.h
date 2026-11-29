@@ -22,6 +22,7 @@
 #include "game/combat/weapons.h"
 #include "game/crafting/station_view.h"
 #include "game/crafting/workshop.h"
+#include "game/equipment/equipment.h"
 #include "game/creatures/bestiary.h"
 #include "game/creatures/creature_view.h"
 #include "game/creatures/creatures.h"
@@ -171,8 +172,23 @@ public:
     void openCharacterEditor();
     bool guideUnread() const;
     void noteGuide(const GuideEvent& event, bool quiet = false);
+    // Equipment (game/equipment): what the player wears (the model follows it each tick),
+    // and what it all gives: defense against every blow, more health, more damage.
+    PlayerEquipment& equipment() { return equipment_; }
+    EquipStats equipmentStats() const;
 
 private:
+    // Equipment (game/equipment/equipment_app.cpp).
+    Appearance wornAppearance();  // playerAppearance_ dressed in what's worn
+    void tickEquipment(float dt);
+    bool equipOne(const std::string& spec);
+    void applyEquipOptions();
+    void tickEquipOptions(float dt);
+    PlayerEquipment equipment_;
+    std::string dressedAs_;                // lookKey of the model as built
+    std::vector<std::string> equipQueue_;  // --equip-every: still to put on
+    float equipWait_ = 0.0f;
+
     bool loadShaders();
     bool loadMaterials();
     bool loadItems();

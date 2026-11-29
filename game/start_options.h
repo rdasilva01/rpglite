@@ -3,11 +3,13 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "engine/app/app.h"
 #include "engine/math/vec.h"
 #include "game/env/time_of_day.h"
 #include "game/env/weather.h"
+#include "game/items/inventory.h"
 #include "game/player/follow_camera.h"
 #include "game/world/settlements.h"
 
@@ -161,6 +163,11 @@ struct RpgOptions {
     float reloadAfter = 0.0f;
     bool noHud = false;  // --no-hud: draw the World view without any UI (clean recordings)
     bool holdShift = false;  // --shift: windows act as if Shift were held (tooltip details, for screenshots)
+    // Equipment (game/equipment). --equip <item>[@<quality>],...: worn from the start (a
+    // "-<slot>" entry takes that slot off); the Characters view's lineup wears them too.
+    // --equip-every <seconds>: put them on one at a time instead (videos of the look changing).
+    std::string equip;
+    float equipEvery = 0.0f;
     // A run for screenshots and checks (--quit-after, --screenshot, --freeze-after, or any
     // option that sets up a scene or drives the player): it neither loads nor writes the
     // user's real save; only --save-dir's.
@@ -187,5 +194,9 @@ struct StartTimers {
 // Reads the command line into the engine's config (--quit-after, --screenshot,
 // --no-vsync) and the game's options. On a bad argument it logs why and returns false.
 bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOptions& options);
+// An item spec on the command line (--hand, --hover, --buy, --equip...): "iron_sword@2" is an
+// item id and a quality (no "@": Common), "iron_sword@2#<shape>" a forged piece of that shape
+// (encodeShape: the forging log prints it as "forged shape: ..."). One of it.
+ItemStack itemWithQuality(std::string_view spec);
 
 }  // namespace rpg

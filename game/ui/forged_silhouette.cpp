@@ -65,6 +65,17 @@ MetalTones metalTones(std::string_view material) {
     return {};
 }
 
+std::string_view tierMetal(int tier) {
+    switch (tier) {
+        case 2: return "metal_copper";
+        case 3: return "metal_iron";
+        case 4: return "metal_silver";
+        case 5: return "metal_gold";
+        case 6: return "metal_moon";
+        default: return {};
+    }
+}
+
 engine::Vec2 silhouetteBox(const Canvas& canvas, const Silhouette& s) {
     return {canvas.px(static_cast<float>(s.width * kCell + 2 * kPadding + 2)),
             canvas.px(static_cast<float>(s.height * kCell + 2 * kPadding + 2))};

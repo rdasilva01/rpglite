@@ -843,3 +843,30 @@ material embers embers
   speckle density=0.25 | ink:1
   speckle density=0.12 seed=3 | ink:2
   speckle density=0.04 seed=5 | ink:3
+
+# Mail for armor (data/items.txt: cuirasses and greaves), one per metal: small rings with
+# bright edges, like `metal`, in the tier metals' colors.
+material mail_copper metal_copper
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.06 seed=3 | ink:2
+
+material mail_iron metal_iron
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.06 seed=3 | ink:2
+
+material mail_silver metal_silver
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.06 seed=3 | ink:2
+
+material mail_gold gold
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.06 seed=3 | ink:2
+
+material mail_moon metal_moon
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.06 seed=3 | ink:2

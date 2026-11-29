@@ -163,6 +163,7 @@ void RpgApp::captureGame(SaveGame& out) const {
     out.guide = journal_.guide.state();
     out.kills = creatures_.killRecords();
     out.trade = trading_.state(clock_.totalHours());
+    out.equipment = equipment_;
 }
 
 // Puts a save's state into the running game (at start, or over a game in progress: F9).
@@ -193,6 +194,7 @@ void RpgApp::restoreGame(const SaveGame& game) {
     creatures_.restoreKills(game.kills);
 
     inventory_ = game.inventory;
+    equipment_ = game.equipment;  // before the player: their health max and look count it
     playerSkills_.restore(game.skills);
     trading_.restore(game.trade);
     forging_.restore(game.forgingKnown);
@@ -200,6 +202,7 @@ void RpgApp::restoreGame(const SaveGame& game) {
     if (game.player) {
         const SavedPlayer& p = *game.player;
         PlayerVitals vitals;
+        vitals.maxHealth += equipmentStats().health;  // an amulet's
         vitals.health = p.health;
         vitals.stamina = std::clamp(p.stamina, 0.0f, vitals.maxStamina);
         vitals.mana = std::clamp(p.mana, 0.0f, vitals.maxMana);

@@ -57,7 +57,7 @@ Forging::Read Forging::read(const ItemDef& book) {
 bool Forging::forgeable(const RecipeDef& recipe, const ItemDb& items) const {
     if (recipe.station != Station::Anvil) return false;
     const ItemDef* out = items.find(recipe.output.item);
-    return out && out->weapon != WeaponClass::None && db_.forClass(out->weapon) && db_.metalOfTier(out->tier);
+    return out && db_.forItem(*out) && db_.metalOfTier(out->tier);  // weapons, tools and armor (game/equipment)
 }
 
 bool Forging::start(const RecipeDef& recipe, std::uint64_t anvil, ForgeWorld& w) {
@@ -84,6 +84,7 @@ bool Forging::start(const RecipeDef& recipe, std::uint64_t anvil, ForgeWorld& w)
     setup.recipe = recipe.id;
     setup.metal = db_.metalOfTier(out->tier)->id;
     setup.weapon = out->weapon;
+    if (out->weapon == WeaponClass::None) setup.armor = out->equip.slot;
     setup.smithing = level;
     setup.recipeLevel = recipe.level;
     setup.seed = engine::hashCombine(engine::hashCombine(w.seed ^ kPieceSalt, ++pieces_), engine::hashString(recipe.id));

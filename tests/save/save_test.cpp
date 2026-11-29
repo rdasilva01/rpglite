@@ -208,6 +208,15 @@ SaveGame sampleGame() {
     odo.bought = {{"log", 3}};
     g.trade.vendors[0x42] = odo;
     g.forgingKnown = {"folding", "clay_temper", "technique_from_the_future"};
+    // What's worn ([equipment]): forged armor keeps its quality and shape, like the inventory's.
+    g.equipment.at(EquipSlot::Chest) = {"iron_cuirass", 1, 2, sampleShape(11)};
+    g.equipment.at(EquipSlot::Head) = {"iron_helmet", 1, 0, sampleShape(13)};  // a Common forged piece
+    g.equipment.at(EquipSlot::Legs) = {"copper_greaves", 1, -1};
+    g.equipment.at(EquipSlot::Ring) = {"silver_ring", 1};
+    g.equipment.at(EquipSlot::Back) = {"cloak_from_the_future", 1};  // unknown ids are kept
+    // The Guide ([guide]).
+    g.guide.entries = {{"moving", true}, {"equipment", false}, {"entry_from_the_future", false}};
+    g.guide.counts = {{"quality:0", 2}};
     return g;
 }
 
@@ -328,6 +337,14 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
         CHECK(v.sold == w.sold);
     }
     CHECK(a.forgingKnown == b.forgingKnown);
+    for (int i = 0; i < kEquipSlots; ++i) {
+        CAPTURE(i);
+        CHECK(a.equipment.slots[i].item == b.equipment.slots[i].item);
+        CHECK(a.equipment.slots[i].count == b.equipment.slots[i].count);
+        CHECK(a.equipment.slots[i].quality == b.equipment.slots[i].quality);
+        CHECK(a.equipment.slots[i].shape == b.equipment.slots[i].shape);
+    }
+    CHECK(a.guide == b.guide);
 }
 
 // A minimal valid file around some sections.
@@ -820,7 +837,9 @@ TEST_CASE("save: a forged piece's shape is an optional word after its quality; o
         "\nslot 3 iron_axe 1 1 shape_from_the_future\n"
         "[chests]\nchest 1 0 0 0 0 4 1 0 - Chest\nitem 0 iron_axe 1 3 " + word + "\n"
         "[ground_items]\nitem iron_spear 1 0 0 0 0 0 1 0 4 " + word + "\nflying log 2 0 0 0 0 0 1 0 0 1 0 0 0\n"
-        "[vendors]\nvendor 2a 3 10 0 0\nvendor_forged 2a 0 1 iron_sword 2 1 " + word + "\n");
+        "[vendors]\nvendor 2a 3 10 0 0\nvendor_forged 2a 0 1 iron_sword 2 1 " + word + "\n"
+        "[equipment]\nslot chest iron_cuirass 1 3 " + word + "\nslot head iron_helmet 1 2\nslot legs iron_greaves 1 0 " +
+        word + "\nslot feet iron_boots 1 1 shape_from_the_future\n");
     REQUIRE_MESSAGE(parseSave(text, g, error), error);
     CHECK(g.inventory.slots[0].shape == shape);
     CHECK(g.inventory.slots[1].shape.empty());  // an older line
@@ -835,10 +854,26 @@ TEST_CASE("save: a forged piece's shape is an optional word after its quality; o
     CHECK(g.groundItems[1].stack.shape.empty());
     const VendorState& v = g.trade.vendors.at(0x2a);
     CHECK(v.sold.at(stockKey("iron_sword", 2, shape)) == 1);
+    // Worn pieces: the same words after the same quality (game/equipment/equipment_save.cpp).
+    CHECK(g.equipment.at(EquipSlot::Chest).quality == 3);
+    CHECK(g.equipment.at(EquipSlot::Chest).shape == shape);
+    CHECK(g.equipment.at(EquipSlot::Head).quality == 2);  // an older line
+    CHECK(g.equipment.at(EquipSlot::Head).shape.empty());
+    CHECK(g.equipment.at(EquipSlot::Legs).quality == 0);  // a Common forged piece
+    CHECK(g.equipment.at(EquipSlot::Legs).shape == shape);
+    CHECK(g.equipment.at(EquipSlot::Feet).quality == 1);  // a shape this game can't read: the designed one
+    CHECK(g.equipment.at(EquipSlot::Feet).shape.empty());
     // Plain pieces write no shape; forged ones put it after their quality, even Common.
     SaveGame forged;
     forged.inventory.slots[0] = {"iron_sword", 1, 0, shape};
     CHECK(formatSave(forged).find("slot 0 iron_sword 1 0 " + word + "\n") != std::string::npos);
+    forged.equipment.at(EquipSlot::Chest) = {"iron_cuirass", 1, 0, shape};
+    forged.equipment.at(EquipSlot::Head) = {"iron_helmet", 1, 1};
+    forged.equipment.at(EquipSlot::Ring) = {"silver_ring", 1};
+    const std::string worn = formatSave(forged);
+    CHECK(worn.find("slot chest iron_cuirass 1 0 " + word + "\n") != std::string::npos);
+    CHECK(worn.find("slot head iron_helmet 1 1\n") != std::string::npos);
+    CHECK(worn.find("slot ring silver_ring 1\n") != std::string::npos);
     // An older game reads the quality and ignores the word after it; the vendor_forged line
     // is a key it doesn't know (the trader's stock loses those pieces, the save still loads).
 }

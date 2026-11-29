@@ -13,6 +13,7 @@
 #include "engine/math/vec.h"
 #include "game/character/appearance.h"
 #include "game/creatures/creatures.h"
+#include "game/equipment/equipment.h"
 #include "game/guide/guide.h"
 #include "game/items/inventory.h"
 #include "game/save/save_format.h"
@@ -46,7 +47,7 @@ struct SavedPlayer {
     float facing = 0.0f;
     float cameraYaw = 0.0f, cameraPitch = -0.45f, cameraDistance = 4.5f;  // the follow camera
     float health = 100.0f, stamina = 100.0f, mana = 100.0f;
-    Appearance look;  // race, class, hair and colors (equipment comes later)
+    Appearance look;  // race, class, hair and colors (what's worn is SaveGame::equipment)
     // Where a defeat brings them back when they haven't entered a settlement (where the
     // game started), and the last settlement entered (a point inside it: its center).
     engine::Vec3 respawn;
@@ -83,6 +84,8 @@ struct SaveGame {
     std::set<std::string> forgingKnown;
     // The Guide ([guide]): the entries unlocked (read or not), and counted conditions' progress.
     GuideState guide;
+    // Equipment ([equipment], game/equipment/equipment_save.cpp): what the player wears.
+    PlayerEquipment equipment;
 };
 
 // One section of the file: its name, and how to write it and read one of its lines (false:
@@ -93,6 +96,13 @@ struct SaveSectionDef {
     bool (*read)(SaveLine& line, SaveGame& game);
 };
 std::span<const SaveSectionDef> saveSections();
+
+// What a stack is beyond its item and count, last on its line ([inventory] and [equipment]
+// slots, chest and ground items): its quality, then a forged piece's shape (encodeShape),
+// written only when it isn't plain (the quality then even when Common). Read back: missing
+// is Common, a shape this game can't read the designed one.
+void writeStackKind(SaveWriter& w, const ItemStack& stack);
+void readStackKind(SaveLine& l, ItemStack& stack);
 
 // The file's text. Deterministic: maps are written sorted, so equal games give equal files.
 std::string formatSave(const SaveGame& game);
