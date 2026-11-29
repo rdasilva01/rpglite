@@ -20,6 +20,8 @@
 #include "game/combat/combat.h"
 #include "game/combat/combat_view.h"
 #include "game/combat/weapons.h"
+#include "game/crafting/station_view.h"
+#include "game/crafting/workshop.h"
 #include "game/creatures/bestiary.h"
 #include "game/creatures/creature_view.h"
 #include "game/creatures/creatures.h"
@@ -37,12 +39,14 @@
 #include "game/npc/dialogue.h"
 #include "game/npc/villager_view.h"
 #include "game/npc/villagers.h"
+#include "game/play/eating.h"
 #include "game/play/interaction.h"
 #include "game/player/follow_camera.h"
 #include "game/player/player.h"
 #include "game/player/player_controller.h"
 #include "game/render/world_renderer.h"
 #include "game/skills/skills.h"
+#include "game/start_options.h"
 #include "game/ui/floating_text.h"
 #include "game/ui/hud.h"
 #include "game/ui/inventory_screen.h"
@@ -54,82 +58,6 @@
 
 namespace rpg {
 
-enum class View {
-    World,      // the streamed terrain with the player (F3: free-fly debug camera)
-    Showcase,   // every material on a cube, with an orbiting camera
-    Materials,  // 2D gallery of the materials
-    Patterns,   // 2D gallery: every pattern on every palette
-    Characters, // every race, class and villager role, idling in a lineup
-    Creatures,  // every creature species and color, idling in a lineup (the bestiary)
-};
-
-// A UI state to start in (--ui), mostly for screenshots. Released: the mouse starts
-// released, which shows the controls.
-enum class StartWindow { None, Inventory, Chest, Skills, Released };
-
-struct RpgOptions {
-    bool linearLighting = true;
-    View view = View::World;
-    std::uint32_t seed = 1337;
-    FollowCamera camera;  // starting follow-camera yaw, pitch and distance
-    std::optional<engine::Vec2> spawn;  // starting player (x, z); default: findSpawn
-    StartWindow window = StartWindow::None;  // --ui inventory|chest|released (chest: the starter chest)
-    std::string spawnNear;  // --spawn-near <item>: start facing the nearest pickable prop (or berry bush) giving this item
-    bool dropAll = false;   // --drop-all: one of every item lying on the ground in front of the player
-    bool giveAll = false;   // --give-all: a stack of every item in the inventory
-    // --spawn-at hut|village|town: start at the nearest one, looking in (the --camera yaw
-    // turns the view from there).
-    std::optional<SettlementKind> spawnAt;
-    // The player's look: --race, --class, --hair (a style), --hair-color (a material).
-    // Empty: human adventurer, and the race's first hair style and color.
-    std::string race;
-    std::string playerClass;
-    std::string hairStyle;
-    std::string hairColor;
-    // --talk <role|stall|any>: start talking to the nearest villager of that role (the player
-    // stands in front of them). Empty: don't.
-    std::string talk;
-    // --spawn-near-creature <species>: start a little way from the nearest group of that
-    // species (data/creatures.txt), facing it, standing still so it doesn't notice yet.
-    std::string spawnNearCreature;
-    // --hit-nearest N: a second in, deal N damage to the creature nearest the player (to
-    // see deaths, loot and fights). 0: don't.
-    float hitNearest = 0.0f;
-    // Combat screenshots. --hand <item>: that item in the hand slot. --attack
-    // <class>:<step>[:<t>]: hold that class's weapon (or bare hands: unarmed; the roll:
-    // dodge) and show its step-th attack (1 = the first) frozen at normalized time t, or
-    // replayed over and over without t. --aim: aim the bow. --vitals h,s,m: start with that
-    // much health, stamina and mana. --defeat: fall defeated a moment in.
-    std::string hand;
-    std::string attack;
-    bool aim = false;
-    std::string vitals;
-    bool defeat = false;
-    // --autofight: attack whatever creature comes close (screenshots of fights).
-    bool autofight = false;
-    // --freeze-after <seconds>: the world stops after this much simulated time (the frame
-    // keeps rendering): screenshots of a precise moment. 0: never.
-    float freezeAfter = 0.0f;
-    // --crowd <species>,<count>: that many more of a species around the player, in groups of
-    // five (stress tests and busy screenshots). Empty: none.
-    std::string crowdSpecies;
-    int crowdCount = 0;
-    // --time <hours>: the hour the game starts at (default mid-morning). --day-minutes <m>:
-    // real minutes per game day. --weather rain|clear: force the weather (default: the
-    // seed's schedule).
-    double startHour = kStartHour;
-    double dayMinutes = kDefaultDayMinutes;
-    WeatherMode weather = WeatherMode::Auto;
-    // Gathering and skills. --skills id=level,...: start with those levels (4.9: 90% into
-    // level 4, so the next XP levels it up). --spawn-near-ore
-    // <tier 1-5|ore item|resource>: start a few steps from the nearest deposit of it, facing
-    // it. --autoharvest: walk to the nearest thing the tool in hand can gather and work it
-    // until it's gathered.
-    std::string skills;
-    std::string spawnNearOre;
-    bool autoharvest = false;
-};
-
 class RpgApp final : public engine::App {
 public:
     explicit RpgApp(RpgOptions options)
@@ -137,35 +65,11 @@ public:
           view_(options.view),
           linearLighting_(options.linearLighting),
           seed_(options.seed),
-          spawn_(options.spawn),
-          startWindow_(options.window),
-          spawnNear_(options.spawnNear),
-          dropAll_(options.dropAll),
-          giveAll_(options.giveAll),
-          spawnAt_(options.spawnAt),
-          raceOption_(options.race),
-          classOption_(options.playerClass),
-          hairOption_(options.hairStyle),
-          hairColorOption_(options.hairColor),
-          talkAtStart_(!options.talk.empty()),
-          talkRole_(options.talk),
-          spawnNearCreature_(options.spawnNearCreature),
-          hitNearest_(options.hitNearest),
-          handOption_(options.hand),
-          attackOption_(options.attack),
-          aimOption_(options.aim),
-          vitalsOption_(options.vitals),
-          defeatOption_(options.defeat),
-          autofight_(options.autofight),
           freezeAfterTicks_(static_cast<int>(options.freezeAfter * 60.0f + 0.5f)),
-          crowdSpecies_(options.crowdSpecies),
-          crowdCount_(options.crowdCount),
-          skillsOption_(options.skills),
-          spawnNearOre_(options.spawnNearOre),
-          autoharvest_(options.autoharvest),
           clock_(options.startHour, options.dayMinutes),
           prevClockHours_(clock_.totalHours()),
-          weather_(options.weather) {}
+          weather_(options.weather),
+          options_(std::move(options)) {}
 
     bool init(engine::AppContext& ctx) override;
     void tick(engine::AppContext& ctx) override;
@@ -230,6 +134,9 @@ public:
     // Gathering: what can be gathered (data/resources.txt), the work in progress, felled trees.
     const ResourceDb& resources() const { return resources_.db(); }
     Gathering& gathering() { return gathering_; }
+    // Crafting: recipes (data/recipes.txt), stations in the world, placing them, crafting.
+    Workshop& workshop() { return workshop_; }
+    const RecipeDb& recipes() const { return workshop_.recipes(); }
     // Words floating up from a point in the world ("Needs Mining 12").
     FloatingTexts& floatingTexts() { return floating_; }
     // The settlement the player is in (null outside), as the welcome toast saw it.
@@ -238,7 +145,7 @@ public:
     // is open. Read gameplay mouse buttons (attacks) only then: the click that captures
     // the mouse again happens while this is false.
     bool playing() const { return cursorCaptured_ && !windowOpen(); }
-    // A window is open (inventory, chest, skills): the cursor is free, camera and player stop.
+    // A window is open (inventory, chest, crafting, skills): the cursor is free, camera and player stop.
     bool windowOpen() const { return screen_.isOpen() || skillsScreen_.isOpen(); }
 
 private:
@@ -251,6 +158,7 @@ private:
     bool loadWeapons();
     bool loadSkills();
     bool loadResources();
+    bool loadRecipes();
     void buildPlayerModel();
     void rebuildAfterMaterialsChange();
     void buildShowcase();
@@ -275,32 +183,45 @@ private:
 
     // Gameplay helpers.
     void registerInteractions();
-    void placeStarterChest();
-    void applyStartOptions(engine::AppContext& ctx);
-    void spawnAtSettlement();
-    void talkAtStart();
-    void spawnNearCreature();
-    void spawnCrowd();
     void tickCreatures(engine::AppContext& ctx, float dt);
     void tickPlayer(engine::AppContext& ctx, float dt, bool look);
+    void tickEating(float dt, bool interrupt);
     void respawnPlayer();
-    void applyCombatOptions();
     CombatWorld combatWorld();
     GatherWorld gatherWorld();
+    WorkshopWorld workshopWorld();
     void tickGathering(float dt);
     void applyGatherEvents(const GatherEvents& events);
-    bool autoharvest(PlayerIntent& intent, CombatInput& in);
-    void spawnNearOre();
-    void applySkillOptions();
     const ItemDef* handItem() const;
     void updateSettlement();
     void openInventory(engine::AppContext& ctx);
     void openSkills(engine::AppContext& ctx);
     void openChest(engine::AppContext& ctx, std::uint64_t id);
+    void openCrafting(engine::AppContext& ctx, Station station, std::uint64_t stationId);
     void closeWindow();
     void dropInFront(const ItemStack& stack);
     void syncCursor(engine::AppContext& ctx);
     InventoryScreen::Context screenContext(engine::AppContext& ctx);
+
+    // Start options (game/start_options.cpp): the setup the command line asks for, and the
+    // drivers that keep acting while the game runs.
+    void applyPlayerLook();
+    void placeStarterChest();
+    void applyStartOptions(engine::AppContext& ctx);
+    void spawnAtSettlement();
+    void spawnAtSmithy();
+    void talkAtStart();
+    void spawnNearCreature();
+    void spawnNearOre();
+    void spawnCrowd();
+    void applyCombatOptions();
+    void applySkillOptions();
+    void applyCraftingOptions(engine::AppContext& ctx);
+    bool autoharvest(PlayerIntent& intent, CombatInput& in);
+    void autofightWalk(PlayerIntent& intent);
+    void autofightClick(CombatInput& in);
+    void tickStartDrivers();
+    void tickHitNearest();
 
     void updateRenderLayers();
     void tickEnvironment(float dt);
@@ -314,6 +235,7 @@ private:
     Items items_;
     GroundItemModels groundModels_;
     ChestModel chestModel_;
+    StationGhosts stationGhosts_;
 
     World world_;
     GroundFn ground_;            // height of the rendered ground (World::surfaceHeight)
@@ -394,7 +316,14 @@ private:
     double gatherTickNs_ = 0.0;
     std::vector<Pickable> pickables_;  // scratch for the props interaction source
     std::vector<PropInstance> handProps_;  // scratch: by-hand resources (berry bushes)
+    // Crafting and eating.
+    Workshop workshop_;
+    Eating eating_;
+    std::uint32_t meals_ = 0;          // seeds the crumbs
     std::uint64_t pendingChest_ = 0;   // a chest E was pressed on, opened after the interaction
+    std::uint64_t pendingStation_ = 0; // a station E was used on, its crafting window opened after
+    std::optional<Interactable> holdTarget_;  // E went down on a target with a hold action
+    float holdTime_ = 0.0f;
     bool cursorWanted_ = true;     // false after Esc released the mouse, until a click
     bool cursorCaptured_ = false;  // relative mouse mode is on
 
@@ -412,51 +341,25 @@ private:
     View view_;
     bool linearLighting_;
     std::uint32_t seed_;
-    std::optional<engine::Vec2> spawn_;
-    StartWindow startWindow_;
-    std::string spawnNear_;
-    bool dropAll_;
-    bool giveAll_;
-    std::optional<SettlementKind> spawnAt_;
-    std::string raceOption_;
-    std::string classOption_;
-    std::string hairOption_;
-    std::string hairColorOption_;
-    bool talkAtStart_ = false;
-    std::string talkRole_;
-    std::string spawnNearCreature_;
-    float hitNearest_ = 0.0f;
-    std::string handOption_;
-    std::string attackOption_;
-    bool aimOption_ = false;
-    std::string vitalsOption_;
-    bool defeatOption_ = false;
-    int defeatTicks_ = 30;
-    bool autofight_ = false;
-    int autofightTicks_ = 0;
     int freezeAfterTicks_ = 0;
     int worldTicks_ = 0;
-    std::string crowdSpecies_;
-    int crowdCount_ = 0;
-    std::string skillsOption_;
-    std::string spawnNearOre_;
-    bool autoharvest_ = false;
-    int autoharvestTicks_ = 0;
-    int autoharvestStart_ = -1;  // props harvested when it began
-    int hitNearestTicks_ = 60;  // --hit-nearest waits this many world ticks
     int villagerSource_ = -1;  // the villagers' interaction source
     SettlementPtr currentSettlement_;
     SettlementPtr lastSettlement_;  // the last one entered: defeat sends the player back there
     bool reloadRequested_ = false;
 
-    // The time of day, the weather and the life they bring (declared last: the constructor
-    // starts the clock from the options).
+    // The time of day, the weather and the life they bring (the constructor starts the
+    // clock from the options).
     TimeOfDay clock_;
     double prevClockHours_ = 0.0;  // the previous tick's clock, for render blending
     WeatherMode weather_ = WeatherMode::Auto;
     SkyState sky_;                 // as of the last tick
     AmbientLife ambient_;
     float timeSpeed_ = 1.0f;       // F4 held: the clock runs fast
+
+    // The command line (start_options.h), and its drivers' counters.
+    RpgOptions options_;
+    StartTimers timers_;
 };
 
 }  // namespace rpg

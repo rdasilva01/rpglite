@@ -53,6 +53,9 @@ public:
         bool showPrompt = true;
         bool cursorReleased = false;   // explains how to get back into the game
         float toastBottom = 0.0f;      // toasts stack up from here (pixels); 0: the bottom margin
+        float holdProgress = 0.0f;     // 0..1 how long E has been held on a target with a hold action
+        std::string hint{};            // a line over the hotbar about the item in hand (placing a station)
+        Pal hintColor = Pal::Cream;
     };
     void draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& view) const;
 

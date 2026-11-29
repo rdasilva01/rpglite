@@ -199,6 +199,11 @@ struct Settlement {
     std::vector<SettlementSpot> spots;
     std::vector<SettlementChest> chests;
     std::vector<SettlementProp> props;
+    // Crafting stations (workbench, campfire, furnace, anvil), from a pass of their own run
+    // after the layout: placed clear of everything above and of the villagers' walks, so the
+    // rest of the settlement is the same with or without them. placeProps puts them in the
+    // world in its last layer.
+    std::vector<SettlementProp> stations;
 
     // The terrain height at (x, z), given the raw height there.
     float shapeHeight(float x, float z, float raw) const;

@@ -22,12 +22,29 @@
 #                           what (axe: trees, pickaxe: rocks and ore). tier: the best
 #                           resource tier it can gather (default: the item's tier);
 #                           power: how much each hit gathers (resources have health)
+#   look <part>=<material> ...
+#                           weapons and tools: the materials (data/materials.txt) its
+#                           model in hand is built from, by part: metal (blades, heads,
+#                           points), wood (handles, shafts, bow staves), grip (wraps),
+#                           trim (guards, pommels, caps, a staff's prongs), gem (a
+#                           staff's stone). Parts not named keep the class's default
+#   food heal=N [stamina=N] [mana=N]
+#                           it can be eaten (RMB with it in hand): what one restores
+#   places <station>        it's a crafting station: with it in hand, LMB sets it down
+#                           in the world (workbench campfire furnace anvil; see
+#                           data/recipes.txt)
 #   size <meters>           how big it lies on the ground when shown as its icon
 #                           (default by category: weapon 0.8, tool 0.6, material 0.4,
 #                           food 0.32, misc 0.3)
 #   desc <text>             one short sentence for the tooltip
 #   outline on|off          black ink outline around the icon's shape (default on)
 #   icon                    followed by 16 rows of 16 characters, top row first
+#   icon_from <item>        instead of drawing one: reuse another item's icon rows (and
+#                           its colors). Chains are fine. For variants of one shape
+#   recolor <char>=<palette color> ...
+#                           paints these icon characters differently in this item's icon
+#                           (its own, or the one icon_from reuses): copper, iron and gold
+#                           versions of one sword are one drawing and three recolors
 #
 # Icons are 16 x 16 pixel art. The outline is added automatically around every opaque
 # pixel, so leave a one-pixel transparent margin and draw only the fill and shading
@@ -348,11 +365,74 @@ item moonstone
     ................
     ................
 
+# --- ingots (smelted at the furnace: data/recipes.txt) ---------------------------------
+item copper_ingot
+  name Copper Ingot
+  category material
+  stack 32
+  tier 2
+  desc A bar of copper, smelted from its ore. The start of every smith.
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+  icon
+    ................
+    ................
+    ................
+    ................
+    ................
+    .....wwwwwww....
+    ....wtttttttT...
+    ...wttwtttttTx..
+    ..wttttttttTTx..
+    ..TTTTTTTTTTxx..
+    ..TTTTTTTTTTx...
+    ..xxxxxxxxxx....
+    ................
+    ................
+    ................
+    ................
+
+item iron_ingot
+  name Iron Ingot
+  category material
+  stack 32
+  tier 3
+  desc A bar of iron. Hard work in, hard tools out.
+  icon_from copper_ingot
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item silver_ingot
+  name Silver Ingot
+  category material
+  stack 32
+  tier 4
+  desc A bar of bright silver.
+  icon_from copper_ingot
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item gold_ingot
+  name Gold Ingot
+  category material
+  stack 32
+  tier 5
+  desc A bar of gold. Heavy, soft, and worth a lot.
+  icon_from copper_ingot
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item moonsteel_ingot
+  name Moonsteel Ingot
+  category material
+  stack 32
+  tier 6
+  desc Silver smelted with moonstone. It shimmers like the moon.
+  icon_from copper_ingot
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
 # --- food ------------------------------------------------------------------------
 item apple
   name Apple
   category food
   stack 32
+  food heal=10
   desc Crisp and sweet. Restores a little health.
   icon
     ................
@@ -376,6 +456,7 @@ item berries
   name Berries
   category food
   stack 32
+  food heal=6 stamina=10
   desc A handful of wild berries.
   icon
     ................
@@ -399,6 +480,7 @@ item mushroom
   name Mushroom
   category food
   stack 32
+  food heal=5
   desc A spotted forest mushroom. Probably edible.
   icon
     ................
@@ -469,6 +551,7 @@ item raw_meat
   name Raw Meat
   category food
   stack 32
+  food heal=4
   desc Needs a fire before it's a meal.
   icon
     ................
@@ -630,6 +713,7 @@ item egg
   name Egg
   category food
   stack 16
+  food heal=6 stamina=5
   desc Fresh from the coop.
   icon
     ................
@@ -882,3 +966,787 @@ item arrow
     ...PR...........
     ..P.R...........
     ................
+
+# --- crafted materials (data/recipes.txt) -----------------------------------------------
+item plank
+  name Plank
+  category material
+  stack 64
+  desc A board sawn from a log. Workbenches, bows and handles start here.
+  icon
+    ................
+    ................
+    ................
+    ...aaaaaaaaaaa..
+    ..adddddddddddb.
+    ..adbddddddbddb.
+    ..addddbddddddb.
+    ..bbbbbbbbbbbbu.
+    .aaaaaaaaaaa.u..
+    .adddddddddddb..
+    .addbdddddbddb..
+    .addddddbddddb..
+    .bbbbbbbbbbbbu..
+    ..uuuuuuuuuuu...
+    ................
+    ................
+
+item handle
+  name Handle
+  category material
+  stack 64
+  desc A smoothed shaft with a wrapped grip, ready for a head or a blade.
+  icon
+    ................
+    ................
+    ............ab..
+    ...........adbu.
+    ..........adbu..
+    .........adbu...
+    ........adbu....
+    .......adbu.....
+    ......adbu......
+    .....uuOu.......
+    ....uOOu........
+    ...uOOu.........
+    ..uOOu..........
+    ..buu...........
+    ................
+    ................
+
+# --- crafting stations: placed in the world from the hand slot (LMB) -------------------
+item workbench
+  name Workbench
+  category misc
+  stack 4
+  size 0.6
+  places workbench
+  desc A sturdy bench for woodwork. Hold it and click to set it down.
+  icon
+    ................
+    ................
+    ..........tTx...
+    ...ttTx.....b...
+    ...TTTx.....b...
+    .aaaaaaaaaaaaaa.
+    .addddddddddddb.
+    .bbbbbbbbbbbbbu.
+    ..bu........bu..
+    ..bu........bu..
+    ..bdaaaaaaaadu..
+    ..bubbbbbbbbbu..
+    ..bu........bu..
+    ..uu........uu..
+    ................
+    ................
+
+item campfire
+  name Campfire
+  category misc
+  stack 4
+  size 0.5
+  places campfire
+  desc Stones and logs for a fire to cook on. It lights the night, too.
+  icon
+    ................
+    ................
+    .......y........
+    ......yY........
+    ......YyY..y....
+    .....YywYyYY....
+    .....EYyyYYE....
+    ....EEYwyYEE....
+    ....CEYYYYEC....
+    ...bdCEEEECdb...
+    ..dbbudCCdubbd..
+    .tTxbbuuuubbxTt.
+    .TTTtxxxxxxtTTT.
+    ..xxx......xxx..
+    ................
+    ................
+
+item furnace
+  name Furnace
+  category misc
+  stack 2
+  size 0.7
+  places furnace
+  desc A brick kiln hot enough to smelt ore into ingots.
+  icon
+    ................
+    .........CC.....
+    .........EC.....
+    .........EC.....
+    ...CCCCCCCCCC...
+    ..CEEEEEEEEEEC..
+    ..CECEEECEEECC..
+    ..CEEEEEEEEEEC..
+    ..CEEkkkkkkEEC..
+    ..CECkYyyYkECC..
+    ..CEEkYYYYkEEC..
+    ..CEEkOOOOkEEC..
+    .xtttttttttttTx.
+    .xxxxxxxxxxxxxx.
+    ................
+    ................
+
+item anvil
+  name Anvil
+  category misc
+  stack 2
+  size 0.6
+  places anvil
+  desc An iron anvil on a stump, where ingots become tools and blades.
+  color w SkyLight
+  color t Sky
+  color T Blue
+  color x Denim
+  icon
+    ................
+    ................
+    ................
+    ................
+    ...wwwwwwwwwww..
+    .tTTTTTTTTTTTTx.
+    ..xTTTTTTTTTTx..
+    ....xxTTTTTx....
+    ......TTTx......
+    ......TTTx......
+    .....tTTTTx.....
+    ....tTTTTTTx....
+    ....xxxxxxxx....
+    ....bdddddddb...
+    ....ubbbbbbbu...
+    ................
+
+# --- cooked food (the campfire: data/recipes.txt). It heals more than food eaten raw. ---
+item cooked_meat
+  name Cooked Meat
+  category food
+  stack 32
+  food heal=30 stamina=10
+  desc Seared over the fire. A proper meal.
+  icon_from raw_meat
+  recolor P=Clay p=Peach R=Umber
+
+item baked_apple
+  name Baked Apple
+  category food
+  stack 32
+  food heal=20 stamina=15
+  desc Soft, sweet and warm through.
+  icon_from apple
+  recolor R=Clay P=Peach p=PeachLight V=Umber w=Butter
+
+item mushroom_skewer
+  name Mushroom Skewer
+  category food
+  stack 32
+  food heal=24 stamina=10
+  desc Mushrooms roasted on a stick. Smoky.
+  icon
+    ................
+    .............d..
+    ...........CC...
+    ..........CeEC..
+    ..........CEEu..
+    .........d.uu...
+    .......CC.......
+    ......CeEC......
+    ......CEEu......
+    .....d.uu.......
+    ...CC...........
+    ..CeEC..........
+    ..CEEu..........
+    .b.uu...........
+    ................
+    ................
+
+item fried_egg
+  name Fried Egg
+  category food
+  stack 16
+  food heal=22 stamina=25
+  desc Crisp at the edges, golden in the middle.
+  icon
+    ................
+    ................
+    ................
+    ....wwwww.......
+    ..wwwwwwwww.....
+    .wwwwwwwwwwww...
+    .wwwwyyywwwwww..
+    .wwwyYYYywwwwt..
+    ..wwyYYOYwwwtt..
+    ..wwwyOOwwwwt...
+    ...wwwwwwwwtt...
+    ....wwwwttt.....
+    ......ttt.......
+    ................
+    ................
+    ................
+
+item berry_tart
+  name Berry Tart
+  category food
+  stack 16
+  food heal=40 stamina=40
+  desc Wild berries baked in a golden crust.
+  icon
+    ................
+    ................
+    ................
+    ................
+    ....aaaaaaaa....
+    ..aaPRpPRPRPaa..
+    .aPRRPpRRPpRRPa.
+    .aRPRRPRRPRRPRa.
+    .aaRRPRRRRPRRaa.
+    .OaaaaaaaaaaaaO.
+    .OOaOOaOOaOOaOO.
+    ..dOOOOOOOOOOd..
+    ...dddddddddd...
+    ................
+    ................
+    ................
+
+item hearty_stew
+  name Hearty Stew
+  category food
+  stack 8
+  food heal=70 stamina=50 mana=30
+  desc Meat, mushrooms and berries, stewed slow. It fills every corner.
+  icon
+    ................
+    ................
+    ..........db....
+    .........db.....
+    ........db......
+    ..CCECCdbECCEC..
+    .bCEGCECCEGCECb.
+    .bbbbbbbbbbbbbb.
+    .dbbbbbbbbbbbbu.
+    ..dbbbbbbbbbbu..
+    ...ubbbbbbbbu...
+    ....uuuuuuuu....
+    .....uuuuuu.....
+    ................
+    ................
+    ................
+
+# --- the tier ladder: crafted weapons and tools (data/recipes.txt) ------------------
+# Copper (tier 2), iron (3), silver (4), gold (5) and moonsteel (6). Each reuses one icon
+# with its metal's colors (icon_from + recolor) and builds its model in that metal (look).
+# A pickaxe of tier N mines deposits up to tier N (resources.txt): copper mines iron, and
+# so on up to moonstone.
+
+item copper_sword
+  name Copper Sword
+  category weapon
+  weapon sword
+  damage 11
+  speed 1
+  tier 2
+  look metal=metal_copper trim=metal_copper
+  desc Warm, ruddy and easy to sharpen.
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+  icon
+    ................
+    ............wt..
+    ...........wtT..
+    ..........wtTx..
+    .........wtTx...
+    ........wtTx....
+    .......wtTx.....
+    ......wtTx......
+    ..O..wtTx.......
+    ..uO.tTx........
+    ...uOOx.........
+    ....uOO.........
+    ...bbuuO........
+    ..bbu..u........
+    .OOu............
+    ..O.............
+
+item copper_axe
+  name Copper Axe
+  category tool
+  weapon axe
+  damage 16
+  speed 0.9
+  tier 2
+  tool axe tier=2 power=14
+  look metal=metal_copper
+  desc A copper bit on an ash handle. Bites deeper than stone.
+  icon_from stone_axe
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+
+item copper_pickaxe
+  name Copper Pickaxe
+  category tool
+  weapon pickaxe
+  damage 9
+  speed 0.95
+  tier 2
+  tool pickaxe tier=2 power=14
+  look metal=metal_copper
+  desc Hard enough for iron veins.
+  icon_from stone_pickaxe
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+
+item copper_spear
+  name Copper Spear
+  category weapon
+  weapon spear
+  damage 12
+  speed 1
+  reach 1.05
+  tier 2
+  look metal=metal_copper
+  desc A leaf of copper on a long shaft.
+  icon_from spear
+  recolor t=Peach T=Clay x=Umber
+
+item copper_dagger
+  name Copper Dagger
+  category weapon
+  weapon dagger
+  damage 7
+  speed 1.2
+  tier 2
+  look metal=metal_copper trim=metal_copper
+  desc Quick, bright and cheap.
+  icon_from dagger
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+
+item copper_hammer
+  name Copper Hammer
+  category weapon
+  weapon hammer
+  damage 24
+  speed 0.85
+  tier 2
+  look metal=metal_copper
+  desc A copper maul. Rings like a bell.
+  icon_from hammer
+  recolor t=Peach T=Clay x=Umber
+
+item copper_bow
+  name Copper Bow
+  category weapon
+  weapon bow
+  damage 13
+  speed 1
+  tier 2
+  look wood=metal_copper trim=grip_wrap
+  desc Copper-bound limbs pull a little harder.
+  icon_from bow
+  recolor d=Peach b=Clay u=Umber O=PeachLight
+
+item copper_staff
+  name Copper Staff
+  category weapon
+  weapon staff
+  damage 12
+  speed 1
+  tier 2
+  look gem=gem_mint trim=metal_copper
+  desc A mint-green stone hums in a copper cup.
+  icon_from staff
+  recolor l=MintLight L=Mint V=Moss
+
+item iron_sword
+  name Iron Sword
+  category weapon
+  weapon sword
+  damage 15
+  speed 1
+  tier 3
+  look metal=metal_iron trim=metal_iron
+  desc Blue-grey and true. It holds an edge.
+  icon_from copper_sword
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item iron_axe
+  name Iron Axe
+  category tool
+  weapon axe
+  damage 21
+  speed 0.9
+  tier 3
+  tool axe tier=3 power=19
+  look metal=metal_iron
+  desc A heavy iron bit. Trees don't argue.
+  icon_from stone_axe
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item iron_pickaxe
+  name Iron Pickaxe
+  category tool
+  weapon pickaxe
+  damage 12
+  speed 0.95
+  tier 3
+  tool pickaxe tier=3 power=19
+  look metal=metal_iron
+  desc Iron bites into silver veins.
+  icon_from stone_pickaxe
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item iron_spear
+  name Iron Spear
+  category weapon
+  weapon spear
+  damage 16
+  speed 1
+  reach 1.05
+  tier 3
+  look metal=metal_iron
+  desc A long iron point that rarely bends.
+  icon_from spear
+  recolor t=Sky T=Blue x=Denim
+
+item iron_dagger
+  name Iron Dagger
+  category weapon
+  weapon dagger
+  damage 9
+  speed 1.2
+  tier 3
+  look metal=metal_iron trim=metal_iron
+  desc A plain iron knife, well balanced.
+  icon_from dagger
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item iron_hammer
+  name Iron Hammer
+  category weapon
+  weapon hammer
+  damage 32
+  speed 0.85
+  tier 3
+  look metal=metal_iron
+  desc A block of iron on a stout handle.
+  icon_from hammer
+  recolor t=Sky T=Blue x=Denim
+
+item iron_bow
+  name Iron Bow
+  category weapon
+  weapon bow
+  damage 17
+  speed 1
+  tier 3
+  look wood=metal_iron trim=grip_wrap
+  desc Iron-backed limbs: a heavy draw.
+  icon_from bow
+  recolor d=Sky b=Blue u=Denim O=SkyLight
+
+item iron_staff
+  name Iron Staff
+  category weapon
+  weapon staff
+  damage 16
+  speed 1
+  tier 3
+  look gem=gem_sky trim=metal_iron
+  desc A sky-blue stone set in iron prongs.
+  icon_from staff
+  recolor l=SkyLight L=Sky V=Blue
+
+item silver_sword
+  name Silver Sword
+  category weapon
+  weapon sword
+  damage 19
+  speed 1.1
+  tier 4
+  look metal=metal_silver trim=metal_silver
+  desc Light and bright, and quick in the hand.
+  icon_from copper_sword
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item silver_axe
+  name Silver Axe
+  category tool
+  weapon axe
+  damage 27
+  speed 0.95
+  tier 4
+  tool axe tier=4 power=25
+  look metal=metal_silver
+  desc A silver bit that shines as it swings.
+  icon_from stone_axe
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item silver_pickaxe
+  name Silver Pickaxe
+  category tool
+  weapon pickaxe
+  damage 15
+  speed 1
+  tier 4
+  tool pickaxe tier=4 power=25
+  look metal=metal_silver
+  desc Silver, tempered hard enough for gold.
+  icon_from stone_pickaxe
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item silver_spear
+  name Silver Spear
+  category weapon
+  weapon spear
+  damage 21
+  speed 1.05
+  reach 1.1
+  tier 4
+  look metal=metal_silver
+  desc A slender silver point that sings in the air.
+  icon_from spear
+  recolor t=SkyLight T=StoneLight x=Stone
+
+item silver_dagger
+  name Silver Dagger
+  category weapon
+  weapon dagger
+  damage 12
+  speed 1.3
+  tier 4
+  look metal=metal_silver trim=metal_silver
+  desc A silver blade. Quicker than it looks.
+  icon_from dagger
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item silver_hammer
+  name Silver Hammer
+  category weapon
+  weapon hammer
+  damage 41
+  speed 0.9
+  tier 4
+  look metal=metal_silver
+  desc A silver maul with a long, clean ring.
+  icon_from hammer
+  recolor t=SkyLight T=StoneLight x=Stone
+
+item silver_bow
+  name Silver Bow
+  category weapon
+  weapon bow
+  damage 22
+  speed 1.05
+  tier 4
+  look wood=metal_silver trim=grip_wrap
+  desc Silver-bound limbs, a sweet, fast draw.
+  icon_from bow
+  recolor d=SkyLight b=StoneLight u=Stone O=Cream
+
+item silver_staff
+  name Silver Staff
+  category weapon
+  weapon staff
+  damage 21
+  speed 1.05
+  tier 4
+  look gem=gem_pearl trim=metal_silver
+  desc A pink pearl held in silver.
+  icon_from staff
+  recolor l=Cream L=PinkLight V=Pink
+
+item gold_sword
+  name Gold Sword
+  category weapon
+  weapon sword
+  damage 24
+  speed 0.95
+  tier 5
+  look metal=metal_gold trim=metal_gold
+  desc Heavy, gleaming and terribly showy.
+  icon_from copper_sword
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item gold_axe
+  name Gold Axe
+  category tool
+  weapon axe
+  damage 33
+  speed 0.85
+  tier 5
+  tool axe tier=5 power=32
+  look metal=metal_gold
+  desc A gold-headed axe. Heavy, and it shows.
+  icon_from stone_axe
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item gold_pickaxe
+  name Gold Pickaxe
+  category tool
+  weapon pickaxe
+  damage 19
+  speed 0.9
+  tier 5
+  tool pickaxe tier=5 power=32
+  look metal=metal_gold
+  desc Gold, hardened somehow. It cracks moonstone.
+  icon_from stone_pickaxe
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item gold_spear
+  name Gold Spear
+  category weapon
+  weapon spear
+  damage 26
+  speed 0.95
+  reach 1.1
+  tier 5
+  look metal=metal_gold
+  desc A gold point on a long shaft.
+  icon_from spear
+  recolor t=Yellow T=Ochre x=Umber
+
+item gold_dagger
+  name Gold Dagger
+  category weapon
+  weapon dagger
+  damage 15
+  speed 1.2
+  tier 5
+  look metal=metal_gold trim=metal_gold
+  desc A gold dagger. Fit for a thief with taste.
+  icon_from dagger
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item gold_hammer
+  name Gold Hammer
+  category weapon
+  weapon hammer
+  damage 50
+  speed 0.8
+  tier 5
+  look metal=metal_gold
+  desc A gold maul. Slow, and it lands like a cart.
+  icon_from hammer
+  recolor t=Yellow T=Ochre x=Umber
+
+item gold_bow
+  name Gold Bow
+  category weapon
+  weapon bow
+  damage 27
+  speed 1
+  tier 5
+  look wood=metal_gold trim=grip_wrap
+  desc Gold-bound limbs. Pulls like a mule.
+  icon_from bow
+  recolor d=Yellow b=Ochre u=Umber O=Butter
+
+item gold_staff
+  name Gold Staff
+  category weapon
+  weapon staff
+  damage 26
+  speed 1
+  tier 5
+  look gem=gem_sun trim=metal_gold
+  desc A sunny stone in a gold cup. Warm to hold.
+  icon_from staff
+  recolor l=Butter L=Yellow V=Ochre
+
+item moonsteel_sword
+  name Moonsteel Sword
+  category weapon
+  weapon sword
+  damage 30
+  speed 1.1
+  tier 6
+  look metal=metal_moon trim=metal_moon
+  desc Pale as moonlight, and just as hard to stop.
+  icon_from copper_sword
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_axe
+  name Moonsteel Axe
+  category tool
+  weapon axe
+  damage 40
+  speed 0.95
+  tier 6
+  tool axe tier=6 power=40
+  look metal=metal_moon
+  desc A moonsteel bit. It barely feels the wood.
+  icon_from stone_axe
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_pickaxe
+  name Moonsteel Pickaxe
+  category tool
+  weapon pickaxe
+  damage 24
+  speed 1
+  tier 6
+  tool pickaxe tier=6 power=40
+  look metal=metal_moon
+  desc Moonsteel. Nothing under the sky is too hard for it.
+  icon_from stone_pickaxe
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_spear
+  name Moonsteel Spear
+  category weapon
+  weapon spear
+  damage 32
+  speed 1.05
+  reach 1.15
+  tier 6
+  look metal=metal_moon
+  desc A moonsteel point that glimmers at night.
+  icon_from spear
+  recolor t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_dagger
+  name Moonsteel Dagger
+  category weapon
+  weapon dagger
+  damage 19
+  speed 1.35
+  tier 6
+  look metal=metal_moon trim=metal_moon
+  desc A moonsteel knife, light as a feather.
+  icon_from dagger
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_hammer
+  name Moonsteel Hammer
+  category weapon
+  weapon hammer
+  damage 62
+  speed 0.9
+  tier 6
+  look metal=metal_moon
+  desc A moonsteel maul. The ground remembers it.
+  icon_from hammer
+  recolor t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_bow
+  name Moonsteel Bow
+  category weapon
+  weapon bow
+  damage 34
+  speed 1.1
+  tier 6
+  look wood=metal_moon trim=grip_wrap
+  desc Moonsteel limbs that bend and never tire.
+  icon_from bow
+  recolor d=LavenderLight b=Lavender u=Violet O=Cream
+
+item moonsteel_staff
+  name Moonsteel Staff
+  category weapon
+  weapon staff
+  damage 33
+  speed 1.1
+  tier 6
+  look gem=gem_moon trim=metal_moon
+  desc A moonstone heart in a moonsteel crown.
+  icon_from staff
+  recolor l=Cream L=LavenderLight V=Lavender

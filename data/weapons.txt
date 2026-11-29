@@ -3,7 +3,8 @@
 # moveset of its `weapon` class and its own numbers (damage, speed, reach, tier); anything
 # else in hand fights "unarmed". "dodge" is the roll every class shares (C or Left Alt).
 #
-# moveset <name>          sword axe spear dagger hammer bow staff pickaxe unarmed dodge
+# moveset <name>          sword axe spear dagger hammer bow staff pickaxe unarmed dodge, and
+#                         eat (not a weapon: its one attack is eating food, RMB)
 #   hand right|left       the hand holding the weapon (default right)
 #   grip <x> <y> <z>      the weapon's rest angle in the hand, degrees (the model's long
 #                         axis is its local +Y: -90 0 0 points it forward from a hanging arm)
@@ -537,6 +538,23 @@ attack roll
   key 0.690 linear root -360 0 0 offset 0 0 0
   key 0.800 arm_r 20 0 20 arm_l 20 0 -20 leg_l 20 0 0 leg_r -10 0 0 body -10 0 0 head 0 0 0
   key 1.000 root -360 0 0 arm_r 0 0 10 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 body 0 0 0
+
+# --- eating: RMB with food in hand (game/play/eating.h) ---------------------------------
+# Only the timing and the pose count: the bite lands at the end of the active phase, and
+# until then a hit, a dodge or an attack interrupts it (the food is kept).
+moveset eat
+
+attack eat
+  input secondary
+  timing 300 650 350
+  move 0.5
+  key 0.00 arm_r 0 0 10 head 0 0 0
+  key 0.20 arm_r 118 38 4 head -6 0 0
+  key 0.33 arm_r 106 38 4 head 9 0 0
+  key 0.46 arm_r 118 38 4 head -4 0 0
+  key 0.59 arm_r 106 38 4 head 9 0 0
+  key 0.73 arm_r 114 38 4 head 0 0 0
+  key 1.00 arm_r 0 0 10 head 0 0 0
 
 # --- projectiles ------------------------------------------------------------------------
 projectile arrow

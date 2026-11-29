@@ -22,6 +22,7 @@ struct Interactable {
     std::string name;             // "Stick", "Chest"...
     std::string icon;             // an item id whose icon the prompt shows, or empty
     int count = 1;                // shown as "Stick x3" when more than 1
+    std::string hold;             // a second action for holding E ("Pick up"); empty: none
 };
 
 // A kind of interactable thing. To add one (NPCs, doors...), register a source with

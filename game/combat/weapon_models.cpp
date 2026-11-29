@@ -21,13 +21,23 @@ constexpr float kShellInset = 0.0025f;  // the outline shell sits this far insid
 constexpr float kTile = 0.35f;          // weapon textures repeat every 35 cm
 constexpr float kWeaponScale = 1.2f;
 
-// Paints: a material from data/materials.txt, or the fallback palette color.
+// Paints: a material from data/materials.txt, or the fallback palette color. A part's
+// material comes from the item's `look` when it names one, else the class's default.
 struct Paints {
     const MaterialLookup& layerOf;
+    WeaponLook look;
     Surface operator()(const char* material, Pal fallback) const {
         const int layer = layerOf ? layerOf(material) : -1;
         return layer >= 0 ? engine::texturedSurface(layer, kTile) : engine::flatSurface(engine::toRgba8(color(fallback)));
     }
+    Surface part(const std::string& chosen, const char* material, Pal fallback) const {
+        return (*this)(chosen.empty() ? material : chosen.c_str(), fallback);
+    }
+    Surface metal(const char* material, Pal fallback) const { return part(look.metal, material, fallback); }
+    Surface wood() const { return part(look.wood, "handle", Pal::Bark); }
+    Surface grip() const { return part(look.grip, "grip_wrap", Pal::Umber); }
+    Surface trim(const char* material, Pal fallback) const { return part(look.trim, material, fallback); }
+    Surface gem() const { return part(look.gem, "gem", Pal::Lavender); }
     Surface flat(Pal c) const { return engine::flatSurface(engine::toRgba8(color(c))); }
 };
 
@@ -87,9 +97,9 @@ WeaponModelData finish(const MeshData& flat, WeaponModelData out) {
 
 WeaponModelData sword(const Paints& paint) {
     MeshData m;
-    const Surface blade = paint("wood_light", Pal::Sand);
-    const Surface trim = paint("handle", Pal::Ochre);
-    const Surface grip = paint("grip_wrap", Pal::Umber);
+    const Surface blade = paint.metal("wood_light", Pal::Sand);
+    const Surface trim = paint.trim("handle", Pal::Ochre);
+    const Surface grip = paint.grip();
     // Grip, pommel, a chunky guard, then the blade: a flattened diamond tapering to a point.
     loft(m, {0, -0.08f, 0}, 0.024f, 0.024f, {0, 0.075f, 0}, 0.022f, 0.022f, 6, 0.0f, grip);
     m.addIcosphere({0, -0.1f, 0}, {0.036f, 0.032f, 0.036f}, trim);
@@ -104,9 +114,9 @@ WeaponModelData sword(const Paints& paint) {
 
 WeaponModelData axe(const Paints& paint) {
     MeshData m;
-    const Surface wood = paint("handle", Pal::Bark);
-    const Surface stone = paint("flint_head", Pal::Stone);
-    const Surface lash = paint("grip_wrap", Pal::Umber);
+    const Surface wood = paint.wood();
+    const Surface stone = paint.metal("flint_head", Pal::Stone);
+    const Surface lash = paint.grip();
     loft(m, {0, -0.12f, 0}, 0.026f, 0.026f, {0, 0.6f, 0}, 0.024f, 0.024f, 6, 0.0f, wood);
     // The head: a wedge sticking out forward (-Z), its edge widening into a crescent.
     const float y = 0.5f;
@@ -134,9 +144,9 @@ WeaponModelData axe(const Paints& paint) {
 
 WeaponModelData spear(const Paints& paint) {
     MeshData m;
-    const Surface wood = paint("handle", Pal::Bark);
-    const Surface stone = paint("flint_head", Pal::Stone);
-    const Surface lash = paint("grip_wrap", Pal::Umber);
+    const Surface wood = paint.wood();
+    const Surface stone = paint.metal("flint_head", Pal::Stone);
+    const Surface lash = paint.grip();
     loft(m, {0, -0.55f, 0}, 0.02f, 0.02f, {0, 0.92f, 0}, 0.019f, 0.019f, 6, 0.0f, wood);
     loft(m, {0, 0.86f, 0}, 0.027f, 0.027f, {0, 0.94f, 0}, 0.025f, 0.025f, 6, 0.0f, lash);
     // A leaf-shaped point: widening, then tapering to the tip.
@@ -151,9 +161,9 @@ WeaponModelData spear(const Paints& paint) {
 
 WeaponModelData dagger(const Paints& paint) {
     MeshData m;
-    const Surface steel = paint("blade", Pal::StoneLight);
-    const Surface trim = paint("handle", Pal::Ochre);
-    const Surface grip = paint("grip_wrap", Pal::Umber);
+    const Surface steel = paint.metal("blade", Pal::StoneLight);
+    const Surface trim = paint.trim("handle", Pal::Ochre);
+    const Surface grip = paint.grip();
     loft(m, {0, -0.06f, 0}, 0.022f, 0.022f, {0, 0.05f, 0}, 0.02f, 0.02f, 6, 0.0f, grip);
     m.addIcosphere({0, -0.075f, 0}, {0.03f, 0.026f, 0.03f}, trim);
     block(m, {0, 0.05f, 0}, {0.06f, 0.024f}, {0, 0.078f, 0}, {0.052f, 0.02f}, trim);
@@ -167,9 +177,9 @@ WeaponModelData dagger(const Paints& paint) {
 
 WeaponModelData hammer(const Paints& paint) {
     MeshData m;
-    const Surface wood = paint("handle", Pal::Bark);
-    const Surface stone = paint("flint_head", Pal::Stone);
-    const Surface band = paint("grip_wrap", Pal::Umber);
+    const Surface wood = paint.wood();
+    const Surface stone = paint.metal("flint_head", Pal::Stone);
+    const Surface band = paint.grip();
     loft(m, {0, -0.14f, 0}, 0.027f, 0.027f, {0, 0.5f, 0}, 0.026f, 0.026f, 6, 0.0f, wood);
     loft(m, {0, -0.16f, 0}, 0.03f, 0.03f, {0, -0.1f, 0}, 0.032f, 0.032f, 6, 0.0f, band);
     // A big block of a head with beveled striking faces front (-Z) and back (+Z).
@@ -187,8 +197,8 @@ WeaponModelData hammer(const Paints& paint) {
 
 WeaponModelData bow(const Paints& paint) {
     MeshData m;
-    const Surface wood = paint("handle", Pal::Bark);
-    const Surface grip = paint("grip_wrap", Pal::Umber);
+    const Surface wood = paint.wood();
+    const Surface grip = paint.grip();
     // The stave curves back toward the archer (+Z) at the tips, in segments.
     constexpr int kSegments = 8;
     constexpr float kHalf = 0.46f, kBend = 0.13f;
@@ -203,6 +213,14 @@ WeaponModelData bow(const Paints& paint) {
         loft(m, at(y0), w0, w0 * 0.8f, at(y1), w1, w1 * 0.8f, 5, 0.0f, wood, i == 0, i == kSegments - 1);
     }
     loft(m, {0, -0.07f, 0}, 0.03f, 0.028f, {0, 0.07f, 0}, 0.03f, 0.028f, 6, 0.0f, grip);
+    if (!paint.look.trim.empty()) {  // metal-fitted bows: capped tips and bands around the grip
+        const Surface trim = paint.trim("trim_gold", Pal::Ochre);
+        for (const float sy : {-1.0f, 1.0f}) {
+            const Vec3 a = at(sy * (kHalf - 0.07f)), b = at(sy * kHalf);
+            loft(m, sy > 0.0f ? a : b, 0.017f, 0.015f, sy > 0.0f ? b : a, 0.017f, 0.015f, 5, 0.0f, trim);
+            loft(m, {0, sy * 0.07f - 0.012f, 0}, 0.034f, 0.032f, {0, sy * 0.07f + 0.012f, 0}, 0.034f, 0.032f, 6, 0.0f, trim);
+        }
+    }
     WeaponModelData out;
     out.trailBase = out.trailTip = {};
     out.stringTop = at(kHalf - 0.01f);
@@ -212,10 +230,10 @@ WeaponModelData bow(const Paints& paint) {
 
 WeaponModelData staff(const Paints& paint) {
     MeshData m;
-    const Surface wood = paint("handle", Pal::Bark);
-    const Surface gem = paint("gem", Pal::Lavender);
-    const Surface band = paint("grip_wrap", Pal::Umber);
-    const Surface gold = paint("trim_gold", Pal::Ochre);
+    const Surface wood = paint.wood();
+    const Surface gem = paint.gem();
+    const Surface band = paint.grip();
+    const Surface gold = paint.trim("trim_gold", Pal::Ochre);
     loft(m, {0, -0.5f, 0}, 0.02f, 0.02f, {0, 0.7f, 0}, 0.024f, 0.024f, 6, 0.0f, wood);
     loft(m, {0, -0.04f, 0}, 0.027f, 0.027f, {0, 0.1f, 0}, 0.027f, 0.027f, 6, 0.0f, band);
     // A cup of three prongs holding a big faceted gem.
@@ -235,9 +253,9 @@ WeaponModelData staff(const Paints& paint) {
 
 WeaponModelData pickaxe(const Paints& paint) {
     MeshData m;
-    const Surface wood = paint("handle", Pal::Bark);
-    const Surface stone = paint("flint_head", Pal::Stone);
-    const Surface lash = paint("grip_wrap", Pal::Umber);
+    const Surface wood = paint.wood();
+    const Surface stone = paint.metal("flint_head", Pal::Stone);
+    const Surface lash = paint.grip();
     loft(m, {0, -0.12f, 0}, 0.026f, 0.026f, {0, 0.6f, 0}, 0.024f, 0.024f, 6, 0.0f, wood);
     // The head across the top of the handle: a short blunt back (+Z) and a long point
     // curving down a little toward the front (-Z), where it strikes.
@@ -306,7 +324,7 @@ MeshData smoothShell(const MeshData& flat, float inset) {
 }
 
 WeaponModelData buildWeaponModel(const ItemDef& item, const MaterialLookup& layerOf) {
-    const Paints paint{layerOf};
+    const Paints paint{layerOf, item.look};
     switch (item.weapon) {
         case WeaponClass::Sword: return sword(paint);
         case WeaponClass::Axe: return axe(paint);
@@ -322,7 +340,7 @@ WeaponModelData buildWeaponModel(const ItemDef& item, const MaterialLookup& laye
 }
 
 MeshData buildArrowModel(const MaterialLookup& layerOf) {
-    const Paints paint{layerOf};
+    const Paints paint{layerOf, {}};
     MeshData m;
     const Surface wood = paint("handle", Pal::Bark);
     const Surface stone = paint.flat(Pal::Slate);

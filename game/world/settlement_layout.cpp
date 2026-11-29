@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -1159,17 +1160,220 @@ private:
         s_.approach = c + axes[0] * (wallRadius + 6.0f);
     }
 
+public:
+    // --- crafting stations: a pass of its own, after the layout ---------------------------------
+    // Towns get a smithy corner (a furnace and an anvil side by side) beside a shop, or else
+    // beside a building near the plaza; villages a workbench beside a house and maybe a
+    // campfire at the edge of the green. Its own dice, and it only appends to
+    // Settlement::stations: the rest of the settlement is what the layout made, whatever this
+    // pass does. Stations keep clear of buildings, walls, paths (towns may use the cobbles),
+    // props, chests, doors, spots, and every straight walk villagers take between spots.
+    void stations() {
+        Dice dice{engine::hashCombine(site_.hash, 0x57a7105u)};
+        for (const SettlementSpot& spot : s_.spots) {
+            if (spot.kind != SpotKind::Vendor) walkSpots_.push_back(spot.position);
+        }
+        walkKnown_.assign(walkSpots_.size() * walkSpots_.size(), -1);
+        if (site_.kind == SettlementKind::Town) {
+            smithy(dice);
+        } else if (site_.kind == SettlementKind::Village) {
+            villageStations(dice);
+        }
+    }
+
+private:
+    static constexpr float kWalkReach = 24.0f;  // villagers link spots this far apart (npc/villagers.cpp)
+
+    // Whether villagers walk straight from spot i to spot j: close enough, and clear of
+    // buildings, walls and solid props. A little more lenient than the villagers' own test,
+    // so every walk they take counts here.
+    bool walks(std::size_t i, std::size_t j) {
+        signed char& known = walkKnown_[i * walkSpots_.size() + j];
+        if (known >= 0) return known == 1;
+        constexpr float kClearance = 0.3f;
+        const Vec2 a = walkSpots_[i], b = walkSpots_[j];
+        bool clear = true;
+        for (const auto* list : {&s_.buildings, &s_.walls}) {
+            for (const Building& o : *list) {
+                clear = clear && segmentRectDistance(a, b, o.center, o.halfSize, o.yaw) >= kClearance;
+            }
+        }
+        for (std::size_t k = 0; k < s_.props.size() && clear; ++k) {
+            const SettlementProp& prop = s_.props[k];
+            PropInstance instance;
+            instance.kind = prop.kind;
+            instance.variant = prop.variant;
+            instance.position = {prop.position.x, 0.0f, prop.position.y};
+            instance.yaw = prop.yaw;
+            instance.scale = prop.scale;
+            const std::optional<Collider> c = propCollider(instance);
+            if (!c) continue;
+            if (c->shape == Collider::Shape::Circle) {
+                const Vec2 ab = b - a;
+                const float t = engine::clamp(engine::dot(c->center - a, ab) / std::max(engine::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+                clear = engine::length(c->center - (a + ab * t)) >= c->radius + kClearance;
+            } else {
+                clear = segmentRectDistance(a, b, c->center, c->halfExtents, c->yaw) >= kClearance;
+            }
+        }
+        known = clear ? 1 : 0;
+        walkKnown_[j * walkSpots_.size() + i] = known;
+        return clear;
+    }
+
+    // Whether a round thing of `radius` at p stands in the way of a villagers' walk.
+    bool onWalk(Vec2 p, float radius) {
+        constexpr float kMargin = 0.75f;  // their clearance and body, and a little room
+        for (std::size_t i = 0; i < walkSpots_.size(); ++i) {
+            for (std::size_t j = i + 1; j < walkSpots_.size(); ++j) {
+                const Vec2 a = walkSpots_[i], ab = walkSpots_[j] - a;
+                const float len2 = engine::dot(ab, ab);
+                if (len2 > kWalkReach * kWalkReach || len2 < 0.25f) continue;
+                const float t = engine::clamp(engine::dot(p - a, ab) / len2, 0.0f, 1.0f);
+                if (engine::length(p - (a + ab * t)) >= radius + kMargin) continue;
+                if (walks(i, j)) return true;
+            }
+        }
+        return false;
+    }
+
+    // Room for a station of `radius` at p whose user stands at `front`.
+    bool stationFits(Vec2 p, float radius, Vec2 front, bool onPaint) {
+        if (!circleFree(p, radius, onPaint) || !circleFree(front, 0.35f, true)) return false;
+        if (raw(p) < kSeaLevel + 1.0f || raw(front) < kSeaLevel + 1.0f) return false;
+        if (std::fabs(gentle(p) - gentle(front)) > 0.6f) return false;
+        for (const Building& w : s_.walls) {
+            if (w.distance(p) < radius + 0.8f || w.distance(front) < 0.6f) return false;
+        }
+        for (const Building& b : s_.buildings) {
+            if (engine::length(b.doorFront(0.6f) - p) < radius + 1.8f) return false;
+            if (b.distance(front) < 0.45f) return false;
+        }
+        for (const SettlementSpot& spot : s_.spots) {
+            if (engine::length(spot.position - p) < radius + 1.0f) return false;
+        }
+        for (const SettlementChest& chest : s_.chests) {
+            if (engine::length(chest.position - p) < radius + 1.0f) return false;
+        }
+        return !onWalk(p, radius) && !onWalk(front, 0.3f);
+    }
+
+    void addStation(PropKind kind, Vec2 p, float yaw, float block) {
+        s_.stations.push_back({kind, 0, p, yaw, 1.0f});
+        blockers_.push_back({p, block});
+    }
+
+    // Places along a building's walls where a station can stand with its back to the wall:
+    // the two sides from front to back, then the back. `outward` is the way it faces.
+    struct WallSpot {
+        Vec2 position, outward, along;  // along: the wall's direction (a second station goes there)
+    };
+    std::vector<WallSpot> wallSpots(const Building& b, float off, Dice& dice) const {
+        std::vector<WallSpot> spots;
+        const float hx = b.halfSize.x, hy = b.halfSize.y;
+        const float first = dice.chance(0.5f) ? 1.0f : -1.0f;
+        for (const float side : {first, -first}) {
+            for (float z = -hy + 0.9f; z <= hy - 0.9f; z += 0.8f) {
+                spots.push_back({toWorld(b.center, b.yaw, {side * (hx + off), z}), rotate({side, 0.0f}, b.yaw),
+                                 rotate({0.0f, 1.0f}, b.yaw)});
+            }
+        }
+        for (float x = -hx + 1.0f; x <= hx - 1.0f; x += 0.8f) {
+            spots.push_back({toWorld(b.center, b.yaw, {x, hy + off}), rotate({0.0f, 1.0f}, b.yaw), rotate({1.0f, 0.0f}, b.yaw)});
+        }
+        return spots;
+    }
+
+    // A furnace and an anvil side by side against a wall, as near the plaza as there's room:
+    // beside a shop if one is about as near, else beside any town house or the tavern.
+    void smithy(Dice& dice) {
+        std::vector<std::size_t> order;
+        for (std::size_t i = 0; i < s_.buildings.size(); ++i) {
+            const BuildingKind k = s_.buildings[i].kind;
+            if (k == BuildingKind::Shop || k == BuildingKind::TownHouse || k == BuildingKind::Tavern) order.push_back(i);
+        }
+        const auto rank = [&](std::size_t i) {
+            const Building& b = s_.buildings[i];
+            return engine::length(b.center - s_.center) - (b.kind == BuildingKind::Shop ? 12.0f : 0.0f);
+        };
+        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return rank(a) < rank(b); });
+        constexpr float kFurnace = 0.9f, kAnvil = 0.6f, kApart = 2.3f;
+        for (const std::size_t i : order) {
+            const Building b = s_.buildings[i];
+            for (const WallSpot& w : wallSpots(b, 1.05f, dice)) {
+                const Vec2 furnace = w.position;
+                const Vec2 anvil = w.position + w.along * kApart;
+                const float yaw = yawFacing(w.outward);
+                if (b.distance(anvil) < 0.5f) continue;
+                if (!stationFits(furnace, kFurnace, furnace + w.outward * 1.5f, true)) continue;
+                if (!stationFits(anvil, kAnvil, anvil + w.outward * 1.3f, true)) continue;
+                addStation(PropKind::Furnace, furnace, yaw, kFurnace);
+                addStation(PropKind::Anvil, anvil, yaw, kAnvil);
+                return;
+            }
+        }
+    }
+
+    // A workbench beside a house, and maybe a campfire at the green's edge (else in a yard).
+    void villageStations(Dice& dice) {
+        std::vector<std::size_t> order(s_.buildings.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            return engine::length(s_.buildings[a].center - s_.center) < engine::length(s_.buildings[b].center - s_.center);
+        });
+        constexpr float kBench = 0.85f, kFire = 0.6f;
+        bool placed = false;
+        for (std::size_t n = 0; n < order.size() && !placed; ++n) {
+            const Building b = s_.buildings[order[n]];
+            for (const WallSpot& w : wallSpots(b, 0.95f, dice)) {
+                if (!stationFits(w.position, kBench, w.position + w.outward * 1.4f, false)) continue;
+                addStation(PropKind::Workbench, w.position, yawFacing(w.outward), kBench);
+                placed = true;
+                break;
+            }
+        }
+        if (!dice.chance(0.65f)) return;
+        const float green = s_.heartRadius;
+        const float start = dice.range(0.0f, kTwoPi);
+        for (int k = 0; k < 16; ++k) {
+            const Vec2 d = direction(start + kTwoPi * static_cast<float>(k) / 16.0f);
+            const Vec2 p = s_.heart + d * (green + 2.6f);
+            if (!fireFits(p, kFire, -d)) continue;
+            addStation(PropKind::Campfire, p, yawFacing(-d), kFire + 0.4f);
+            return;
+        }
+        for (int attempt = 0; attempt < 24; ++attempt) {
+            const Vec2 d = direction(dice.range(0.0f, kTwoPi));
+            const Vec2 p = s_.heart + d * dice.range(green + 4.0f, std::max(green + 5.0f, s_.radius - 2.0f));
+            if (!fireFits(p, kFire, -d)) continue;
+            addStation(PropKind::Campfire, p, yawFacing(-d), kFire + 0.4f);
+            return;
+        }
+    }
+
+    // Room for a campfire: as for any station, and well away from walls and roofs.
+    bool fireFits(Vec2 p, float radius, Vec2 toward) {
+        for (const Building& b : s_.buildings) {
+            if (b.distance(p) < 3.0f) return false;
+        }
+        return stationFits(p, radius, p + toward * 1.4f, false);
+    }
+
     std::uint32_t seed_;
     const Site& site_;
     Settlement& s_;
     Dice dice_;
     std::vector<Blocker> blockers_;
+    std::vector<Vec2> walkSpots_;         // the spots villagers walk between (stations pass)
+    std::vector<signed char> walkKnown_;  // walks(i, j) once known: -1 not yet, 0 no, 1 yes
 };
 
 }  // namespace
 
 void layoutSettlement(std::uint32_t seed, const Site& site, Settlement& out) {
-    Layout(seed, site, out).run();
+    Layout layout(seed, site, out);
+    layout.run();
+    layout.stations();  // after everything else, with dice of its own: it changes nothing above
 }
 
 }  // namespace rpg::settlement

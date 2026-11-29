@@ -37,7 +37,7 @@ bool WorldRenderer::load(const std::string& dir) {
              lit_.uniform("uTime"),       lit_.uniform("uSink"),       lit_.uniform("uPushers[0]"),
              lit_.uniform("uCameraFade"), lit_.uniform("uFocus"),      lit_.uniform("uDitherPixel"),
              lit_.uniform("uGlowLayers"), lit_.uniform("uNightGlow"),  lit_.uniform("uGlowColor"),
-             lit_.uniform("uFlash")};
+             lit_.uniform("uFlash"),      lit_.uniform("uFlashColor"), lit_.uniform("uGhost")};
     unlitU_ = {unlit_.uniform("uViewProj"), unlit_.uniform("uModel"), unlit_.uniform("uTextures"),
                unlit_.uniform("uOpacity"),  unlit_.uniform("uFade"),  unlit_.uniform("uCameraPos")};
     terrainU_ = {terrain_.uniform("uViewProj"), terrain_.uniform("uTextures"), terrain_.uniform("uTileSize"),
@@ -146,6 +146,7 @@ void WorldRenderer::bindWorldLit(const Frame& f) {
     engine::setUniform(litU_.time, f.time);
     engine::setUniform(litU_.sink, Vec3{});
     engine::setUniform(litU_.flash, 0.0f);
+    engine::setUniform(litU_.ghost, 0.0f);
     engine::setUniformArray(litU_.pushers, f.pushers.data(), kMaxPushers);
     engine::setUniform(litU_.cameraFade, Vec4{f.fade.nearGone, f.fade.nearClear, f.fade.occluderRadius, f.fade.occluderFade});
     engine::setUniform(litU_.focus, f.focus ? Vec4{f.focus->x, f.focus->y, f.focus->z, 1.0f} : Vec4{});
@@ -161,6 +162,17 @@ void WorldRenderer::drawLit(const Frame& f, const std::function<void(GLint)>& dr
     bindWorldLit(f);
     draw(litU_.model);
     engine::setUniform(litU_.model, Mat4{});
+}
+
+void WorldRenderer::drawGhost(const Frame& f, Pal tint, const std::function<void(GLint)>& draw) {
+    bindWorldLit(f);
+    engine::setUniform(litU_.flash, 0.55f);
+    engine::setUniform(litU_.flashColor, pal(tint));
+    engine::setUniform(litU_.ghost, 0.4f);
+    draw(litU_.model);
+    engine::setUniform(litU_.model, Mat4{});
+    engine::setUniform(litU_.flash, 0.0f);
+    engine::setUniform(litU_.ghost, 0.0f);
 }
 
 void WorldRenderer::drawCharacters(std::span<const CharacterInstance> list, const Frame& f, float outlineWidth) {
@@ -193,6 +205,7 @@ GLint WorldRenderer::bindPlainLit(const Mat4& viewProj, const LightingSettings& 
     engine::setUniform(litU_.time, 0.0f);
     engine::setUniform(litU_.sink, Vec3{});
     engine::setUniform(litU_.flash, 0.0f);
+    engine::setUniform(litU_.ghost, 0.0f);
     const std::array<Vec4, kMaxPushers> none{};
     engine::setUniformArray(litU_.pushers, none.data(), kMaxPushers);
     engine::setUniform(litU_.cameraFade, Vec4{});

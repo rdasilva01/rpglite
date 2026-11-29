@@ -757,3 +757,34 @@ TEST_CASE("gathering: a fall eases over, bounces, lies, then sinks") {
     CHECK(top.z == doctest::Approx(2.0f));
     CHECK(top.y == doctest::Approx(1.0f));
 }
+
+TEST_CASE("gathering: a weapon that isn't a tool thuds on a tree, quietly; tools still say what they need") {
+    Fixture f;
+    const std::optional<PropInstance> oak = findProp(f.world, {40.0f, 0.0f, 40.0f}, [](const PropInstance& p) {
+        return p.kind == PropKind::RoundTree;
+    });
+    REQUIRE(oak);
+    const AttackDef cleave = swingDef();
+    GatherInput in = standBy(*oak, 1.2f, f.world);
+    in.tool = {};  // a sword: no tool kind
+    const std::size_t particlesBefore = f.particles.size();
+    for (std::uint32_t swing = 1; swing <= 4; ++swing) {
+        for (int i = 0; i < 90; ++i) {  // past the wait between messages
+            GatherEvents out;
+            f.gathering.tick(kDt, {}, f.w(), out);
+        }
+        const GatherEvents out = f.swing(in, cleave, swing);
+        CHECK(out.messages.empty());
+        CHECK(f.gathering.damage(oak->id) == 0.0f);
+    }
+    CHECK(f.particles.size() > particlesBefore);  // a few chips
+    // A tool of the wrong kind still says why.
+    for (int i = 0; i < 90; ++i) {
+        GatherEvents out;
+        f.gathering.tick(kDt, {}, f.w(), out);
+    }
+    in.tool = {"pickaxe", 1, 10.0f};
+    const GatherEvents out = f.swing(in, cleave, 9);
+    REQUIRE(out.messages.size() == 1);
+    CHECK(out.messages[0].text == "Needs an axe");
+}

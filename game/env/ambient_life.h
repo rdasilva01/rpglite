@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "engine/gfx/fx.h"
@@ -25,7 +26,7 @@ class World;
 //   - dust motes floating in the sunlight, dust kicked up running, splashes wading;
 //   - spray from town fountains;
 //   - now and then a flock of birds crossing the sky in a V;
-//   - after dark, a glow around every lamp (and its light in LightingSettings::lamps);
+//   - after dark, a glow around every lamp and campfire (and its light in LightingSettings::lamps);
 //   - rain: streaks around the camera, rings on the water, drops bouncing on the ground.
 // Particle effects go into the game's ParticleSystem; butterflies, birds, halos and rain
 // are drawn into the effects batch by append(). Every choice comes from hash dice of the
@@ -42,6 +43,7 @@ struct AmbientInputs {
     float sprintSpeed = 5.0f;      // faster than this kicks up dust
     engine::Vec3 eye;              // the camera: rain and motes stay around it
     const World* world = nullptr;
+    std::span<const engine::Vec3> fires;  // campfires' flames: lamps at night like the lanterns
 };
 
 struct Butterfly {

@@ -167,6 +167,7 @@ void AmbientLife::refreshNearby(const AmbientInputs& in) {
     lamps_.clear();
     world.propsNear(in.player, 90.0f, PropKind::LampPost, found);
     for (const PropInstance& p : found) lamps_.push_back(p.position + kUp * (kLanternHeight * p.scale));
+    for (const Vec3& fire : in.fires) lamps_.push_back(fire + kUp * 0.25f);
     std::sort(lamps_.begin(), lamps_.end(), [&](Vec3 a, Vec3 b) { return distanceXZ(a, in.player) < distanceXZ(b, in.player); });
 
     found.clear();

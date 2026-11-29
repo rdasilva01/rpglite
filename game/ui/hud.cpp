@@ -197,6 +197,12 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             labels.push_back({std::round((static_cast<float>(canvas.pixelWidth) - w) / (2.0f * u)) * u,
                               canvas.px(static_cast<float>(hy - 14)), name, rgba(Pal::Cream, alpha), true});
         }
+        // What the item in hand does now ("LMB place  RMB turn"), above its name.
+        if (!view.hint.empty()) {
+            const float w = batch.textWidth(view.hint, s);
+            labels.push_back({std::round((static_cast<float>(canvas.pixelWidth) - w) / (2.0f * u)) * u,
+                              canvas.px(static_cast<float>(hy - 26)), view.hint, rgba(view.hintColor), true});
+        }
         for (int i = 0; i < ui::kHotbarSlots; ++i) {
             const ItemStack& stack = view.inventory.slots[i];
             if (stack.empty()) continue;
@@ -214,8 +220,10 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         const float textW = batch.textWidth(text, s);
         const UiRect key = ui::keyCapRect(batch, canvas, 0.0f, 0.0f, "E");
         const float iconW = t.icon.empty() ? 0.0f : u * (kIconSize + 4);
-        const float w = u * 4 + key.w + u * 4 + textW + iconW + u * 5;
-        const float h = u * 22;
+        const std::string holdText = t.hold.empty() ? std::string() : "Hold: " + t.hold;
+        const float holdW = holdText.empty() ? 0.0f : u * 8 + key.w + batch.textWidth(holdText, s);
+        const float w = std::max(u * 4 + key.w + u * 4 + textW + iconW + u * 5, holdW + u * 6);
+        const float h = u * (t.hold.empty() ? 22 : 33);
         float x = 0.0f, y = 0.0f;
         const engine::Vec3 anchor = t.position + engine::Vec3{0.0f, t.promptHeight, 0.0f};
         const std::optional<engine::Vec2> at = projectToScreen(view.viewProj, anchor, canvas.pixelWidth, canvas.pixelHeight);
@@ -247,6 +255,14 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             iconList.push_back({{textX + textW + u * 4, y + u * 3, u * kIconSize, u * kIconSize},
                                 view.items.db().iconLayer(t.icon), 1.0f});
         }
+        if (!t.hold.empty()) {  // the hold action, and how far along holding E is
+            const float lineY = y + u * 20;
+            const UiRect bar{x + u * 4, lineY + u * 1, w - u * 8, u * 9};
+            batch.rect(bar, rgba(Pal::PeachLight));
+            const float fill = std::round(bar.w * engine::clamp(view.holdProgress, 0.0f, 1.0f) / u) * u;
+            if (fill > 0.0f) batch.rect({bar.x, bar.y, fill, bar.h}, rgba(Pal::Butter));
+            labels.push_back({bar.x + u * 2, lineY + u * 2, holdText, rgba(Pal::Umber), false});
+        }
     }
 
     // --- toasts, bottom right, newest at the bottom --------------------------------------
@@ -277,10 +293,11 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             "Click to play",
             "",
             "WASD move   Shift sprint   Space jump",
-            "LMB attack   RMB guard / aim / skill",
+            "LMB attack   RMB guard / aim / skill / eat",
             "C or Alt dodge   Mouse look   Wheel zoom",
-            "E interact   Q drop   1-8 hotbar",
-            "Tab / I inventory   K skills   Esc release mouse",
+            "E interact (hold: pick up)   Q drop   1-8 hotbar",
+            "Tab / I inventory and crafting   K skills",
+            "Station in hand: LMB place, RMB turn   Esc release mouse",
             "F1 views   F2 lighting   F3 free camera",
             "F5 reload data   F10 quit",
         };

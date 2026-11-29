@@ -24,7 +24,8 @@
 #   gather <share>           per level above 1, the gathering power of every hit on the
 #                            skill's resources grows by this share
 #
-# Gathering skills get their XP from data/resources.txt (`skill` and `xp` there).
+# Gathering skills get their XP from data/resources.txt (`skill` and `xp` there), crafting
+# skills from data/recipes.txt (the same two keys).
 
 curve 50 1.1 50
 
@@ -76,3 +77,22 @@ skill magic
   weapons staff
   rate 0.6
   damage 0.01
+
+# --- crafting -----------------------------------------------------------------------
+skill smithing
+  name Smithing
+  group Crafting
+  icon copper_ingot
+  desc Smelting ore and working metal. Finer metals need a surer hand.
+
+skill woodworking
+  name Woodworking
+  group Crafting
+  icon plank
+  desc Planks, handles, arrows, bows, staffs, and the stations themselves.
+
+skill cooking
+  name Cooking
+  group Crafting
+  icon cooked_meat
+  desc Meals from the campfire. Cooked food heals far more than raw.

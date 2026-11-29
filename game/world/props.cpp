@@ -57,6 +57,10 @@ constexpr std::array<PropInfo, kPropKindCount> kPropInfo = {{
     {"haystack", 1, false, "", true, true},
     {"planter", 2, false, "", false, true},
     {"ore_deposit", kOreTiers, false, "", true, false},
+    {"workbench", 1, false, "", true, true},
+    {"campfire", 1, false, "", false, true},
+    {"furnace", 1, false, "", true, true},
+    {"anvil", 1, false, "", true, true},
 }};
 
 constexpr std::array<ColliderSize, kPropKindCount> kColliders = {{
@@ -82,6 +86,10 @@ constexpr std::array<ColliderSize, kPropKindCount> kColliders = {{
     {0.95f, 1.8f, 0.0f, 0.0f},    // haystack
     {0.0f, 0.5f, 0.5f, 0.22f},    // planter
     {0.62f, 1.0f, 0.0f, 0.0f},    // ore deposit
+    {0.0f, 0.95f, 0.74f, 0.36f},  // workbench
+    {0.5f, 0.45f, 0.0f, 0.0f},    // campfire: its stone ring (low: hop over it)
+    {0.0f, kNoTop, 0.66f, 0.6f},  // furnace
+    {0.0f, 0.9f, 0.5f, 0.3f},     // anvil on its stump
 }};
 
 // Placement passes. A prop's slot is layer * 4096 + index (see makePropId).
@@ -96,7 +104,8 @@ enum Layer : std::uint32_t {
     kStoneLayer,     // children of rocks, then loose stones
     kReedLayer,
     kSettlementLayer,  // wells, fences, stalls... from the settlement layouts
-    kOreLayer,         // ore deposits (the last pass: it never shifts the others)
+    kOreLayer,         // ore deposits (it never shifts the passes above)
+    kStationLayer,     // the settlements' crafting stations (Settlement::stations), last of all
 };
 constexpr std::uint32_t kLayerSlots = 4096;
 
@@ -204,6 +213,7 @@ public:
         placeReeds();
         placeSettlementProps();
         placeOres();
+        placeStations();
         return std::move(out_);
     }
 
@@ -603,6 +613,25 @@ private:
                 const Vec3 base{p.x, s.height - 0.12f * scale - 0.3f * scale * slopeTangent(s.normal), p.y};
                 add(PropKind::OreDeposit, tier - 1, kOreLayer, static_cast<std::uint32_t>(cj * kCells + ci), base,
                     tiltToward(s.normal, 0.5f), yaw, scale);
+            }
+        }
+    }
+
+    // The settlements' crafting stations standing in this chunk (the smithy corners of towns,
+    // the workbenches and campfires of villages), upright on the lowest ground under them.
+    // Their own layer, after every other pass, so no other prop's id or place changes.
+    void placeStations() {
+        std::uint32_t index = 0;
+        for (const SettlementPtr& settlement : mask_.settlements()) {
+            for (const SettlementProp& sp : settlement->stations) {
+                if (!inside(sp.position)) continue;
+                const float c = std::cos(sp.yaw), sn = std::sin(sp.yaw);
+                float base = ground_.sample(sp.position.x, sp.position.y).height;
+                for (const Vec2 l : {Vec2{-0.5f, -0.4f}, Vec2{0.5f, -0.4f}, Vec2{0.5f, 0.4f}, Vec2{-0.5f, 0.4f}}) {
+                    base = std::min(base, heightAt(sp.position + Vec2{c * l.x + sn * l.y, -sn * l.x + c * l.y}));
+                }
+                add(sp.kind, sp.variant, kStationLayer, index++, {sp.position.x, base - 0.03f, sp.position.y}, {0, 1, 0},
+                    sp.yaw, sp.scale);
             }
         }
     }

@@ -146,6 +146,17 @@ palette crystal_iron    Blue       Denim     SkyLight     Black
 palette crystal_silver  SkyLight   Sky       Cream        Black
 palette crystal_gold    Yellow     Ochre     Butter       Black
 palette crystal_moon    Lavender   Violet    LavenderLight Black   Cream
+# Metals by tier (crafted weapons and tools), gems for the staffs, and glowing embers.
+palette metal_copper    Peach         Clay       PeachLight   Umber
+palette metal_iron      Blue          Denim      SkyLight     Slate
+palette metal_silver    SkyLight      StoneLight Cream        Stone
+palette metal_moon      LavenderLight Lavender   Cream        Violet
+palette gem_mint        Mint          Moss       MintLight    Cream
+palette gem_sky         Sky           Blue       SkyLight     Cream
+palette gem_pearl       PinkLight     Pink       Cream        Rose
+palette gem_sun         Yellow        Ochre      Butter       Cream
+palette gem_moon        LavenderLight Lavender   Cream        Violet
+palette embers          Yellow        Peach      Butter       Clay
 
 # --- ground -------------------------------------------------------------------
 # Terrain repeats these tiles thousands of times, so they use only pixel-sized detail
@@ -768,3 +779,66 @@ material gem crystal
   fill 0
   stripes period=8 width=3 dir=/ | ink:2
   speckle density=0.06 | ink:1
+
+# Crafted metals, one per tier (copper, iron, silver, gold, moonsteel), polished like the
+# steel blade; items pick them with `look metal=...` (data/items.txt). metal_iron is also
+# the anvils' and the tools on the workbench.
+material metal_copper metal_copper
+  fill 0
+  stripes period=8 width=2 dir=/ | ink:2
+  speckle density=0.05 | ink:1
+
+material metal_iron metal_iron
+  fill 0
+  stripes period=8 width=2 dir=/ | ink:2
+  speckle density=0.05 | ink:1
+
+material metal_silver metal_silver
+  fill 0
+  stripes period=8 width=2 dir=/ | ink:2
+  speckle density=0.06 | ink:3
+
+material metal_gold gold
+  fill 0
+  stripes period=8 width=2 dir=/ | ink:2
+  speckle density=0.05 | ink:1
+
+material metal_moon metal_moon
+  fill 0
+  stripes period=8 width=2 dir=/ | ink:2
+  stripes period=16 width=1 dir=\ | ink:1
+  speckle density=0.04 | ink:3
+
+# The staffs' stones by tier.
+material gem_mint gem_mint
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  speckle density=0.06 | ink:1
+
+material gem_sky gem_sky
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  speckle density=0.06 | ink:1
+
+material gem_pearl gem_pearl
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  speckle density=0.06 | ink:1
+
+material gem_sun gem_sun
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  speckle density=0.06 | ink:1
+
+material gem_moon gem_moon
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  stripes period=8 width=1 dir=v | ink:3
+  speckle density=0.05 | ink:1
+
+# Campfire and furnace embers: they glow at night, like lanterns.
+material embers embers
+  fill 0
+  speckle density=0.25 | ink:1
+  speckle density=0.12 seed=3 | ink:2
+  speckle density=0.04 seed=5 | ink:3

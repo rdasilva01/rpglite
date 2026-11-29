@@ -95,6 +95,9 @@ public:
     // maxDistance of `eye`, blended between ticks by alpha. A stack of 2+ shows two
     // copies, 5+ three.
     void draw(GLint modelLocation, const GroundItems& items, float alpha, engine::Vec3 eye, float maxDistance) const;
+    // One item's model held up at `at` (world), facing along `yaw`, at `scale` of its size on
+    // the ground: food in the hand while eating.
+    void drawHeld(GLint modelLocation, const std::string& item, engine::Vec3 at, float yaw, float scale) const;
 
 private:
     struct Model {

@@ -48,9 +48,17 @@ enum class PropKind : std::uint8_t {
     Planter,      // flower box
     // Wild again (appended, so every kind above keeps its number and its props their looks):
     OreDeposit,   // a rock studded with ore crystals; variant = ore tier - 1 (see kOreTiers)
+    // Crafting stations (game/crafting): settlements stand them in a pass of their own after
+    // their layout (Settlement::stations), and the player places them (World::placeProp):
+    Workbench,    // a plank table on legs; its front (where the crafter stands) faces -Z
+    Campfire,     // a ring of stones around crossed logs and glowing embers
+    Furnace,      // a squat brick kiln with a glowing mouth in front (-Z) and a chimney
+    Anvil,        // an iron anvil on a stump, its horn along x
     Count
 };
 inline constexpr std::size_t kPropKindCount = static_cast<std::size_t>(PropKind::Count);
+
+inline constexpr PropKind kFirstStationKind = PropKind::Workbench;
 
 // Ore deposits: one variant per tier, from copper (1) to moonstone (5). Higher tiers grow
 // higher up, in colder and remoter places, and are rarer (placeProps' ore pass).

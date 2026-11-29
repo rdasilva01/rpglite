@@ -88,6 +88,12 @@ add_library(game STATIC
   game/combat/projectiles.cpp
   game/combat/weapon_models.cpp
   game/combat/weapons.cpp
+  game/crafting/crafting.cpp
+  game/crafting/placement.cpp
+  game/crafting/recipes.cpp
+  game/crafting/station_effects.cpp
+  game/crafting/station_view.cpp
+  game/crafting/workshop.cpp
   game/creatures/bestiary.cpp
   game/creatures/creature_anim.cpp
   game/creatures/creature_builder.cpp
@@ -112,6 +118,7 @@ add_library(game STATIC
   game/npc/residents.cpp
   game/npc/villager_view.cpp
   game/npc/villagers.cpp
+  game/play/eating.cpp
   game/play/interaction.cpp
   game/player/follow_camera.cpp
   game/player/player.cpp
@@ -122,7 +129,9 @@ add_library(game STATIC
   game/rpg_app.cpp
   game/skills/level_up.cpp
   game/skills/skills.cpp
+  game/start_options.cpp
   game/ui/floating_text.cpp
+  game/ui/crafting_panel.cpp
   game/ui/hud.cpp
   game/ui/inventory_screen.cpp
   game/ui/skills_screen.cpp
@@ -137,6 +146,7 @@ add_library(game STATIC
   game/world/props.cpp
   game/world/settlement_layout.cpp
   game/world/settlements.cpp
+  game/world/station_models.cpp
   game/world/terrain.cpp
   game/world/world.cpp
 )
@@ -168,6 +178,7 @@ if(RPGLITE_BUILD_TESTS)
     tests/character/characters_test.cpp
     tests/combat/combat_test.cpp
     tests/core/fixed_timestep_test.cpp
+    tests/crafting/crafting_test.cpp
     tests/creatures/creatures_test.cpp
     tests/env/ambience_test.cpp
     tests/gfx/mesh_data_test.cpp

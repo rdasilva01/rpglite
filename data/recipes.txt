@@ -1,0 +1,574 @@
+# rpglite recipes: what the player can make, where, and what it takes. Edit this file while
+# the game runs and press F5 to reload it (with the other data files).
+#
+# recipe <id>
+#     Starts a recipe. Keep ids stable (saves and code may refer to them). Keys follow,
+#     one per line:
+#   makes <item> [<count>]    what one craft makes (default: the item named like the
+#                             recipe, one of it)
+#   needs <item> [<count>]    what one craft takes, from anywhere in the inventory; one
+#                             line per item (count default 1)
+#   station <station>         where it's made (default hand):
+#                               hand       anywhere, from the inventory window (Tab / I)
+#                               workbench  woodwork, weapons of wood, the other stations
+#                               campfire   cooking
+#                               furnace    smelting ore into ingots
+#                               anvil      metal tools and weapons
+#                             Stations stand in settlements (a smithy corner in towns, a
+#                             workbench and maybe a campfire in villages), or the player
+#                             places one from its item (`places` in data/items.txt); E on
+#                             it opens the crafting window with its recipes.
+#   skill <id> [<level>]      the skill it needs (data/skills.txt) and trains; locked
+#                             recipes still show, greyed: "Needs Smithing 20"
+#   xp <n>                    skill XP per craft
+#   group <heading>           the heading it's listed under (groups keep the order they
+#                             first appear in; within one, recipes go by the output's tier)
+#
+# Crafting takes the inputs and gives the output (dropped at the player's feet when the
+# inventory is full). Click Craft to make one; shift-click makes up to five.
+#
+# The tier ladder: ore (data/resources.txt) -> ingots (furnace) -> tools and weapons
+# (anvil; bows and staffs at the workbench). Each tier needs more skill: Smithing 1, 10,
+# 20, 30, 40 for copper, iron, silver, gold and moonsteel, as Mining needs for their
+# ores. A tier's pickaxe mines the next tier's ore.
+
+# --- by hand ------------------------------------------------------------------------
+recipe plank
+  makes plank 2
+  needs log
+  skill woodworking 1
+  xp 3
+  group Basics
+
+recipe handle
+  makes handle 2
+  needs plank
+  skill woodworking 1
+  xp 3
+  group Basics
+
+recipe arrow
+  makes arrow 4
+  needs stick
+  needs flint
+  needs feather
+  skill woodworking 1
+  xp 4
+  group Basics
+
+recipe stone_axe
+  needs stick 2
+  needs stone 3
+  skill woodworking 1
+  xp 8
+  group Tools
+
+recipe stone_pickaxe
+  needs stick 2
+  needs stone 3
+  skill woodworking 1
+  xp 8
+  group Tools
+
+recipe workbench
+  needs plank 6
+  needs stick 2
+  skill woodworking 1
+  xp 15
+  group Stations
+
+recipe campfire
+  needs log 2
+  needs stone 4
+  needs stick 2
+  skill woodworking 1
+  xp 8
+  group Stations
+
+# --- the workbench: the other stations, and weapons of wood -------------------------
+recipe furnace
+  needs stone 16
+  needs log 2
+  needs flint 2
+  station workbench
+  skill smithing 1
+  xp 20
+  group Stations
+
+recipe anvil
+  needs copper_ingot 5
+  needs log 2
+  station workbench
+  skill smithing 2
+  xp 30
+  group Stations
+
+recipe wooden_sword
+  needs plank 2
+  needs handle
+  station workbench
+  skill woodworking 1
+  xp 8
+  group Weapons
+
+recipe spear
+  needs handle 2
+  needs flint
+  needs fiber
+  station workbench
+  skill woodworking 2
+  xp 10
+  group Weapons
+
+recipe dagger
+  needs handle
+  needs flint 2
+  station workbench
+  skill woodworking 2
+  xp 8
+  group Weapons
+
+recipe hammer
+  needs handle
+  needs stone 6
+  needs fiber 2
+  station workbench
+  skill woodworking 3
+  xp 12
+  group Weapons
+
+recipe bow
+  needs plank 2
+  needs fiber 3
+  station workbench
+  skill woodworking 3
+  xp 12
+  group Weapons
+
+recipe staff
+  needs handle 2
+  needs slime_gel 2
+  station workbench
+  skill woodworking 4
+  xp 14
+  group Weapons
+
+recipe copper_bow
+  needs plank 2
+  needs copper_ingot 2
+  needs fiber 3
+  station workbench
+  skill woodworking 5
+  xp 26
+  group Weapons
+
+recipe copper_staff
+  needs handle 2
+  needs copper_ingot 2
+  needs slime_gel 2
+  station workbench
+  skill woodworking 6
+  xp 28
+  group Weapons
+
+recipe iron_bow
+  needs plank 2
+  needs iron_ingot 2
+  needs fiber 3
+  station workbench
+  skill woodworking 12
+  xp 46
+  group Weapons
+
+recipe iron_staff
+  needs handle 2
+  needs iron_ingot 2
+  needs slime_gel 2
+  station workbench
+  skill woodworking 13
+  xp 48
+  group Weapons
+
+recipe silver_bow
+  needs plank 2
+  needs silver_ingot 2
+  needs fiber 3
+  station workbench
+  skill woodworking 22
+  xp 76
+  group Weapons
+
+recipe silver_staff
+  needs handle 2
+  needs silver_ingot 2
+  needs slime_gel 2
+  station workbench
+  skill woodworking 23
+  xp 78
+  group Weapons
+
+recipe gold_bow
+  needs plank 2
+  needs gold_ingot 2
+  needs fiber 3
+  station workbench
+  skill woodworking 32
+  xp 116
+  group Weapons
+
+recipe gold_staff
+  needs handle 2
+  needs gold_ingot 2
+  needs slime_gel 2
+  station workbench
+  skill woodworking 33
+  xp 118
+  group Weapons
+
+recipe moonsteel_bow
+  needs plank 2
+  needs moonsteel_ingot 2
+  needs fiber 3
+  station workbench
+  skill woodworking 42
+  xp 176
+  group Weapons
+
+recipe moonsteel_staff
+  needs handle 2
+  needs moonsteel_ingot 2
+  needs moonstone 3
+  station workbench
+  skill woodworking 43
+  xp 178
+  group Weapons
+
+# --- the furnace: ore into ingots, a log of fuel each --------------------------------
+recipe copper_ingot
+  needs copper_ore 2
+  needs log
+  station furnace
+  skill smithing 1
+  xp 8
+  group Smelting
+
+recipe iron_ingot
+  needs iron_ore 2
+  needs log
+  station furnace
+  skill smithing 10
+  xp 16
+  group Smelting
+
+recipe silver_ingot
+  needs silver_ore 2
+  needs log
+  station furnace
+  skill smithing 20
+  xp 28
+  group Smelting
+
+recipe gold_ingot
+  needs gold_ore 2
+  needs log
+  station furnace
+  skill smithing 30
+  xp 44
+  group Smelting
+
+recipe moonsteel_ingot
+  needs moonstone 2
+  needs silver_ingot
+  needs log
+  station furnace
+  skill smithing 40
+  xp 68
+  group Smelting
+
+# --- the anvil: metal tools and weapons ------------------------------------------------
+recipe copper_pickaxe
+  needs copper_ingot 3
+  needs handle
+  station anvil
+  skill smithing 1
+  xp 35
+  group Tools
+
+recipe copper_axe
+  needs copper_ingot 3
+  needs handle
+  station anvil
+  skill smithing 2
+  xp 35
+  group Tools
+
+recipe iron_pickaxe
+  needs iron_ingot 3
+  needs handle
+  station anvil
+  skill smithing 10
+  xp 65
+  group Tools
+
+recipe iron_axe
+  needs iron_ingot 3
+  needs handle
+  station anvil
+  skill smithing 11
+  xp 65
+  group Tools
+
+recipe silver_pickaxe
+  needs silver_ingot 3
+  needs handle
+  station anvil
+  skill smithing 20
+  xp 110
+  group Tools
+
+recipe silver_axe
+  needs silver_ingot 3
+  needs handle
+  station anvil
+  skill smithing 21
+  xp 110
+  group Tools
+
+recipe gold_pickaxe
+  needs gold_ingot 3
+  needs handle
+  station anvil
+  skill smithing 30
+  xp 170
+  group Tools
+
+recipe gold_axe
+  needs gold_ingot 3
+  needs handle
+  station anvil
+  skill smithing 31
+  xp 170
+  group Tools
+
+recipe moonsteel_pickaxe
+  needs moonsteel_ingot 3
+  needs handle
+  station anvil
+  skill smithing 40
+  xp 260
+  group Tools
+
+recipe moonsteel_axe
+  needs moonsteel_ingot 3
+  needs handle
+  station anvil
+  skill smithing 41
+  xp 260
+  group Tools
+
+recipe copper_dagger
+  needs copper_ingot
+  needs handle
+  station anvil
+  skill smithing 1
+  xp 15
+  group Weapons
+
+recipe copper_spear
+  needs copper_ingot 2
+  needs handle 2
+  station anvil
+  skill smithing 3
+  xp 25
+  group Weapons
+
+recipe copper_sword
+  needs copper_ingot 3
+  needs handle
+  station anvil
+  skill smithing 4
+  xp 35
+  group Weapons
+
+recipe copper_hammer
+  needs copper_ingot 5
+  needs handle
+  station anvil
+  skill smithing 6
+  xp 55
+  group Weapons
+
+recipe iron_dagger
+  needs iron_ingot
+  needs handle
+  station anvil
+  skill smithing 10
+  xp 25
+  group Weapons
+
+recipe iron_spear
+  needs iron_ingot 2
+  needs handle 2
+  station anvil
+  skill smithing 12
+  xp 45
+  group Weapons
+
+recipe iron_sword
+  needs iron_ingot 3
+  needs handle
+  station anvil
+  skill smithing 13
+  xp 65
+  group Weapons
+
+recipe iron_hammer
+  needs iron_ingot 5
+  needs handle
+  station anvil
+  skill smithing 15
+  xp 105
+  group Weapons
+
+recipe silver_dagger
+  needs silver_ingot
+  needs handle
+  station anvil
+  skill smithing 20
+  xp 40
+  group Weapons
+
+recipe silver_spear
+  needs silver_ingot 2
+  needs handle 2
+  station anvil
+  skill smithing 22
+  xp 75
+  group Weapons
+
+recipe silver_sword
+  needs silver_ingot 3
+  needs handle
+  station anvil
+  skill smithing 23
+  xp 110
+  group Weapons
+
+recipe silver_hammer
+  needs silver_ingot 5
+  needs handle
+  station anvil
+  skill smithing 25
+  xp 180
+  group Weapons
+
+recipe gold_dagger
+  needs gold_ingot
+  needs handle
+  station anvil
+  skill smithing 30
+  xp 60
+  group Weapons
+
+recipe gold_spear
+  needs gold_ingot 2
+  needs handle 2
+  station anvil
+  skill smithing 32
+  xp 115
+  group Weapons
+
+recipe gold_sword
+  needs gold_ingot 3
+  needs handle
+  station anvil
+  skill smithing 33
+  xp 170
+  group Weapons
+
+recipe gold_hammer
+  needs gold_ingot 5
+  needs handle
+  station anvil
+  skill smithing 35
+  xp 280
+  group Weapons
+
+recipe moonsteel_dagger
+  needs moonsteel_ingot
+  needs handle
+  station anvil
+  skill smithing 40
+  xp 90
+  group Weapons
+
+recipe moonsteel_spear
+  needs moonsteel_ingot 2
+  needs handle 2
+  station anvil
+  skill smithing 42
+  xp 175
+  group Weapons
+
+recipe moonsteel_sword
+  needs moonsteel_ingot 3
+  needs handle
+  station anvil
+  skill smithing 43
+  xp 260
+  group Weapons
+
+recipe moonsteel_hammer
+  needs moonsteel_ingot 5
+  needs handle
+  station anvil
+  skill smithing 45
+  xp 430
+  group Weapons
+
+# --- the campfire: cooking -------------------------------------------------------------
+recipe cooked_meat
+  needs raw_meat
+  station campfire
+  skill cooking 1
+  xp 10
+  group Cooking
+
+recipe baked_apple
+  needs apple
+  station campfire
+  skill cooking 1
+  xp 6
+  group Cooking
+
+recipe mushroom_skewer
+  needs mushroom 2
+  needs stick
+  station campfire
+  skill cooking 2
+  xp 9
+  group Cooking
+
+recipe fried_egg
+  needs egg
+  station campfire
+  skill cooking 4
+  xp 12
+  group Cooking
+
+recipe berry_tart
+  needs berries 5
+  needs egg
+  station campfire
+  skill cooking 8
+  xp 22
+  group Cooking
+
+recipe hearty_stew
+  needs raw_meat 2
+  needs mushroom 2
+  needs berries 3
+  station campfire
+  skill cooking 14
+  xp 40
+  group Cooking

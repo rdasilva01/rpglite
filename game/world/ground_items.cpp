@@ -274,4 +274,13 @@ void GroundItemModels::draw(GLint modelLocation, const GroundItems& items, float
     }
 }
 
+void GroundItemModels::drawHeld(GLint modelLocation, const std::string& item, Vec3 at, float yaw, float scale) const {
+    const Model& m = model(item);
+    // The slab lies flat (+Y up) on the ground: stand it up, its face toward where the holder faces.
+    engine::setUniform(modelLocation, engine::translation(at) * engine::rotationY(yaw) *
+                                          engine::rotationX(-0.5f * engine::kPi) *
+                                          engine::scaling({scale, scale, scale}));
+    m.mesh.draw();
+}
+
 }  // namespace rpg

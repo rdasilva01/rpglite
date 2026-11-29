@@ -1,0 +1,124 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "engine/app/app.h"
+#include "engine/math/vec.h"
+#include "game/env/time_of_day.h"
+#include "game/env/weather.h"
+#include "game/player/follow_camera.h"
+#include "game/world/settlements.h"
+
+namespace rpg {
+
+// --- start options: the command line ----------------------------------------------------------
+//
+// Everything after the program name (CLAUDE.md lists them): where and how the game starts,
+// mostly for screenshots and checks. parseStartOptions reads them; the setup they ask for
+// is done by RpgApp's start-option functions (game/start_options.cpp), and the drivers that
+// keep acting while the game runs (--autofight, --autoharvest, --hit-nearest, --defeat,
+// --eat) live there too.
+
+enum class View {
+    World,      // the streamed terrain with the player (F3: free-fly debug camera)
+    Showcase,   // every material on a cube, with an orbiting camera
+    Materials,  // 2D gallery of the materials
+    Patterns,   // 2D gallery: every pattern on every palette
+    Characters, // every race, class and villager role, idling in a lineup
+    Creatures,  // every creature species and color, idling in a lineup (the bestiary)
+};
+
+// A UI state to start in (--ui), mostly for screenshots. Released: the mouse starts
+// released, which shows the controls. Crafting: a station's crafting window (or the hand
+// crafting of the inventory window).
+enum class StartWindow { None, Inventory, Chest, Skills, Crafting, Released };
+
+struct RpgOptions {
+    bool linearLighting = true;
+    View view = View::World;
+    std::uint32_t seed = 1337;
+    FollowCamera camera;  // starting follow-camera yaw, pitch and distance
+    std::optional<engine::Vec2> spawn;  // starting player (x, z); default: findSpawn
+    StartWindow window = StartWindow::None;  // --ui inventory|chest|skills|crafting[:<station>[:<recipe>]]|released
+    std::string craftingStation;  // --ui crafting:<station> (empty: hand crafting)
+    std::string craftingRecipe;   // --ui crafting:<station>:<recipe>: that recipe selected
+    std::string spawnNear;  // --spawn-near <item>: start facing the nearest pickable prop (or berry bush) giving this item
+    bool dropAll = false;   // --drop-all: one of every item lying on the ground in front of the player
+    bool giveAll = false;   // --give-all: a stack of every item in the inventory
+    std::string give;       // --give <item>[:<count>],...: these in the inventory
+    std::string drop;       // --drop <item>[:<count>],...: these on the ground in front, in rows of eight
+    // --spawn-at hut|village|town|smithy: start at the nearest one, looking in (the --camera
+    // yaw turns the view from there). smithy: a town's furnace and anvil, facing them.
+    std::optional<SettlementKind> spawnAt;
+    bool spawnAtSmithy = false;
+    // --place <station>,...: placed in front of the player at start (fanned out).
+    std::string place;
+    // The player's look: --race, --class, --hair (a style), --hair-color (a material).
+    // Empty: human adventurer, and the race's first hair style and color.
+    std::string race;
+    std::string playerClass;
+    std::string hairStyle;
+    std::string hairColor;
+    // --talk <role|stall|any>: start talking to the nearest villager of that role (the player
+    // stands in front of them). Empty: don't.
+    std::string talk;
+    // --spawn-near-creature <species>: start a little way from the nearest group of that
+    // species (data/creatures.txt), facing it, standing still so it doesn't notice yet.
+    std::string spawnNearCreature;
+    // --hit-nearest N: a second in, deal N damage to the creature nearest the player (to
+    // see deaths, loot and fights). 0: don't.
+    float hitNearest = 0.0f;
+    // Combat screenshots. --hand <item>: that item in the hand slot. --attack
+    // <class>:<step>[:<t>]: hold that class's weapon (or bare hands: unarmed; the roll:
+    // dodge) and show its step-th attack (1 = the first) frozen at normalized time t, or
+    // replayed over and over without t. --aim: aim the bow. --vitals h,s,m: start with that
+    // much health, stamina and mana. --defeat: fall defeated a moment in.
+    std::string hand;
+    std::string attack;
+    bool aim = false;
+    std::string vitals;
+    bool defeat = false;
+    // --eat: half a second in, start eating the food in hand (screenshots of the heal).
+    bool eat = false;
+    // --autofight: attack whatever creature comes close (screenshots of fights).
+    bool autofight = false;
+    // --freeze-after <seconds>: the world stops after this much simulated time (the frame
+    // keeps rendering): screenshots of a precise moment. 0: never.
+    float freezeAfter = 0.0f;
+    // --crowd <species>,<count>: that many more of a species around the player, in groups of
+    // five (stress tests and busy screenshots). Empty: none.
+    std::string crowdSpecies;
+    int crowdCount = 0;
+    // --time <hours>: the hour the game starts at (default mid-morning). --day-minutes <m>:
+    // real minutes per game day. --weather rain|clear: force the weather (default: the
+    // seed's schedule).
+    double startHour = kStartHour;
+    double dayMinutes = kDefaultDayMinutes;
+    WeatherMode weather = WeatherMode::Auto;
+    // Gathering and skills. --skills id=level,...: start with those levels (4.9: 90% into
+    // level 4, so the next XP levels it up). --spawn-near-ore
+    // <tier 1-5|ore item|resource>: start a few steps from the nearest deposit of it, facing
+    // it. --autoharvest: walk to the nearest thing the tool in hand can gather and work it
+    // until it's gathered.
+    std::string skills;
+    std::string spawnNearOre;
+    bool autoharvest = false;
+};
+
+// The drivers' counters while the game runs.
+struct StartTimers {
+    int defeatTicks = 30;       // --defeat waits this many ticks
+    int hitNearestTicks = 60;   // --hit-nearest waits this many world ticks
+    int eatTicks = 30;          // --eat waits this many
+    int autofightTicks = 0;
+    int autoharvestTicks = 0;
+    int autoharvestStart = -1;  // props harvested when it began
+};
+
+// Reads the command line into the engine's config (--quit-after, --screenshot,
+// --no-vsync) and the game's options. On a bad argument it logs why and returns false.
+bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOptions& options);
+
+}  // namespace rpg

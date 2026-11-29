@@ -92,21 +92,25 @@ bool walkClear(const Settlement& s, Vec2 a, Vec2 b, float clearance) {
             if (segmentHitsBox(a, b, building.center, building.halfSize, building.yaw, clearance)) return false;
         }
     }
-    for (const SettlementProp& prop : s.props) {
-        PropInstance instance;
-        instance.kind = prop.kind;
-        instance.variant = prop.variant;
-        instance.position = {prop.position.x, 0.0f, prop.position.y};
-        instance.yaw = prop.yaw;
-        instance.scale = prop.scale;
-        const std::optional<Collider> c = propCollider(instance);
-        if (!c) continue;
-        const float r = c->shape == Collider::Shape::Circle ? c->radius : engine::length(c->halfExtents);
-        if (!nearSegment(c->center, r)) continue;
-        if (c->shape == Collider::Shape::Circle) {
-            if (segmentPointDistance(a, b, c->center) < c->radius + clearance) return false;
-        } else if (segmentHitsBox(a, b, c->center, c->halfExtents, c->yaw, clearance)) {
-            return false;
+    // Props, and the crafting stations (placed clear of every walk, so they never cut one:
+    // this only keeps it that way).
+    for (const auto* list : {&s.props, &s.stations}) {
+        for (const SettlementProp& prop : *list) {
+            PropInstance instance;
+            instance.kind = prop.kind;
+            instance.variant = prop.variant;
+            instance.position = {prop.position.x, 0.0f, prop.position.y};
+            instance.yaw = prop.yaw;
+            instance.scale = prop.scale;
+            const std::optional<Collider> c = propCollider(instance);
+            if (!c) continue;
+            const float r = c->shape == Collider::Shape::Circle ? c->radius : engine::length(c->halfExtents);
+            if (!nearSegment(c->center, r)) continue;
+            if (c->shape == Collider::Shape::Circle) {
+                if (segmentPointDistance(a, b, c->center) < c->radius + clearance) return false;
+            } else if (segmentHitsBox(a, b, c->center, c->halfExtents, c->yaw, clearance)) {
+                return false;
+            }
         }
     }
     return true;

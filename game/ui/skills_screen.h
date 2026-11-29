@@ -11,7 +11,7 @@ namespace rpg {
 
 class Items;
 
-// The Skills window (K): every skill under its group's heading, in up to two columns, each
+// The Skills window (K): every skill under its group's heading, in up to three columns, each
 // with its icon, level and an XP bar to the next level; hovering one shows what it is and
 // what its level gives. Draw-only: it has no buttons.
 class SkillsScreen {
@@ -35,7 +35,7 @@ public:
         engine::UiRect footer;  // the hovered skill's description
     };
     // Where everything goes (pure): groups in order of first appearance, each kept whole in
-    // the shorter column.
+    // the shortest column (three columns for three groups or more, when they fit).
     static Layout layout(const ui::Canvas& canvas, const SkillDb& db);
 
     void draw(engine::UiBatch& batch, const ui::Canvas& canvas, const Items& items, const SkillDb& db,

@@ -13,6 +13,7 @@ using engine::UiRect;
 using ui::rgba;
 
 constexpr int kColumnWidth = 150;  // UI pixels
+constexpr int kNarrowColumn = 120;  // three groups or more: three columns this wide, when they fit
 constexpr int kColumnGap = 10;
 constexpr int kRowHeight = 27;     // name line, bar, XP line
 constexpr int kRowGap = 2;
@@ -41,31 +42,39 @@ SkillsScreen::Layout SkillsScreen::layout(const ui::Canvas& canvas, const SkillD
     const auto groupHeight = [](const auto& g) {
         return kHeading + static_cast<int>(g.second.size()) * (kRowHeight + kRowGap);
     };
-    // Each group whole into the shorter column (one column if it's all there is).
-    int heights[2] = {0, 0};
+    // Each group whole into the shortest column: three of them for three groups or more
+    // (when they fit the screen), else two (one if it's all there is).
+    int columns = std::min<int>(static_cast<int>(groups.size()), 2);
+    int columnWidth = kColumnWidth;
+    if (groups.size() >= 3 && 3 * kNarrowColumn + 2 * kColumnGap + 2 * ui::kPad <= canvas.width() - 2 * ui::kMargin) {
+        columns = 3;
+        columnWidth = kNarrowColumn;
+    }
+    columns = std::max(columns, 1);
+    std::vector<int> heights(static_cast<std::size_t>(columns), 0);
     std::vector<int> column(groups.size(), 0);
     for (std::size_t i = 0; i < groups.size(); ++i) {
-        const int c = groups.size() > 1 && heights[1] < heights[0] ? 1 : 0;
+        const auto shortest = std::min_element(heights.begin(), heights.end());
+        const int c = static_cast<int>(shortest - heights.begin());
         column[i] = c;
-        heights[c] += groupHeight(groups[i]);
+        heights[static_cast<std::size_t>(c)] += groupHeight(groups[i]);
     }
-    const int columns = groups.size() > 1 ? 2 : 1;
-    const int contentW = columns * kColumnWidth + (columns - 1) * kColumnGap;
-    const int contentH = std::max(heights[0], heights[1]);
+    const int contentW = columns * columnWidth + (columns - 1) * kColumnGap;
+    const int contentH = *std::max_element(heights.begin(), heights.end());
     const int panelW = contentW + 2 * ui::kPad;
     const int panelH = 2 * ui::kPad + ui::kTitle + contentH + 4 + kFooterLines * kLine;
     const int px = (canvas.width() - panelW) / 2;
     const int py = std::max(ui::kMargin, (canvas.height() - panelH) / 2 - 8);
     layout.panel = canvas.rect(px, py, panelW, panelH);
 
-    int y[2] = {py + ui::kPad + ui::kTitle, py + ui::kPad + ui::kTitle};
+    std::vector<int> y(static_cast<std::size_t>(columns), py + ui::kPad + ui::kTitle);
     for (std::size_t i = 0; i < groups.size(); ++i) {
-        const int c = column[i];
-        const int x = px + ui::kPad + c * (kColumnWidth + kColumnGap);
+        const auto c = static_cast<std::size_t>(column[i]);
+        const int x = px + ui::kPad + column[i] * (columnWidth + kColumnGap);
         layout.headings.push_back({groups[i].first, canvas.px(static_cast<float>(x)), canvas.px(static_cast<float>(y[c] + 2))});
         y[c] += kHeading;
         for (const std::string& id : groups[i].second) {
-            layout.rows.push_back({id, canvas.rect(x, y[c], kColumnWidth, kRowHeight)});
+            layout.rows.push_back({id, canvas.rect(x, y[c], columnWidth, kRowHeight)});
             y[c] += kRowHeight + kRowGap;
         }
     }
@@ -133,7 +142,7 @@ void SkillsScreen::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const 
         lines = engine::wrapText(batch.font(), def->description, static_cast<int>(l.footer.w / u));
         if (!bonus.empty()) lines.push_back("Level " + std::to_string(level) + ": " + bonus);
     } else {
-        lines.push_back("Gather and fight to train your skills.");
+        lines.push_back("Gather, craft and fight to train your skills.");
         lines.push_back("K or Esc closes this window.");
     }
     if (lines.size() > static_cast<std::size_t>(kFooterLines)) lines.erase(lines.begin() + kFooterLines - 1, lines.end() - 1);

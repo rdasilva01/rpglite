@@ -24,6 +24,8 @@ constexpr float kMaxColliderReach = 12.0f;
 // Foliage sways a little past its resting shape; bounds grow by this so culling never
 // clips a swaying branch.
 constexpr float kSwayMargin = 0.2f;
+// Prop slots per placement layer (props.cpp's kLayerSlots; ids keep 16 bits for the slot).
+constexpr std::uint32_t kLayerSlotsPerChunk = 4096;
 
 // Chunks whose center is within `radius` chunks of `center`, nearest first.
 std::vector<ChunkCoord> chunksInRange(ChunkCoord center, int radius) {
@@ -74,6 +76,7 @@ void World::reset(std::uint32_t seed, const TerrainLayers& layers, const PropMod
     if (seed != seed_) {
         removed_.clear();
         harvested_.clear();
+        placed_.clear();
         nextRegrow_ = 1e300;
     }
     seed_ = seed;
@@ -100,6 +103,9 @@ void World::load(ChunkCoord coord) {
             const auto found = harvested_.find(p.id);
             return found != harvested_.end() && !applyHarvest(chunk, p, found->second);
         });
+    }
+    for (const auto& [id, prop] : placed_) {  // the player's, after generation and its listeners
+        if (propIdChunk(id) == coord) chunk.props.push_back(prop);
     }
     chunk.buildings = buildingsInChunk(seed_, coord);
     rebuildColliders(chunk);
@@ -427,6 +433,39 @@ const PropInstance* World::findProp(std::uint64_t id) const {
         if (prop.id == id) return &prop;
     }
     return nullptr;
+}
+
+std::uint64_t World::placeProp(PropInstance prop) {
+    const ChunkCoord coord = chunkAt(prop.position.x, prop.position.z);
+    std::uint64_t id = 0;
+    for (std::uint32_t slot = 0; slot + 1 < kLayerSlotsPerChunk && !id; ++slot) {
+        const std::uint64_t candidate = makePropId(coord, kPlacedLayer * kLayerSlotsPerChunk + slot);
+        if (!placed_.contains(candidate)) id = candidate;
+    }
+    if (!id) return 0;
+    prop.id = id;
+    placed_.emplace(id, prop);
+    const auto found = chunks_.find(key(coord));
+    if (found != chunks_.end()) {
+        Chunk& chunk = found->second;
+        chunk.props.push_back(prop);
+        markDirty(chunk, prop.kind);
+        rebuildColliders(chunk);
+    }
+    return id;
+}
+
+bool World::takePlacedProp(std::uint64_t id) {
+    if (placed_.erase(id) == 0) return false;
+    const auto found = chunks_.find(key(propIdChunk(id)));
+    if (found == chunks_.end()) return true;
+    Chunk& chunk = found->second;
+    const auto it = std::find_if(chunk.props.begin(), chunk.props.end(), [&](const PropInstance& p) { return p.id == id; });
+    if (it == chunk.props.end()) return true;
+    markDirty(chunk, it->kind);
+    chunk.props.erase(it);
+    rebuildColliders(chunk);
+    return true;
 }
 
 bool World::removeProp(std::uint64_t id) {

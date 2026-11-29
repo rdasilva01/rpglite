@@ -34,6 +34,24 @@ constexpr IconPixels clearIcon() {
     return icon;
 }
 
+// The materials (data/materials.txt) a held weapon or tool is built from, by part (`look`
+// in data/items.txt). Empty: the weapon class's default material for that part.
+struct WeaponLook {
+    std::string metal;  // blades, heads and points
+    std::string wood;   // handles, shafts and staves
+    std::string grip;   // leather wraps and lashings
+    std::string trim;   // guards, pommels, bands, caps and prongs
+    std::string gem;    // a staff's stone
+};
+
+// What eating one restores (`food` in data/items.txt). All zero: not edible.
+struct FoodStats {
+    float heal = 0.0f;
+    float stamina = 0.0f;
+    float mana = 0.0f;
+    bool edible() const { return heal > 0.0f || stamina > 0.0f || mana > 0.0f; }
+};
+
 // One kind of item, from data/items.txt.
 struct ItemDef {
     std::string id;           // stable: inventories, loot tables and props refer to it
@@ -58,6 +76,9 @@ struct ItemDef {
     std::string tool;
     int toolTier = 0;
     float toolPower = 0.0f;
+    WeaponLook look;     // the held model's materials (`look`)
+    FoodStats food;      // eating it (`food`)
+    std::string places;  // a crafting station it puts in the world (`places workbench`); empty: none
     IconPixels icon = clearIcon();  // baked: palette colors, transparent background, ink outline
     int iconLayer = 0;  // layer in the icon texture (ItemDb::iconPixels)
 

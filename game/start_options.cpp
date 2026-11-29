@@ -1,0 +1,868 @@
+#include "game/start_options.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
+#include <vector>
+
+#include "engine/core/log.h"
+#include "engine/math/scalar.h"
+#include "engine/platform/window.h"
+#include "game/rpg_app.h"
+#include "game/ui/ui_style.h"
+
+namespace rpg {
+namespace {
+
+using engine::Vec3;
+
+Vec3 forwardOf(float yaw) {
+    return {-std::sin(yaw), 0.0f, -std::cos(yaw)};
+}
+
+}  // namespace
+
+// --- the command line --------------------------------------------------------------------------
+
+bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOptions& options) {
+    for (int i = 1; i < argc; ++i) {
+        const char* arg = argv[i];
+        const bool hasValue = i + 1 < argc;
+        if (std::strcmp(arg, "--quit-after") == 0 && hasValue) {
+            config.quitAfterFrames = std::strtoull(argv[++i], nullptr, 10);
+        } else if (std::strcmp(arg, "--screenshot") == 0 && hasValue) {
+            config.screenshotPath = argv[++i];
+        } else if (std::strcmp(arg, "--no-vsync") == 0) {
+            config.vsync = false;
+        } else if (std::strcmp(arg, "--gamma-lighting") == 0) {
+            options.linearLighting = false;
+        } else if (std::strcmp(arg, "--view") == 0 && hasValue) {
+            const char* view = argv[++i];
+            if (std::strcmp(view, "world") == 0) {
+                options.view = View::World;
+            } else if (std::strcmp(view, "showcase") == 0) {
+                options.view = View::Showcase;
+            } else if (std::strcmp(view, "materials") == 0) {
+                options.view = View::Materials;
+            } else if (std::strcmp(view, "patterns") == 0) {
+                options.view = View::Patterns;
+            } else if (std::strcmp(view, "characters") == 0) {
+                options.view = View::Characters;
+            } else if (std::strcmp(view, "creatures") == 0) {
+                options.view = View::Creatures;
+            } else {
+                engine::logError("unknown view '%s' (world, showcase, materials, patterns, characters, creatures)", view);
+                return false;
+            }
+        } else if (std::strcmp(arg, "--camera") == 0 && hasValue) {
+            // yaw,pitch,distance of the follow camera (radians, radians, meters)
+            const char* value = argv[++i];
+            float yaw = 0.0f, pitch = 0.0f, distance = 0.0f;
+            if (std::sscanf(value, "%f,%f,%f", &yaw, &pitch, &distance) != 3) {
+                engine::logError("--camera expects yaw,pitch,distance, got '%s'", value);
+                return false;
+            }
+            options.camera.yaw = yaw;
+            options.camera.pitch = pitch;
+            options.camera.distance = distance;
+        } else if (std::strcmp(arg, "--spawn") == 0 && hasValue) {
+            // x,z where the player starts (meters)
+            const char* value = argv[++i];
+            float x = 0.0f, z = 0.0f;
+            if (std::sscanf(value, "%f,%f", &x, &z) != 2) {
+                engine::logError("--spawn expects x,z, got '%s'", value);
+                return false;
+            }
+            options.spawn = engine::Vec2{x, z};
+        } else if (std::strcmp(arg, "--ui") == 0 && hasValue) {
+            // a UI state at start: inventory, chest (the starter chest), skills,
+            // crafting[:<station>[:<recipe>]], or released (mouse released, controls shown)
+            const std::string_view window = argv[++i];
+            if (window == "inventory") {
+                options.window = StartWindow::Inventory;
+            } else if (window == "chest") {
+                options.window = StartWindow::Chest;
+            } else if (window == "released") {
+                options.window = StartWindow::Released;
+            } else if (window == "skills") {
+                options.window = StartWindow::Skills;
+            } else if (window == "crafting" || window.starts_with("crafting:")) {
+                options.window = StartWindow::Crafting;
+                if (window.size() > 9) {
+                    const std::string_view rest = window.substr(9);
+                    const std::size_t colon = rest.find(':');
+                    options.craftingStation = std::string(rest.substr(0, colon));
+                    if (colon != std::string_view::npos) options.craftingRecipe = std::string(rest.substr(colon + 1));
+                }
+            } else {
+                engine::logError("unknown --ui state '%s' (inventory, chest, skills, crafting[:<station>[:<recipe>]], "
+                                 "released)",
+                                 argv[i]);
+                return false;
+            }
+        } else if (std::strcmp(arg, "--spawn-at") == 0 && hasValue) {
+            // the nearest hut, village or town, looking in (smithy: a town's furnace and anvil)
+            const char* kind = argv[++i];
+            if (std::strcmp(kind, "hut") == 0) {
+                options.spawnAt = SettlementKind::Hut;
+            } else if (std::strcmp(kind, "village") == 0) {
+                options.spawnAt = SettlementKind::Village;
+            } else if (std::strcmp(kind, "town") == 0) {
+                options.spawnAt = SettlementKind::Town;
+            } else if (std::strcmp(kind, "smithy") == 0) {
+                options.spawnAt = SettlementKind::Town;
+                options.spawnAtSmithy = true;
+            } else {
+                engine::logError("unknown --spawn-at kind '%s' (hut, village, town, smithy)", kind);
+                return false;
+            }
+        } else if (std::strcmp(arg, "--spawn-near") == 0 && hasValue) {
+            options.spawnNear = argv[++i];  // an item id a pickable prop gives: stick, stone, flower, mushroom
+        } else if (std::strcmp(arg, "--drop-all") == 0) {
+            options.dropAll = true;
+        } else if (std::strcmp(arg, "--give-all") == 0) {
+            options.giveAll = true;
+        } else if (std::strcmp(arg, "--give") == 0 && hasValue) {
+            options.give = argv[++i];  // item[:count],...: these in the inventory
+        } else if (std::strcmp(arg, "--drop") == 0 && hasValue) {
+            options.drop = argv[++i];  // item[:count],...: laid in rows in front of the player
+        } else if (std::strcmp(arg, "--place") == 0 && hasValue) {
+            options.place = argv[++i];  // a station placed in front of the player
+        } else if (std::strcmp(arg, "--race") == 0 && hasValue) {
+            options.race = argv[++i];  // a race id from data/characters.txt
+        } else if (std::strcmp(arg, "--class") == 0 && hasValue) {
+            options.playerClass = argv[++i];  // a class id (or a villager role)
+        } else if (std::strcmp(arg, "--hair") == 0 && hasValue) {
+            options.hairStyle = argv[++i];  // a hair style id
+        } else if (std::strcmp(arg, "--hair-color") == 0 && hasValue) {
+            options.hairColor = argv[++i];  // a hair material: hair_brown, hair_pink...
+        } else if (std::strcmp(arg, "--talk") == 0 && hasValue) {
+            options.talk = argv[++i];  // a villager role, "stall" (a market vendor) or "any": talk to the nearest one at start
+        } else if (std::strcmp(arg, "--spawn-near-creature") == 0 && hasValue) {
+            options.spawnNearCreature = argv[++i];  // a creature id from data/creatures.txt: start near its nearest group
+        } else if (std::strcmp(arg, "--crowd") == 0 && hasValue) {
+            // species,count: that many more of a creature around the player (stress tests)
+            const char* value = argv[++i];
+            const char* comma = std::strchr(value, ',');
+            if (!comma || std::atoi(comma + 1) <= 0) {
+                engine::logError("--crowd expects species,count, got '%s'", value);
+                return false;
+            }
+            options.crowdSpecies.assign(value, static_cast<std::size_t>(comma - value));
+            options.crowdCount = std::atoi(comma + 1);
+        } else if (std::strcmp(arg, "--hit-nearest") == 0 && hasValue) {
+            options.hitNearest = std::strtof(argv[++i], nullptr);  // damage dealt to the nearest creature a second in
+        } else if (std::strcmp(arg, "--hand") == 0 && hasValue) {
+            options.hand = argv[++i];  // an item id: put it in the hand slot
+        } else if (std::strcmp(arg, "--attack") == 0 && hasValue) {
+            options.attack = argv[++i];  // <class>:<step>[:<t>]: show an attack, frozen at t or replayed
+        } else if (std::strcmp(arg, "--aim") == 0) {
+            options.aim = true;  // aim the bow from the start
+        } else if (std::strcmp(arg, "--vitals") == 0 && hasValue) {
+            options.vitals = argv[++i];  // health,stamina,mana at start
+        } else if (std::strcmp(arg, "--eat") == 0) {
+            options.eat = true;  // eat the food in hand half a second in
+        } else if (std::strcmp(arg, "--freeze-after") == 0 && hasValue) {
+            options.freezeAfter = std::strtof(argv[++i], nullptr);  // seconds of simulation, then the world holds still
+        } else if (std::strcmp(arg, "--autofight") == 0) {
+            options.autofight = true;  // attack whatever creature comes close
+        } else if (std::strcmp(arg, "--defeat") == 0) {
+            options.defeat = true;  // fall defeated half a second in
+        } else if (std::strcmp(arg, "--time") == 0 && hasValue) {
+            options.startHour = std::strtod(argv[++i], nullptr);  // the hour of day the game starts at (0..24)
+        } else if (std::strcmp(arg, "--day-minutes") == 0 && hasValue) {
+            options.dayMinutes = std::strtod(argv[++i], nullptr);  // real minutes per game day (default 24)
+        } else if (std::strcmp(arg, "--weather") == 0 && hasValue) {
+            const char* weather = argv[++i];
+            if (std::strcmp(weather, "rain") == 0) {
+                options.weather = WeatherMode::Rain;
+            } else if (std::strcmp(weather, "clear") == 0) {
+                options.weather = WeatherMode::Clear;
+            } else if (std::strcmp(weather, "auto") == 0) {
+                options.weather = WeatherMode::Auto;
+            } else {
+                engine::logError("unknown --weather '%s' (rain, clear, auto)", weather);
+                return false;
+            }
+        } else if (std::strcmp(arg, "--skills") == 0 && hasValue) {
+            options.skills = argv[++i];  // skill=level,...: start with those levels
+        } else if (std::strcmp(arg, "--spawn-near-ore") == 0 && hasValue) {
+            options.spawnNearOre = argv[++i];  // an ore tier (1-5), an ore item or a deposit: start next to the nearest one
+        } else if (std::strcmp(arg, "--autoharvest") == 0) {
+            options.autoharvest = true;  // walk to the nearest thing the tool in hand can gather and work it
+        } else if (std::strcmp(arg, "--seed") == 0 && hasValue) {
+            options.seed = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else {
+            engine::logError("unknown argument: %s", arg);
+            return false;
+        }
+    }
+    if (config.screenshotPath && config.quitAfterFrames == 0) {
+        config.quitAfterFrames = 60;
+    }
+    return true;
+}
+
+// --- the setup they ask for (RpgApp's start-option functions) ----------------------------------
+
+// The player's look: race, class and hair from the command line.
+void RpgApp::applyPlayerLook() {
+    const CharacterDb& db = characters_.db();
+    std::string race = options_.race.empty() ? std::string("human") : options_.race;
+    if (!db.race(race)) {
+        engine::logError("--race: no race '%s' in data/characters.txt", race.c_str());
+        race = db.races().front().id;
+    }
+    std::string outfit = options_.playerClass.empty() ? std::string("adventurer") : options_.playerClass;
+    if (!db.outfit(outfit)) {
+        engine::logError("--class: no class '%s' in data/characters.txt", outfit.c_str());
+        outfit = db.classes().empty() ? db.outfits().front().id : db.classes().front()->id;
+    }
+    playerAppearance_ = defaultAppearance(db, race, outfit);
+    if (!options_.hairStyle.empty()) {
+        if (db.hairStyle(options_.hairStyle)) {
+            playerAppearance_.hairStyle = options_.hairStyle;
+        } else {
+            engine::logError("--hair: no hair style '%s' in data/characters.txt", options_.hairStyle.c_str());
+        }
+    }
+    if (!options_.hairColor.empty()) playerAppearance_.hairColor = options_.hairColor;
+}
+
+// --talk <role|stall|any>: the nearest such villager, with the player in front of them, talking.
+void RpgApp::talkAtStart() {
+    const std::string& role = options_.talk;
+    const Villager* best = nullptr;
+    float bestDistance = 0.0f;
+    for (const auto& v : villagers_.all()) {
+        if (v->indoors) continue;  // gone in for the night
+        // "stall": a vendor at a market stall; "any": anyone.
+        if (role == "stall" ? v->resident.stall < 0 : (role != "any" && v->resident.role != role)) continue;
+        const float d = engine::length(v->body.position - player_.body().position);
+        if (!best || d < bestDistance) {
+            best = v.get();
+            bestDistance = d;
+        }
+    }
+    if (!best) {
+        engine::logError("--talk: no %s villager near the player", role.c_str());
+        return;
+    }
+    const float yaw = best->body.facing;
+    const Vec3 forward{-std::sin(yaw), 0.0f, -std::cos(yaw)};
+    const float distance = best->resident.stall >= 0 ? 1.9f : 1.5f;  // vendors: across the counter
+    const Vec3 p = best->body.position + forward * distance;
+    player_.body().position = {p.x, ground_(p.x, p.z), p.z};
+    player_.body().facing = yaw + engine::kPi;  // facing the villager
+    world_.preload(player_.body().position);
+    // The camera from the side, a little behind the player: the first side where walls
+    // don't pull it in and it isn't under a roof.
+    const Vec3 target = player_.body().position + Vec3{0.0f, player_.height() * 0.62f, 0.0f};
+    const SettlementPtr here = settlementAt(seed_, player_.body().position.x, player_.body().position.z, 10.0f);
+    for (const float offset : {0.9f, -0.9f, 1.6f, -1.6f, 0.4f, -0.4f, 2.4f, -2.4f, 0.0f}) {
+        follow_.yaw = yaw + engine::kPi + offset;
+        const Vec3 eye = follow_.eye(target, ground_, colliders_);
+        bool clear = engine::length(eye - target) > 0.85f * follow_.distance;
+        if (here) {
+            for (const Building& b : here->buildings) clear = clear && !b.contains({eye.x, eye.z}, 1.5f);
+        }
+        if (clear) break;
+    }
+    villagers_.talk(best->resident.id, dialogue_, characters_.db());
+    engine::logInfo("--talk: %s (%s): \"%s\"", best->resident.name.c_str(), best->resident.role.c_str(),
+                    best->line.c_str());
+}
+
+// The chest next to the spawn point, a few steps ahead of the camera, facing the player.
+void RpgApp::placeStarterChest() {
+    const Vec3 forward{-std::sin(follow_.yaw), 0.0f, -std::cos(follow_.yaw)};
+    const Vec3 right{std::cos(follow_.yaw), 0.0f, -std::sin(follow_.yaw)};
+    std::vector<Collider> nearby;
+    for (const float side : {0.9f, -0.9f, 1.8f, -1.8f, 0.0f, 2.7f, -2.7f}) {
+        for (const float ahead : {2.6f, 3.4f, 2.0f, 4.2f}) {
+            const Vec3 p = player_.body().position + forward * ahead + right * side;
+            const SurfacePoint s = world_.surfaceAt(p.x, p.z);
+            if (s.height < kSeaLevel + 0.3f || s.normal.y < 0.85f) continue;
+            nearby.clear();
+            world_.collidersNear(p.x, p.z, 1.2f, nearby);
+            if (!nearby.empty()) continue;
+            ChestPlacement chest;
+            chest.id = chestId("starter", 0, 0, 0);
+            chest.yaw = std::atan2(-(player_.body().position.x - p.x), -(player_.body().position.z - p.z));
+            chest.position = {p.x, chestBaseHeight(surface_, {p.x, p.z}, chest.yaw), p.z};
+            chest.lootTable = "starter_chest";
+            chests_.place(chest);
+            return;
+        }
+    }
+}
+
+void RpgApp::applyStartOptions(engine::AppContext& ctx) {
+    const std::string& spawnNear = options_.spawnNear;
+    if (!spawnNear.empty()) {  // stand 1.3 m from the nearest prop giving that item, facing it
+        pickables_.clear();
+        world_.pickablesNear(player_.body().position, 120.0f, pickables_);
+        const Pickable* best = nullptr;
+        for (const Pickable& p : pickables_) {
+            if (p.item == spawnNear &&
+                (!best || engine::length(p.position - player_.body().position) < engine::length(best->position - player_.body().position))) {
+                best = &p;
+            }
+        }
+        // Things picked by hand whose loot gives it (berry bushes: --spawn-near berries).
+        std::optional<Pickable> bush;
+        if (!best) {
+            handProps_.clear();
+            world_.propsNear(player_.body().position, 120.0f, resources_.db().handKinds(), handProps_);
+            for (const PropInstance& prop : handProps_) {
+                const ResourceDef* def = resources_.db().find(prop.kind, prop.variant);
+                const LootTable* loot = def ? items_.loot().find(def->loot) : nullptr;
+                if (!loot || loot->always.empty() || loot->always.front().item != spawnNear) continue;
+                if (!bush || engine::length(prop.position - player_.body().position) <
+                                 engine::length(bush->position - player_.body().position)) {
+                    bush = Pickable{prop.id, prop.kind, {}, prop.position};
+                }
+            }
+            if (bush) best = &*bush;
+        }
+        if (best) {
+            Vec3 away = player_.body().position - best->position;
+            away.y = 0.0f;
+            away = engine::length(away) > 0.01f ? engine::normalize(away) : Vec3{0.0f, 0.0f, 1.0f};
+            const Vec3 p = best->position + away * (bush ? 1.6f : 1.3f);
+            player_.body().position = {p.x, ground_(p.x, p.z), p.z};
+            player_.body().facing = std::atan2(away.x, away.z);  // facing -away
+            follow_.yaw = player_.body().facing + 0.8f;            // from the side, so the body doesn't hide it
+            world_.preload(player_.body().position);
+        } else {
+            engine::logError("--spawn-near: no '%s' prop near the spawn", spawnNear.c_str());
+        }
+    }
+    // The starter chest would stand in the way next to creatures, ore and smithies, or under --drop's rows.
+    if (options_.spawnNearCreature.empty() && options_.spawnNearOre.empty() && !options_.spawnAtSmithy &&
+        options_.drop.empty()) {
+        placeStarterChest();
+    }
+    if (options_.giveAll) {  // a stack of every item, for trying them out
+        for (const ItemDef& item : items_.db().items()) giveItems(item.id, std::min(item.maxStack, 12));
+    }
+    // --give and --drop item[:count],...: into the inventory, or in rows of eight on the
+    // ground in front of the player.
+    const auto stacks = [&](const std::string& list, const char* option) {
+        std::vector<ItemStack> out;
+        for (std::size_t start = 0; start < list.size();) {
+            std::size_t end = list.find(',', start);
+            if (end == std::string::npos) end = list.size();
+            const std::string entry = list.substr(start, end - start);
+            start = end + 1;
+            const std::size_t colon = entry.find(':');
+            const std::string id = entry.substr(0, colon);
+            const int count = colon == std::string::npos ? 1 : std::max(1, std::atoi(entry.c_str() + colon + 1));
+            if (items_.db().find(id)) {
+                out.push_back({id, count});
+            } else {
+                engine::logError("%s: no item '%s' in data/items.txt", option, id.c_str());
+            }
+        }
+        return out;
+    };
+    for (const ItemStack& stack : stacks(options_.give, "--give")) giveItems(stack.item, stack.count);
+    const std::vector<ItemStack> drops = stacks(options_.drop, "--drop");
+    const Vec3 ahead = forwardOf(player_.body().facing);
+    const Vec3 across{-ahead.z, 0.0f, ahead.x};
+    for (std::size_t i = 0; i < drops.size(); ++i) {
+        const float row = static_cast<float>(i / 8), col = static_cast<float>(i % 8);
+        const Vec3 p = player_.body().position + ahead * (2.5f + 1.0f * row) + across * ((col - 3.5f) * 0.75f);
+        spawnGroundItem(drops[i].item, drops[i].count, {p.x, ground_(p.x, p.z) + 0.3f, p.z}, {});
+    }
+    if (options_.dropAll) {  // one of each item (a few of some) in an arc in front of the player
+        const auto all = items_.db().items();
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const float t = all.size() > 1 ? static_cast<float>(i) / static_cast<float>(all.size() - 1) : 0.5f;
+            const float angle = player_.body().facing + (t - 0.5f) * 2.4f;
+            const float distance = 1.6f + 0.75f * static_cast<float>(i % 3);
+            const Vec3 p = player_.body().position + Vec3{-std::sin(angle), 0.0f, -std::cos(angle)} * distance;
+            const int count = all[i].maxStack > 1 ? 1 + static_cast<int>(i % 3) * 2 : 1;
+            spawnGroundItem(all[i].id, count, {p.x, ground_(p.x, p.z) + 0.3f, p.z}, {});
+        }
+    }
+    if (options_.dropAll || !drops.empty()) groundItems_.settleAll(static_cast<float>(ctx.tickSeconds), surface_, colliders_);
+    // --place <station>,...: set them down in front of the player, the first straight ahead,
+    // the next ones fanned out to the sides.
+    int placed = 0;
+    for (std::size_t start = 0; start < options_.place.size();) {
+        std::size_t end = options_.place.find(',', start);
+        if (end == std::string::npos) end = options_.place.size();
+        const std::string name = options_.place.substr(start, end - start);
+        start = end + 1;
+        const std::optional<Station> station = parseStation(name);
+        if (!station || *station == Station::Hand) {
+            engine::logError("--place: '%s' isn't a station (workbench, campfire, furnace, anvil)", name.c_str());
+            continue;
+        }
+        static constexpr float kFan[] = {0.0f, 0.85f, -0.85f, 1.6f, -1.6f};
+        const float side = kFan[placed % 5];
+        ++placed;
+        Vec3 from = player_.body().position;
+        if (side != 0.0f) from += forwardOf(player_.body().facing + side) * 0.9f;  // the side ones a little farther
+        WorkshopWorld w = workshopWorld();
+        const Placement p = placeStation(*station, from, player_.body().facing + side, 0.0f, surface_, colliders_);
+        if (!p.ok() || workshop_.place(p, w) == 0) {
+            engine::logError("--place: no room for a %s in front of the player (%s)", name.c_str(),
+                             std::string(placeBlockText(p.block)).c_str());
+        }
+    }
+    if (options_.window == StartWindow::Released) {
+        cursorWanted_ = false;
+    } else if (options_.window == StartWindow::Inventory) {
+        openInventory(ctx);
+    } else if (options_.window == StartWindow::Skills) {
+        openSkills(ctx);
+    } else if (options_.window == StartWindow::Chest) {
+        const std::uint64_t id = chestId("starter", 0, 0, 0);
+        openChest(ctx, id);
+        if (Chest* chest = chests_.find(id)) chest->lid = chest->prevLid = 1.0f;  // already open
+    }
+    interactions_.update(player_.body().position, player_.body().facing);
+}
+
+// --ui crafting[:<station>[:<recipe>]]: the crafting window of the nearest such station
+// within reach (placing one in front of the player if there's none), or the inventory's
+// hand crafting; the recipe selected.
+void RpgApp::applyCraftingOptions(engine::AppContext& ctx) {
+    if (options_.window != StartWindow::Crafting) return;
+    const std::string& name = options_.craftingStation;
+    const std::optional<Station> station = name.empty() ? std::optional<Station>(Station::Hand) : parseStation(name);
+    if (!station) {
+        engine::logError("--ui crafting: '%s' isn't a station (hand, workbench, campfire, furnace, anvil)", name.c_str());
+        return;
+    }
+    if (*station == Station::Hand) {
+        openInventory(ctx);
+    } else {
+        std::vector<PropInstance> near;
+        world_.propsNear(player_.body().position, Workshop::kUseRange, stationProp(*station), near);
+        std::uint64_t id = 0;
+        float best = 1e9f;
+        for (const PropInstance& p : near) {
+            const float d = engine::length(p.position - player_.body().position);
+            if (d < best) best = d, id = p.id;
+        }
+        if (!id) {
+            WorkshopWorld w = workshopWorld();
+            id = workshop_.place(placeStation(*station, player_.body().position, player_.body().facing, 0.0f, surface_,
+                                              colliders_),
+                                 w);
+        }
+        if (!id) {
+            engine::logError("--ui crafting: no %s near the player and no room to place one", name.c_str());
+            return;
+        }
+        openCrafting(ctx, *station, id);
+    }
+    if (!options_.craftingRecipe.empty()) {
+        InventoryScreen::Context context = screenContext(ctx);
+        const InventoryScreen::Layout layout =
+            InventoryScreen::layout(screen_.mode(), context.canvas, 0, std::string(stationName(*station)));
+        const CraftingPanel::Context c{workshop_.recipes(), items_, skills_.db(), playerSkills_, inventory_.slots,
+                                       context.canvas, context.mouse, false};
+        screen_.crafting().select(options_.craftingRecipe, c, layout.crafting);
+        if (screen_.crafting().selected() != options_.craftingRecipe) {
+            engine::logError("--ui crafting: no recipe '%s' at the %s", options_.craftingRecipe.c_str(),
+                             std::string(stationId(*station)).c_str());
+        }
+    }
+}
+
+// --spawn-at: the nearest settlement of a kind, standing where its main road comes in
+// (villages, towns) or in front of the door (huts), looking at its heart.
+void RpgApp::spawnAtSettlement() {
+    const SettlementKind kind = *options_.spawnAt;
+    const SettlementPtr s = nearestSettlement(seed_, player_.body().position.x, player_.body().position.z, kind, 6000.0f);
+    if (!s) {
+        engine::logError("--spawn-at: no %s within 6 km", std::string(settlementKindName(kind)).c_str());
+        return;
+    }
+    engine::Vec2 from = s->approach - s->heart;
+    from = engine::length(from) > 0.01f ? engine::normalize(from) : engine::Vec2{0.0f, 1.0f};
+    const float distance = s->kind == SettlementKind::Town      ? s->heartRadius + 3.0f
+                           : s->kind == SettlementKind::Village ? s->heartRadius + 6.0f
+                                                                : engine::length(s->approach - s->heart) * 0.75f;
+    const engine::Vec2 p = s->heart + from * distance;
+    player_.body().position = {p.x, ground_(p.x, p.y), p.y};
+    player_.body().facing = std::atan2(from.x, from.y);  // facing -from, toward the heart
+    follow_.yaw += player_.body().facing;
+    engine::logInfo("--spawn-at: %s (%s) at %.0f, %.0f", s->name.c_str(), std::string(settlementKindName(s->kind)).c_str(),
+                    static_cast<double>(p.x), static_cast<double>(p.y));
+    if (options_.spawnAtSmithy) spawnAtSmithy();
+}
+
+// --spawn-at smithy: in front of the town's furnace and anvil, facing them, the camera a
+// little to the side.
+void RpgApp::spawnAtSmithy() {
+    const SettlementPtr s = nearestSettlement(seed_, player_.body().position.x, player_.body().position.z,
+                                              SettlementKind::Town, 6000.0f);
+    if (!s || s->stations.empty()) {
+        engine::logError("--spawn-at smithy: the town has no smithy");
+        return;
+    }
+    engine::Vec2 middle;
+    for (const SettlementProp& st : s->stations) middle += st.position;
+    middle = middle / static_cast<float>(s->stations.size());
+    const float yaw = s->stations.front().yaw;
+    const engine::Vec2 front{-std::sin(yaw), -std::cos(yaw)};
+    const engine::Vec2 p = middle + front * 2.4f;
+    player_.body().position = {p.x, ground_(p.x, p.y), p.y};
+    player_.body().facing = yaw + engine::kPi;  // facing the stations
+    follow_.yaw = options_.camera.yaw + player_.body().facing + 0.5f;  // a little from the side (--camera turns it)
+    world_.preload(player_.body().position);
+    engine::logInfo("--spawn-at smithy: %s at %.0f, %.0f", s->name.c_str(), static_cast<double>(middle.x),
+                    static_cast<double>(middle.y));
+}
+
+// --hand, --attack, --aim, --vitals: combat states for screenshots.
+void RpgApp::applyCombatOptions() {
+    if (!options_.hand.empty()) {
+        if (items_.db().find(options_.hand)) {
+            inventory_.slots[inventory_.selected] = {options_.hand, 1};
+        } else {
+            engine::logError("--hand: no item '%s' in data/items.txt", options_.hand.c_str());
+        }
+    }
+    const std::string& attack = options_.attack;
+    if (!attack.empty()) {
+        // <class>:<step>[:<t>]
+        const std::size_t c1 = attack.find(':');
+        const std::string cls = attack.substr(0, c1);
+        int step = 1;
+        float t = -1.0f;
+        if (c1 != std::string::npos) {
+            const std::string rest = attack.substr(c1 + 1);
+            const std::size_t c2 = rest.find(':');
+            step = std::max(1, std::atoi(rest.substr(0, c2).c_str()));
+            if (c2 != std::string::npos) t = std::strtof(rest.substr(c2 + 1).c_str(), nullptr);
+        }
+        const bool dodge = cls == "dodge";
+        if (!dodge && cls != "unarmed") {  // hold the first item of that class
+            for (const ItemDef& item : items_.db().items()) {
+                if (weaponClassName(item.weapon) == cls) {
+                    inventory_.slots[inventory_.selected] = {item.id, 1};
+                    break;
+                }
+            }
+        } else if (cls == "unarmed") {
+            inventory_.slots[inventory_.selected].clear();
+        }
+        combat_.equip(handItem());
+        const Moveset* set = dodge ? weapons_.db().dodge() : combat_.moveset();
+        if (!set || step > static_cast<int>(set->attacks.size())) {
+            engine::logError("--attack: no attack %d for '%s' in data/weapons.txt", step, cls.c_str());
+        } else {
+            combat_.showAttack(step - 1, dodge, t);
+            engine::logInfo("--attack: %s %s%s", cls.c_str(), set->attacks[static_cast<std::size_t>(step - 1)].name.c_str(),
+                            t >= 0.0f ? " (frozen)" : " (replayed)");
+        }
+    }
+    if (options_.aim) combat_.forceAim(true);
+    if (!options_.vitals.empty()) {
+        float h = 100.0f, st = 100.0f, m = 100.0f;
+        std::sscanf(options_.vitals.c_str(), "%f,%f,%f", &h, &st, &m);
+        PlayerVitals& v = player_.vitals();
+        v.health = engine::clamp(h, 1.0f, v.maxHealth);
+        v.stamina = engine::clamp(st, 0.0f, v.maxStamina);
+        v.mana = engine::clamp(m, 0.0f, v.maxMana);
+        v.staminaWait = v.manaWait = 1e6f;  // hold them there
+        hud_.setHealth(v.maxHealth, v.maxHealth);
+        hud_.setHealth(v.health, v.maxHealth);
+    }
+}
+
+// --skills id=level,...: start with those levels (a fraction: that far into the level).
+void RpgApp::applySkillOptions() {
+    const std::string& skills = options_.skills;
+    std::size_t start = 0;
+    while (start < skills.size()) {
+        std::size_t end = skills.find(',', start);
+        if (end == std::string::npos) end = skills.size();
+        const std::string item = skills.substr(start, end - start);
+        start = end + 1;
+        const std::size_t eq = item.find('=');
+        const std::string id = item.substr(0, eq);
+        if (eq == std::string::npos || !skills_.db().find(id)) {
+            engine::logError("--skills: expected <skill>=<level> with a skill from data/skills.txt, got '%s'", item.c_str());
+            continue;
+        }
+        const float level = std::max(1.0f, std::strtof(item.c_str() + eq + 1, nullptr));  // 4.9: 90% into level 4
+        playerSkills_.setLevel(skills_.db(), id, static_cast<int>(level), level - std::floor(level));
+    }
+}
+
+// --autoharvest: walk to the nearest thing the tool in hand can gather, swing at it until
+// it's gathered, then stand and watch.
+bool RpgApp::autoharvest(PlayerIntent& intent, CombatInput& in) {
+    if (timers_.autoharvestStart < 0) timers_.autoharvestStart = static_cast<int>(world_.harvestedProps().size());
+    if (static_cast<int>(world_.harvestedProps().size()) > timers_.autoharvestStart) return false;
+    const ToolStats tool = toolStats(handItem());
+    const Vec3 me = player_.body().position;
+    // What's in front first (--spawn-near-ore faces a deposit), else the nearest.
+    std::optional<GatherTarget> t = gathering_.targetInFront(world_, me, player_.body().facing, 2.0f, 0.8f, tool.kind);
+    if (t && checkGate(*t->resource, tool, playerSkills_.level(skills_.db(), t->resource->skill)) != Gate::Ok) t.reset();
+    if (!t) {
+        t = gathering_.nearestGatherable(world_, me, 40.0f, tool, [this](const std::string& skill) {
+            return playerSkills_.level(skills_.db(), skill);
+        });
+    }
+    if (!t) return false;
+    const Vec3 to = t->prop.position - me;
+    const float d = std::hypot(to.x, to.z);
+    if (d < 1e-3f) return false;
+    if (t->distance > 0.9f) {
+        const Vec3 f = forwardOf(follow_.yaw);
+        const Vec3 r{std::cos(follow_.yaw), 0.0f, -std::sin(follow_.yaw)};
+        intent.forward = (to.x * f.x + to.z * f.z) / d;
+        intent.right = (to.x * r.x + to.z * r.z) / d;
+        return true;
+    }
+    in.move = engine::Vec2{to.x / d, to.z / d};
+    in.buttons.primaryPressed = timers_.autoharvestTicks++ % 10 == 0;
+    return true;
+}
+
+// --autofight: walk up to the nearest creature...
+void RpgApp::autofightWalk(PlayerIntent& intent) {
+    std::vector<CreatureTarget> around;
+    creatures_.near(player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, 25.0f, around);
+    if (around.empty() || around.front().distance <= 2.2f) return;
+    const Vec3 to = around.front().position - player_.body().position;
+    const float d = std::hypot(to.x, to.z);
+    const Vec3 f = forwardOf(follow_.yaw);
+    const Vec3 r{std::cos(follow_.yaw), 0.0f, -std::sin(follow_.yaw)};
+    intent.forward = (to.x * f.x + to.z * f.z) / d;
+    intent.right = (to.x * r.x + to.z * r.z) / d;
+}
+
+// ...and click at whatever comes close.
+void RpgApp::autofightClick(CombatInput& in) {
+    const Moveset* set = combat_.moveset();
+    const int first = set ? set->first(AttackInput::Primary) : -1;
+    const bool ranged = first >= 0 && set->attacks[static_cast<std::size_t>(first)].projectile >= 0;
+    std::vector<CreatureTarget> close;
+    creatures_.near(player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, ranged ? 18.0f : 2.6f, close);
+    if (close.empty()) return;
+    const Vec3 to = close.front().position - player_.body().position;
+    if (std::hypot(to.x, to.z) > 1e-3f) in.move = engine::normalize(engine::Vec2{to.x, to.z});
+    in.buttons.primaryPressed = timers_.autofightTicks++ % 8 == 0;
+}
+
+// --defeat and --eat: a moment in, once.
+void RpgApp::tickStartDrivers() {
+    if (options_.defeat && timers_.defeatTicks > 0 && --timers_.defeatTicks == 0) {
+        hurtPlayer(player_.vitals().health + 1.0f, forwardOf(player_.body().facing), 4.0f);
+    }
+    if (options_.eat && timers_.eatTicks > 0 && --timers_.eatTicks == 0) {
+        const Moveset* eat = weapons_.db().moveset("eat");
+        const AttackDef* bite = eat && !eat->attacks.empty() ? &eat->attacks.front() : nullptr;
+        const ItemDef* food = handItem();
+        if (!food || !eating_.start(*food, inventory_.selected, bite)) {
+            engine::logError("--eat: nothing edible in hand (--hand <food>)");
+        }
+    }
+}
+
+// --hit-nearest hits the nearest creature, once, a second in.
+void RpgApp::tickHitNearest() {
+    if (options_.hitNearest <= 0.0f || --timers_.hitNearestTicks > 0) return;
+    std::vector<CreatureTarget> targets;
+    creatures_.near(player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, 60.0f, targets);
+    if (targets.empty()) {
+        engine::logError("--hit-nearest: no creature within 60 m");
+    } else {
+        CreatureHit hit;
+        hit.damage = options_.hitNearest;
+        hit.knockback = 5.0f;
+        hit.source = player_.body().position;
+        const HitResult r = creatures_.hit(targets.front().id, hit, &creatureEvents_);
+        engine::logInfo("--hit-nearest: %s at %.1f m, %s",
+                        creatureData_.db().species()[static_cast<std::size_t>(targets.front().species)].name.c_str(),
+                        static_cast<double>(targets.front().distance), r.killed ? "killed" : "hurt");
+    }
+    options_.hitNearest = 0.0f;
+}
+
+// --spawn-near-creature: a few steps from the nearest group of a species, facing it, just
+// outside the distance it notices someone standing still.
+void RpgApp::spawnNearCreature() {
+    const CreatureDb& db = creatureData_.db();
+    const int species = db.indexOf(options_.spawnNearCreature);
+    if (species < 0) {
+        engine::logError("--spawn-near-creature: no creature '%s' in data/creatures.txt", options_.spawnNearCreature.c_str());
+        return;
+    }
+    const engine::Vec2 from{player_.body().position.x, player_.body().position.z};
+    const std::optional<SpawnGroup> group = nearestSpawnGroup(seed_, from, db, species, 4000.0f);
+    if (!group) {
+        engine::logError("--spawn-near-creature: no %s within 4 km", options_.spawnNearCreature.c_str());
+        return;
+    }
+    const CreatureDef& def = db.species()[static_cast<std::size_t>(species)];
+    engine::Vec2 center;
+    for (const SpawnMember& m : group->members) center += m.position;
+    center = center / static_cast<float>(group->members.size());
+    const float distance = engine::clamp(def.alert * 0.65f + 1.5f, 4.5f, 14.0f);
+    engine::Vec2 dir = from - center;
+    dir = engine::length(dir) > 0.1f ? engine::normalize(dir) : engine::Vec2{0.0f, 1.0f};
+    engine::Vec2 spot = center + dir * distance;
+    world_.preload({center.x, 0.0f, center.y});
+    // Dry, gentle ground with nothing solid (a trunk, a rock) between the player and the
+    // group, nor where the camera will be (behind the player, a little to the side so the
+    // player doesn't hide them), turning around the group until there's one.
+    constexpr float kSideView = 0.6f;
+    std::vector<Collider> blocking;
+    for (int k = 0; k < 24; ++k) {
+        const float a = 0.27f * static_cast<float>((k + 1) / 2) * (k % 2 == 0 ? 1.0f : -1.0f);
+        const engine::Vec2 d{std::cos(a) * dir.x - std::sin(a) * dir.y, std::sin(a) * dir.x + std::cos(a) * dir.y};
+        const engine::Vec2 p = center + d * distance;
+        const SurfacePoint s = terrainSurface(seed_, p.x, p.y);
+        if (s.height < kSeaLevel + 0.4f || s.normal.y < 0.8f) continue;
+        blocking.clear();
+        for (float t = 0.15f; t < 0.85f; t += 0.1f) {
+            const engine::Vec2 q = p + (center - p) * t;
+            world_.collidersNear(q.x, q.y, 1.2f, blocking);
+        }
+        const float cameraYaw = std::atan2(d.x, d.y) + kSideView + follow_.yaw;
+        const engine::Vec2 eye = p + engine::Vec2{std::sin(cameraYaw), std::cos(cameraYaw)} *
+                                         (follow_.distance * std::cos(follow_.pitch));
+        world_.collidersNear(eye.x, eye.y, 3.0f, blocking);
+        if (k < 23 && !blocking.empty()) continue;
+        spot = p;
+        break;
+    }
+    player_.body().position = {spot.x, ground_(spot.x, spot.y), spot.y};
+    const engine::Vec2 look = center - spot;
+    player_.body().facing = std::atan2(-look.x, -look.y);
+    follow_.yaw += player_.body().facing + kSideView;
+    engine::logInfo("--spawn-near-creature: %d %s at %.0f, %.0f (%.1f m away)", static_cast<int>(group->members.size()),
+                    def.name.c_str(), static_cast<double>(center.x), static_cast<double>(center.y),
+                    static_cast<double>(distance));
+}
+
+// --spawn-near-ore <tier 1-5 | ore item | resource id>: a few steps from the nearest ore
+// deposit of that tier, facing it, with the camera a little to the side.
+void RpgApp::spawnNearOre() {
+    const std::string& want = options_.spawnNearOre;
+    int tier = 0;
+    if (want.find_first_not_of("0123456789") == std::string::npos) {
+        tier = std::atoi(want.c_str());
+    } else {  // a resource (copper_deposit) or the ore its loot gives (copper_ore)
+        for (const ResourceDef& r : resources_.db().resources()) {
+            const LootTable* loot = items_.loot().find(r.loot);
+            const bool gives = loot && std::any_of(loot->always.begin(), loot->always.end(),
+                                                   [&](const LootEntry& e) { return e.item == want; });
+            if (r.id != want && !gives) continue;
+            for (const auto& [kind, variant] : r.props) {
+                if (kind == PropKind::OreDeposit && variant >= 0) tier = variant + 1;
+            }
+        }
+    }
+    if (tier < 1 || tier > kOreTiers) {
+        engine::logError("--spawn-near-ore: '%s' isn't an ore tier (1-%d), an ore or a deposit", want.c_str(), kOreTiers);
+        return;
+    }
+    // Chunk rings outward from the spawn; chunks too low for the tier are skipped unseen.
+    constexpr int kRings = 48;
+    constexpr float kMinHeight[kOreTiers] = {3.0f, 8.0f, 24.0f, 34.0f, 46.0f};
+    const Vec3 from = player_.body().position;
+    const ChunkCoord home = chunkAt(from.x, from.z);
+    std::optional<PropInstance> best;
+    for (int ring = 0; ring <= kRings && !best; ++ring) {
+        for (int dz = -ring; dz <= ring; ++dz) {
+            for (int dx = -ring; dx <= ring; ++dx) {
+                if (std::max(std::abs(dx), std::abs(dz)) != ring) continue;
+                const ChunkCoord c{home.x + dx, home.z + dz};
+                const float x0 = static_cast<float>(c.x) * kChunkSize, z0 = static_cast<float>(c.z) * kChunkSize;
+                float top = -1e9f;
+                for (const engine::Vec2 q : {engine::Vec2{0.5f, 0.5f}, engine::Vec2{0.0f, 0.0f}, engine::Vec2{1.0f, 0.0f},
+                                             engine::Vec2{0.0f, 1.0f}, engine::Vec2{1.0f, 1.0f}}) {
+                    top = std::max(top, rawTerrainHeight(seed_, x0 + q.x * kChunkSize, z0 + q.y * kChunkSize));
+                }
+                if (top < kMinHeight[tier - 1] - 10.0f) continue;
+                for (const PropInstance& prop : placeProps(seed_, c)) {
+                    if (prop.kind != PropKind::OreDeposit || prop.variant != tier - 1) continue;
+                    if (!best || engine::length(prop.position - from) < engine::length(best->position - from)) best = prop;
+                }
+            }
+        }
+    }
+    if (!best) {
+        engine::logError("--spawn-near-ore: no tier %d deposit within %.0f km", tier, kRings * kChunkSize / 1000.0f);
+        return;
+    }
+    world_.preload(best->position);
+    // Stand a step and a half from its edge on dry, gentle ground with nothing in between,
+    // trying the side facing where the player came from first.
+    engine::Vec2 dir{from.x - best->position.x, from.z - best->position.z};
+    dir = engine::length(dir) > 0.1f ? engine::normalize(dir) : engine::Vec2{0.0f, 1.0f};
+    const float distance = 0.62f * best->scale + 1.5f;
+    engine::Vec2 spot{best->position.x + dir.x * distance, best->position.z + dir.y * distance};
+    std::vector<Collider> nearby;
+    for (int k = 0; k < 16; ++k) {
+        const float a = 0.39f * static_cast<float>((k + 1) / 2) * (k % 2 == 0 ? 1.0f : -1.0f);
+        const engine::Vec2 d{std::cos(a) * dir.x - std::sin(a) * dir.y, std::sin(a) * dir.x + std::cos(a) * dir.y};
+        const engine::Vec2 p{best->position.x + d.x * distance, best->position.z + d.y * distance};
+        const SurfacePoint ground = world_.surfaceAt(p.x, p.y);
+        if (ground.height < kSeaLevel + 0.3f || ground.normal.y < 0.75f) continue;
+        nearby.clear();
+        world_.collidersNear(p.x, p.y, 0.6f, nearby);
+        if (std::any_of(nearby.begin(), nearby.end(), [&](const Collider& c) { return c.propId != best->id; })) continue;
+        spot = p;
+        break;
+    }
+    player_.body().position = {spot.x, ground_(spot.x, spot.y), spot.y};
+    player_.body().facing = std::atan2(-(best->position.x - spot.x), -(best->position.z - spot.y));
+    follow_.yaw += player_.body().facing + 0.8f;  // from the side, so the body doesn't hide it
+    engine::logInfo("--spawn-near-ore: tier %d deposit at %.0f, %.0f (%.0f m from the start)", tier,
+                    static_cast<double>(best->position.x), static_cast<double>(best->position.z),
+                    static_cast<double>(engine::length(best->position - from)));
+}
+
+// --crowd: extra groups of five of a species in rings around the player (they live in a
+// spawn cell of their own, far outside the world's, and leave like any group).
+void RpgApp::spawnCrowd() {
+    const CreatureDb& db = creatureData_.db();
+    const int species = db.indexOf(options_.crowdSpecies);
+    if (species < 0) {
+        engine::logError("--crowd: no creature '%s' in data/creatures.txt", options_.crowdSpecies.c_str());
+        return;
+    }
+    constexpr int kCrowdCell = 0x7fffff;
+    const int crowd = options_.crowdCount;
+    const engine::Vec2 center{player_.body().position.x, player_.body().position.z};
+    const int groups = (crowd + 4) / 5;
+    for (int g = 0; g < groups; ++g) {
+        SpawnGroup group;
+        group.id = creatureGroupId(kCrowdCell, g / 200, g % 200);
+        group.species = species;
+        const float a = 2.39996f * static_cast<float>(g);
+        group.home = center + engine::Vec2{std::cos(a), std::sin(a)} * (12.0f + 4.0f * std::sqrt(static_cast<float>(g)) * 3.0f);
+        group.roam = 15.0f;
+        for (int m = 0; m < 5 && g * 5 + m < crowd; ++m) {
+            SpawnMember member;
+            member.id = creatureId(kCrowdCell, g / 200, g % 200, m);
+            member.position = group.home + engine::Vec2{std::cos(1.3f * static_cast<float>(m)), std::sin(1.3f * static_cast<float>(m))} *
+                                               (1.8f * std::sqrt(static_cast<float>(m)));
+            member.yaw = a + static_cast<float>(m);
+            const auto& looks = db.species()[static_cast<std::size_t>(species)].looks;
+            member.appearance.look = (g + m) % static_cast<int>(looks.size());
+            member.appearance.features = rollFeatures(db.species()[static_cast<std::size_t>(species)],
+                                                      static_cast<std::uint32_t>(g * 5 + m));
+            group.members.push_back(member);
+        }
+        creatures_.spawnGroup(group, db, ground_);
+    }
+    engine::logInfo("--crowd: %d %s", crowd, options_.crowdSpecies.c_str());
+}
+
+}  // namespace rpg

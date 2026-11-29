@@ -400,6 +400,10 @@ void PropModels::build(const MaterialLookup& layerOf) {
                 case PropKind::Haystack:
                 case PropKind::Planter: variants.push_back(settlementPropModel(kind, v, buildingLook_)); break;
                 case PropKind::OreDeposit: variants.push_back(oreDeposit(p, v)); break;
+                case PropKind::Workbench:
+                case PropKind::Campfire:
+                case PropKind::Furnace:
+                case PropKind::Anvil: variants.push_back(stationModel(kind, buildingLook_)); break;
                 case PropKind::Count: break;
             }
         }

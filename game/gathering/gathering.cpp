@@ -319,6 +319,15 @@ void Gathering::strike(const GatherTarget& t, const GatherInput& in, const Gathe
     const Vec3 anchor = prop.position + kUp * (def.top * prop.scale);
 
     const Gate gate = checkGate(def, in.tool, skillLevel(w, def.skill));
+    if (gate != Gate::Ok && in.tool.kind.empty()) {  // not a tool (a sword, a fist): a quiet thud, a few chips
+        out.hitstop = std::max(out.hitstop, 0.025f);
+        if (w.particles) {
+            const Pal c = def.chips.empty() ? Pal::Stone : def.chips.front();
+            w.particles->burst(chip(hit, c, 0.06f, 0.5f, prop.position.y - 0.05f), 3, back + kUp * 0.6f, 1.0f, 1.5f, 3.0f,
+                               ++effects_);
+        }
+        return;
+    }
     if (gate != Gate::Ok) {  // a clank: sparks, a jolt, and why
         out.hitstop = std::max(out.hitstop, 0.045f);
         out.shake += 0.06f;

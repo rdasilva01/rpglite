@@ -26,6 +26,8 @@ struct BuildingLook {
     std::array<engine::Surface, 4> awnings;  // market stalls and shop awnings
     engine::Surface glass, water, staves, crate, planks, thatch, fieldstone, stone, brick, bark;
     engine::Surface lantern;  // lamp post glass: glows at night, like window glass
+    engine::Surface embers;   // campfire and furnace embers: glow at night too
+    engine::Surface metal;    // anvils and tools (iron)
     engine::Surface beam, trim, stoneTrim, ink, sign;
 
     // layerOf: a material's texture layer by name, -1 if there's none.
@@ -52,5 +54,8 @@ inline constexpr float kLanternHeight = 2.52f;
 // Models of the settlement prop kinds (barrels, wells, fences, stalls...), in prop space:
 // base at the origin, +Y up. Empty for other kinds.
 engine::MeshData settlementPropModel(PropKind kind, int variant, const BuildingLook& look);
+// The crafting stations' models (workbench, campfire, furnace, anvil: station_models.cpp),
+// in prop space with the crafter's side facing -Z. Empty for other kinds.
+engine::MeshData stationModel(PropKind kind, const BuildingLook& look);
 
 }  // namespace rpg

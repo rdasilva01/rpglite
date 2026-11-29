@@ -19,6 +19,9 @@ uniform vec4 uGlowLayers;
 uniform float uNightGlow;
 uniform vec3 uGlowColor;
 uniform float uTime;  // wraps every 60 s: candle flicker
+// Ghosts (a station's placement preview): this share of the fragments is dithered away,
+// so it reads as see-through. 0: solid.
+uniform float uGhost;
 
 out vec4 oColor;
 
@@ -33,6 +36,7 @@ float glowBrightness(vec3 p) {
 
 void main() {
     ditherCameraFade(vWorldPos, uCameraPos);
+    if (uGhost > 0.0 && bayer4(gl_FragCoord.xy) < uGhost) discard;
     float layer = floor(vLayer + 0.5);
     vec3 albedo = vLayer >= 0.0 ? texture(uTextures, vec3(vUv, layer)).rgb : vColor;
     vec3 color = lightSurface(albedo, normalize(vNormal), vWorldPos);

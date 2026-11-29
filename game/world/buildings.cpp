@@ -1016,6 +1016,8 @@ BuildingLook BuildingLook::make(const std::function<int(std::string_view)>& laye
 
     look.glass = material("glass", 1.0f, Pal::Denim);
     look.lantern = material("lantern", 1.0f, Pal::Butter);
+    look.embers = material("embers", 0.5f, Pal::Yellow);
+    look.metal = material("metal_iron", 0.5f, Pal::Stone);
     look.water = material("water", 2.0f, Pal::Sky);
     look.staves = material("staves", 0.6f, Pal::Bark);
     look.crate = material("crate", 0.88f, Pal::Bark);

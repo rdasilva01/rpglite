@@ -15,6 +15,7 @@
 #include "game/character/character_renderer.h"
 #include "game/env/time_of_day.h"
 #include "game/lighting.h"
+#include "game/palette.h"
 #include "game/render/camera_fade.h"
 #include "game/render/sky_renderer.h"
 
@@ -75,6 +76,9 @@ public:
     // More lit meshes with the world's settings (dither, glow, lamps): `draw` gets uModel's
     // location. Rebinds the lit shader if something else was drawn since.
     void drawLit(const Frame& frame, const std::function<void(GLint modelUniform)>& draw);
+    // A see-through preview (a station about to be placed): lit meshes thinned out by an
+    // ordered dither and tinted toward `tint`.
+    void drawGhost(const Frame& frame, Pal tint, const std::function<void(GLint modelUniform)>& draw);
     // Characters: bodies, ink outlines, blob shadows (never dithered).
     void drawCharacters(std::span<const CharacterInstance> characters, const Frame& frame, float outlineWidth);
     // The blended effects batch, in one draw.
@@ -94,7 +98,7 @@ public:
 private:
     struct LitUniforms {
         GLint viewProj = -1, model = -1, textures = -1, time = -1, sink = -1, pushers = -1, cameraFade = -1, focus = -1,
-              ditherPixel = -1, glowLayers = -1, nightGlow = -1, glowColor = -1, flash = -1;
+              ditherPixel = -1, glowLayers = -1, nightGlow = -1, glowColor = -1, flash = -1, flashColor = -1, ghost = -1;
     };
     struct UnlitUniforms {
         GLint viewProj = -1, model = -1, textures = -1, opacity = -1, fade = -1, cameraPos = -1;

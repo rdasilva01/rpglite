@@ -144,6 +144,19 @@ public:
     int regrow(double nowHours, engine::Vec3 focus, float keepClear);
     const std::unordered_map<std::uint64_t, HarvestedProp>& harvestedProps() const { return harvested_; }
 
+    // --- placed props (the player's: crafting stations) -------------------------------------
+    // Puts a prop in the world until it's taken back: it joins the chunk under it like a
+    // generated one (drawn in its mesh, collides, casts its shadow, found by propsNear), and
+    // survives chunk streaming. Its id is makePropId(chunk, a slot of kPlacedLayer): unique,
+    // and free again once taken. Returns the id, or 0 when the chunk has no slot left.
+    static constexpr std::uint32_t kPlacedLayer = 15;  // generation's layers come before it
+    std::uint64_t placeProp(PropInstance prop);
+    // Takes a placed prop away (its chunk rebuilds); false if `id` isn't a placed prop.
+    bool takePlacedProp(std::uint64_t id);
+    bool isPlaced(std::uint64_t id) const { return placed_.contains(id); }
+    // Every placed prop by id: the plain list a save needs.
+    const std::unordered_map<std::uint64_t, PropInstance>& placedProps() const { return placed_; }
+
     std::uint32_t seed() const { return seed_; }
     int viewRadius() const { return viewRadius_; }
     void setViewRadius(int chunks) { viewRadius_ = chunks; }
@@ -205,6 +218,7 @@ private:
     std::unordered_map<std::uint64_t, Chunk> chunks_;
     std::unordered_set<std::uint64_t> removed_;
     std::unordered_map<std::uint64_t, HarvestedProp> harvested_;
+    std::unordered_map<std::uint64_t, PropInstance> placed_;
     double nextRegrow_ = 1e300;  // no regrowAt in harvested_ is earlier: regrow() does nothing before it
     std::vector<ChunkListener> listeners_;
     int drawnChunks_ = 0;

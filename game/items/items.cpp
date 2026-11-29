@@ -108,41 +108,77 @@ public:
             current_->def.size = *size;
         } else if (key == "tool") {
             parseTool(words);
+        } else if (key == "look") {
+            parseLook(words);
+        } else if (key == "food") {
+            parseFood(words);
+        } else if (key == "places") {
+            if (words.size() != 2) return error("expected 'places <station>'");
+            current_->def.places = std::string(words[1]);
         } else if (key == "outline") {
             if (words.size() != 2 || (words[1] != "on" && words[1] != "off")) return error("expected 'outline on|off'");
             current_->outline = words[1] == "on";
         } else if (key == "icon") {
             if (words.size() != 1) return error("expected 'icon' alone, followed by 16 rows of 16 characters");
             if (!current_->rows.empty()) return error("item '" + current_->def.id + "' has two icons");
+            if (!current_->iconFrom.empty()) return error("item '" + current_->def.id + "' has both 'icon' and 'icon_from'");
             rowsLeft_ = kIconSize;
+        } else if (key == "icon_from") {
+            if (words.size() != 2) return error("expected 'icon_from <item>'");
+            if (!current_->rows.empty()) return error("item '" + current_->def.id + "' has both 'icon' and 'icon_from'");
+            current_->iconFrom = std::string(words[1]);
+        } else if (key == "recolor") {
+            parseRecolor(words);
         } else {
             error("unknown key '" + std::string(key) +
-                  "' (keys: item name category weapon stack damage speed reach tier tool size desc icon color outline)");
+                  "' (keys: item name category weapon stack damage speed reach tier tool look food places size desc "
+                  "icon icon_from recolor color outline)");
         }
     }
 
     void finish() {
         if (rowsLeft_ > 0) error("icon ends early: expected 16 rows");
         for (Pending& item : pending_) {
-            if (item.rows.size() != kIconSize) {
+            // icon_from: the rows of the item it names (following chains), its colors, then
+            // each item's own colors and recolors on the way back, the nearest last.
+            std::vector<const Pending*> chain{&item};
+            bool ok = true;
+            while (chain.back()->rows.empty() && !chain.back()->iconFrom.empty() && ok) {
+                const Pending* from = findPending(chain.back()->iconFrom);
+                if (!from) {
+                    errors_.push_back("line " + std::to_string(chain.back()->line) + ": icon_from: no item '" +
+                                      chain.back()->iconFrom + "'");
+                    ok = false;
+                } else if (chain.size() > 8 || std::find(chain.begin(), chain.end(), from) != chain.end()) {
+                    errors_.push_back("line " + std::to_string(item.line) + ": icon_from: item '" + item.def.id +
+                                      "' leads in a circle");
+                    ok = false;
+                } else {
+                    chain.push_back(from);
+                }
+            }
+            if (!ok) continue;
+            const Pending& source = *chain.back();
+            if (source.rows.size() != kIconSize) {
                 errors_.push_back("line " + std::to_string(item.line) + ": item '" + item.def.id + "' has no icon");
                 continue;
             }
-            bool ok = true;
+            Legend legend = legend_;
+            for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+                for (const auto& [c, rgba] : (*it)->legend) legend[c] = rgba;
+                for (const auto& [c, rgba] : (*it)->recolor) legend[c] = rgba;
+            }
             for (int y = 0; y < kIconSize && ok; ++y) {
-                const std::string& row = item.rows[static_cast<std::size_t>(y)];
+                const std::string& row = source.rows[static_cast<std::size_t>(y)];
                 for (int x = 0; x < kIconSize; ++x) {
                     const char c = row[static_cast<std::size_t>(x)];
                     Rgba8 pixel = kClear;
                     if (c != '.') {
-                        const auto local = item.legend.find(c);
-                        const auto global = legend_.find(c);
-                        if (local != item.legend.end()) {
-                            pixel = local->second;
-                        } else if (global != legend_.end()) {
-                            pixel = global->second;
+                        const auto found = legend.find(c);
+                        if (found != legend.end()) {
+                            pixel = found->second;
                         } else {
-                            errors_.push_back("line " + std::to_string(item.rowLines[static_cast<std::size_t>(y)]) +
+                            errors_.push_back("line " + std::to_string(source.rowLines[static_cast<std::size_t>(y)]) +
                                               ": icon color '" + std::string(1, c) +
                                               "' isn't defined (add 'color " + std::string(1, c) + " <palette name>')");
                             ok = false;
@@ -168,7 +204,74 @@ private:
         std::vector<std::string> rows;
         std::vector<int> rowLines;
         Legend legend;
+        std::string id;        // def.id, kept here: finish() moves def out
+        std::string iconFrom;  // icon_from: the item whose icon rows this one reuses
+        Legend recolor;        // recolor: characters painted differently than in that icon
     };
+
+    const Pending* findPending(std::string_view id) const {
+        for (const Pending& p : pending_) {
+            if (p.id == id) return &p;
+        }
+        return nullptr;
+    }
+
+    // recolor <char>=<palette color> ...
+    void parseRecolor(const std::vector<std::string_view>& words) {
+        if (words.size() < 2) return error("expected 'recolor <char>=<palette color> ...'");
+        for (std::size_t i = 1; i < words.size(); ++i) {
+            const std::string_view w = words[i];
+            if (w.size() < 3 || w[1] != '=' || w[0] == '.') {
+                return error("recolor: expected '<char>=<palette color>', got '" + std::string(w) + "'");
+            }
+            const std::optional<engine::Rgb8> rgb = findColor(w.substr(2));
+            if (!rgb) return error("recolor: unknown color '" + std::string(w.substr(2)) + "' (see game/palette.h)");
+            current_->recolor[w[0]] = engine::toRgba8(*rgb);
+        }
+    }
+
+    // look <part>=<material> ...
+    void parseLook(const std::vector<std::string_view>& words) {
+        if (words.size() < 2) return error("expected 'look <part>=<material> ...' (parts: metal wood grip trim gem)");
+        WeaponLook& look = current_->def.look;
+        for (std::size_t i = 1; i < words.size(); ++i) {
+            const std::size_t eq = words[i].find('=');
+            const std::string_view part = words[i].substr(0, eq);
+            const std::string_view value = eq == std::string_view::npos ? std::string_view() : words[i].substr(eq + 1);
+            if (value.empty()) return error("look: expected '<part>=<material>', got '" + std::string(words[i]) + "'");
+            std::string* slot = part == "metal" ? &look.metal
+                                : part == "wood" ? &look.wood
+                                : part == "grip" ? &look.grip
+                                : part == "trim" ? &look.trim
+                                : part == "gem"  ? &look.gem
+                                                 : nullptr;
+            if (!slot) return error("look: unknown part '" + std::string(part) + "' (metal wood grip trim gem)");
+            *slot = std::string(value);
+        }
+    }
+
+    // food heal=N [stamina=N] [mana=N]
+    void parseFood(const std::vector<std::string_view>& words) {
+        FoodStats food;
+        for (std::size_t i = 1; i < words.size(); ++i) {
+            const std::size_t eq = words[i].find('=');
+            const std::string_view name = words[i].substr(0, eq);
+            const std::optional<float> v =
+                eq == std::string_view::npos ? std::nullopt : engine::parseFloat(words[i].substr(eq + 1));
+            if (!v || *v < 0.0f || *v > 1000.0f) return error("food: expected '<heal|stamina|mana>=<0..1000>'");
+            if (name == "heal") {
+                food.heal = *v;
+            } else if (name == "stamina") {
+                food.stamina = *v;
+            } else if (name == "mana") {
+                food.mana = *v;
+            } else {
+                return error("food: unknown setting '" + std::string(name) + "' (heal=N stamina=N mana=N)");
+            }
+        }
+        if (!food.edible()) return error("expected 'food heal=N [stamina=N] [mana=N]' with something above 0");
+        current_->def.food = food;
+    }
 
     void error(const std::string& message) {
         errors_.push_back("line " + std::to_string(line_) + ": " + message);
@@ -182,6 +285,7 @@ private:
         }
         Pending item;
         item.def.id = std::string(words[1]);
+        item.id = item.def.id;
         item.line = line_;
         pending_.push_back(std::move(item));
         current_ = &pending_.back();

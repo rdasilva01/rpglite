@@ -26,8 +26,8 @@ struct WeaponModelData {
     engine::Vec3 stringTop, stringBottom;  // bows: where the string is tied (local)
 };
 
-// The model for an item (by its weapon class; the id picks variants later). Empty for
-// items without a weapon class.
+// The model for an item: its weapon class's shape, its parts in the materials its `look`
+// names (data/items.txt), else the class's defaults. Empty for items without a weapon class.
 WeaponModelData buildWeaponModel(const ItemDef& item, const MaterialLookup& layerOf);
 
 // An arrow pointing along -Z, its nock at +Z and its point at -Z (0.6 m), for arrows in
