@@ -372,10 +372,17 @@ private:
                 weapon = static_cast<WeaponClass>(i);
             }
         }
-        if (!weapon) return error("expected 'class sword|axe|spear|dagger|hammer|pickaxe|...'");
-        if (out_.forClass(*weapon)) return error("class '" + std::string(words[1]) + "' is defined twice");
+        // Armor pieces' classes are named by their equipment slot (game/equipment).
+        const std::optional<EquipSlot> armor = !weapon && words.size() == 2 ? parseEquipSlot(words[1]) : std::nullopt;
+        if (!weapon && !(armor && outfitSlot(*armor))) {
+            return error("expected 'class sword|axe|spear|dagger|hammer|pickaxe|...' or an armor slot (head chest legs feet hands)");
+        }
+        if (weapon ? out_.forClass(*weapon) != nullptr : out_.forArmor(*armor) != nullptr) {
+            return error("class '" + std::string(words[1]) + "' is defined twice");
+        }
         ForgeClass c;
-        c.weapon = *weapon;
+        if (weapon) c.weapon = *weapon;
+        c.armor = armor;
         c.name = std::string(words[1]);
         out_.classes_.push_back(std::move(c));
         class_ = out_.classes_.size() - 1;
@@ -489,9 +496,21 @@ const TechniqueDef* ForgeDb::technique(std::string_view id) const {
 
 const ForgeClass* ForgeDb::forClass(WeaponClass weapon) const {
     for (const ForgeClass& c : classes_) {
-        if (c.weapon == weapon) return &c;
+        if (c.weapon == weapon && !c.armor) return &c;
     }
     return nullptr;
+}
+
+const ForgeClass* ForgeDb::forArmor(EquipSlot slot) const {
+    for (const ForgeClass& c : classes_) {
+        if (c.armor == slot) return &c;
+    }
+    return nullptr;
+}
+
+const ForgeClass* ForgeDb::forItem(const ItemDef& item) const {
+    if (item.weapon != WeaponClass::None) return forClass(item.weapon);
+    return item.equip.slot ? forArmor(*item.equip.slot) : nullptr;
 }
 
 const ForgeMetal* ForgeDb::metalOfTier(int tier) const {

@@ -239,6 +239,7 @@ if(RPGLITE_BUILD_TESTS)
   )
   # Equipment's tests.
   target_sources(rpglite_tests PRIVATE
+    tests/equipment/armor_forging_test.cpp
     tests/equipment/equipment_test.cpp
   )
   target_link_libraries(rpglite_tests PRIVATE game doctest::doctest)

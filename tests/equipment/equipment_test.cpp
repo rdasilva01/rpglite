@@ -246,6 +246,106 @@ TEST_CASE("equipment: a save keeps what's worn; older saves wear nothing") {
     CHECK(older.equipment.slots.empty());
 }
 
+TEST_CASE("equipment: the game's armor ladder, its recipes, and every race wearing it") {
+    ItemDb items;
+    std::vector<std::string> errors;
+    const bool itemsOk = ItemDb::parse(fileText(RPGLITE_ASSET_DIR "/data/items.txt"), items, errors);
+    for (const std::string& e : errors) MESSAGE(e);
+    REQUIRE(itemsOk);
+    SkillDb skills;
+    REQUIRE(SkillDb::parse(fileText(RPGLITE_ASSET_DIR "/data/skills.txt"), skills, errors));
+    RecipeDb recipes;
+    REQUIRE(RecipeDb::parse(fileText(RPGLITE_ASSET_DIR "/data/recipes.txt"), recipes, errors));
+    CHECK(recipes.validate(items, skills, errors));
+    for (const std::string& e : errors) MESSAGE(e);
+    CharacterDb chars;
+    REQUIRE(CharacterDb::parse(fileText(RPGLITE_ASSET_DIR "/data/characters.txt"), chars, errors));
+
+    const auto recipeFor = [&](const std::string& id) -> const RecipeDef* {
+        for (const RecipeDef& r : recipes.recipes()) {
+            if (r.output.item == id) return &r;
+        }
+        return nullptr;
+    };
+    // Every wearable can be made, shows (unless it's an accessory) and gives something.
+    int wearables = 0;
+    for (const ItemDef& item : items.items()) {
+        if (!item.equip.wearable()) continue;
+        CAPTURE(item.id);
+        ++wearables;
+        CHECK(item.category == ItemCategory::Armor);
+        CHECK(item.maxStack == 1);
+        CHECK(item.equip.stats.any());
+        CHECK(item.equip.wear.has_value() == !isAccessory(*item.equip.slot));
+        CHECK(recipeFor(item.id) != nullptr);
+    }
+    CHECK(wearables >= 40);
+    // Five metals, five pieces each: defense climbs tier by tier, and so does the Smithing
+    // the anvil asks; the full sets block more and more of a blow.
+    const char* metals[] = {"copper", "iron", "silver", "gold", "moonsteel"};
+    const char* pieces[] = {"helmet", "cuirass", "greaves", "boots", "gauntlets"};
+    float lastSet = 0.0f;
+    for (int t = 0; t < 5; ++t) {
+        CAPTURE(metals[t]);
+        PlayerEquipment set;
+        for (const char* piece : pieces) {
+            const std::string id = std::string(metals[t]) + "_" + piece;
+            CAPTURE(id);
+            const ItemDef* def = items.find(id);
+            REQUIRE(def);
+            CHECK(def->tier == t + 2);
+            const RecipeDef* r = recipeFor(id);
+            REQUIRE(r);
+            CHECK(r->station == Station::Anvil);
+            CHECK(r->skill == "smithing");
+            CHECK(r->level > (t == 0 ? 0 : t * 10 - 1));
+            set.at(*def->equip.slot) = {id, 1, 0};
+            if (t > 0) {
+                const ItemDef* lower = items.find(std::string(metals[t - 1]) + "_" + piece);
+                CHECK(def->equip.stats.defense > lower->equip.stats.defense);
+            }
+        }
+        const float total = totalStats(items, set).defense;
+        CHECK(total > lastSet);
+        lastSet = total;
+        // A full set softens a blow by a quarter to two thirds, never all of it.
+        CHECK(blockedShare(total) > 0.25f);
+        CHECK(blockedShare(total) < 0.7f);
+
+        // Every race wears it, with a cloak: the model builds, its rig fits the shader, the
+        // look is the armor's, and the race's features are still there.
+        set.at(EquipSlot::Back) = {"fur_cloak", 1, 0};
+        for (const RaceDef& race : chars.races()) {
+            CAPTURE(race.id);
+            Appearance a = defaultAppearance(chars, race.id, "adventurer");
+            dress(a, items, set);
+            const CharacterBuild build = buildCharacter(chars, a, {});
+            CHECK(static_cast<int>(build.rig.bones.size()) <= kMaxCharacterBones);
+            CHECK_FALSE(build.mesh.vertices.empty());
+            CHECK(build.shape.height == doctest::Approx(race.height).epsilon(0.05));
+            const Outfit worn = resolveOutfit(chars, a);
+            CHECK(worn[static_cast<std::size_t>(Slot::Head)].kind == PieceKind::Helmet);
+            CHECK(worn[static_cast<std::size_t>(Slot::Chest)].kind == PieceKind::Padded);
+            CHECK(worn[static_cast<std::size_t>(Slot::Back)].kind == PieceKind::Cloak);
+            const Appearance bare = defaultAppearance(chars, race.id, "adventurer");
+            const CharacterShape plain = buildCharacter(chars, bare, {}).shape;
+            CHECK(build.shape.hasEars == plain.hasEars);
+            CHECK(build.shape.hasTail == plain.hasTail);
+            CHECK(build.shape.hasWings == plain.hasWings);
+        }
+    }
+    // The cloth and leather goods come from wool and hides at the workbench (Tailoring).
+    for (const char* id : {"cloth", "leather", "wool_tunic", "leather_jerkin", "leather_boots"}) {
+        CAPTURE(id);
+        const RecipeDef* r = recipeFor(id);
+        REQUIRE(r);
+        CHECK(r->station == Station::Workbench);
+        CHECK(r->skill == "tailoring");
+    }
+    REQUIRE(skills.find("tailoring"));
+    CHECK(skills.find("tailoring")->group == "Crafting");
+}
+
 TEST_CASE("equipment: the inventory window fits the Equipment panel at the top left at 1600x900 and 1080p") {
     for (const auto [w, h] : {std::pair{1600, 900}, std::pair{1920, 1080}, std::pair{1280, 720}, std::pair{2560, 1440}}) {
         CAPTURE(w);

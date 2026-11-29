@@ -10,10 +10,11 @@
 #                             line per item (count default 1)
 #   station <station>         where it's made (default hand):
 #                               hand       anywhere, from the inventory window (Tab / I)
-#                               workbench  woodwork, weapons of wood, the other stations
+#                               workbench  woodwork, weapons of wood, the other stations,
+#                                          cloth, leather and clothes (Tailoring)
 #                               campfire   cooking
 #                               furnace    smelting ore into ingots
-#                               anvil      metal tools and weapons
+#                               anvil      metal tools, weapons, armor and rings
 #                             Stations stand in settlements (a smithy corner in towns, a
 #                             workbench and maybe a campfire in villages), or the player
 #                             places one from its item (`places` in data/items.txt); E on
@@ -572,3 +573,341 @@ recipe hearty_stew
   skill cooking 14
   xp 40
   group Cooking
+
+# --- armor and accessories (game/equipment) ---------------------------------------------
+# Tailoring at the workbench: wool into cloth and hides into leather, then clothes, leather
+# armor and trinkets. Metal armor at the anvil, a tier's pieces needing Smithing from its
+# weapons' levels up (gauntlets first, the cuirass last); like blades they can be forged
+# (Forge: the minigame, data/forging.txt) for a quality that scales their defense.
+
+recipe cloth
+  needs wool 2
+  station workbench
+  skill tailoring 1
+  xp 3
+  group Tailoring
+
+recipe leather
+  needs hide 2
+  station workbench
+  skill tailoring 1
+  xp 4
+  group Tailoring
+
+recipe wool_cap
+  needs cloth 2
+  station workbench
+  skill tailoring 1
+  xp 8
+  group Clothes
+
+recipe wool_tunic
+  needs cloth 4
+  needs fiber 2
+  station workbench
+  skill tailoring 2
+  xp 14
+  group Clothes
+
+recipe wool_trousers
+  needs cloth 3
+  needs fiber
+  station workbench
+  skill tailoring 2
+  xp 12
+  group Clothes
+
+recipe wool_cloak
+  needs cloth 4
+  needs fiber 2
+  station workbench
+  skill tailoring 3
+  xp 14
+  group Clothes
+
+recipe leather_gloves
+  needs leather
+  needs fiber
+  station workbench
+  skill tailoring 3
+  xp 8
+  group Leather
+
+recipe leather_hood
+  needs leather 2
+  station workbench
+  skill tailoring 4
+  xp 14
+  group Leather
+
+recipe leather_boots
+  needs leather 2
+  needs fiber
+  station workbench
+  skill tailoring 4
+  xp 14
+  group Leather
+
+recipe leather_pants
+  needs leather 3
+  station workbench
+  skill tailoring 5
+  xp 18
+  group Leather
+
+recipe leather_jerkin
+  needs leather 4
+  needs fiber 2
+  station workbench
+  skill tailoring 6
+  xp 24
+  group Leather
+
+recipe fur_cloak
+  needs hide 3
+  needs cloth 2
+  station workbench
+  skill tailoring 7
+  xp 24
+  group Leather
+
+recipe bone_charm
+  needs bone 2
+  needs fiber 2
+  station workbench
+  skill tailoring 2
+  xp 8
+  group Trinkets
+
+recipe fang_necklace
+  needs fang 3
+  needs fiber 2
+  station workbench
+  skill tailoring 5
+  xp 14
+  group Trinkets
+
+recipe copper_gauntlets
+  needs copper_ingot
+  needs leather
+  station anvil
+  skill smithing 2
+  xp 16
+  group Armor
+
+recipe copper_boots
+  needs copper_ingot 2
+  needs leather
+  station anvil
+  skill smithing 3
+  xp 28
+  group Armor
+
+recipe copper_helmet
+  needs copper_ingot 2
+  station anvil
+  skill smithing 4
+  xp 24
+  group Armor
+
+recipe copper_greaves
+  needs copper_ingot 3
+  needs leather
+  station anvil
+  skill smithing 5
+  xp 40
+  group Armor
+
+recipe copper_cuirass
+  needs copper_ingot 4
+  needs leather 2
+  station anvil
+  skill smithing 7
+  xp 52
+  group Armor
+
+recipe iron_gauntlets
+  needs iron_ingot
+  needs leather
+  station anvil
+  skill smithing 11
+  xp 25
+  group Armor
+
+recipe iron_boots
+  needs iron_ingot 2
+  needs leather
+  station anvil
+  skill smithing 12
+  xp 46
+  group Armor
+
+recipe iron_helmet
+  needs iron_ingot 2
+  station anvil
+  skill smithing 13
+  xp 42
+  group Armor
+
+recipe iron_greaves
+  needs iron_ingot 3
+  needs leather
+  station anvil
+  skill smithing 14
+  xp 67
+  group Armor
+
+recipe iron_cuirass
+  needs iron_ingot 4
+  needs leather 2
+  station anvil
+  skill smithing 16
+  xp 88
+  group Armor
+
+recipe silver_gauntlets
+  needs silver_ingot
+  needs leather
+  station anvil
+  skill smithing 21
+  xp 39
+  group Armor
+
+recipe silver_boots
+  needs silver_ingot 2
+  needs leather
+  station anvil
+  skill smithing 22
+  xp 74
+  group Armor
+
+recipe silver_helmet
+  needs silver_ingot 2
+  station anvil
+  skill smithing 23
+  xp 70
+  group Armor
+
+recipe silver_greaves
+  needs silver_ingot 3
+  needs leather
+  station anvil
+  skill smithing 24
+  xp 109
+  group Armor
+
+recipe silver_cuirass
+  needs silver_ingot 4
+  needs leather 2
+  station anvil
+  skill smithing 26
+  xp 144
+  group Armor
+
+recipe gold_gauntlets
+  needs gold_ingot
+  needs leather
+  station anvil
+  skill smithing 31
+  xp 59
+  group Armor
+
+recipe gold_boots
+  needs gold_ingot 2
+  needs leather
+  station anvil
+  skill smithing 32
+  xp 114
+  group Armor
+
+recipe gold_helmet
+  needs gold_ingot 2
+  station anvil
+  skill smithing 33
+  xp 110
+  group Armor
+
+recipe gold_greaves
+  needs gold_ingot 3
+  needs leather
+  station anvil
+  skill smithing 34
+  xp 169
+  group Armor
+
+recipe gold_cuirass
+  needs gold_ingot 4
+  needs leather 2
+  station anvil
+  skill smithing 36
+  xp 224
+  group Armor
+
+recipe moonsteel_gauntlets
+  needs moonsteel_ingot
+  needs leather
+  station anvil
+  skill smithing 41
+  xp 89
+  group Armor
+
+recipe moonsteel_boots
+  needs moonsteel_ingot 2
+  needs leather
+  station anvil
+  skill smithing 42
+  xp 174
+  group Armor
+
+recipe moonsteel_helmet
+  needs moonsteel_ingot 2
+  station anvil
+  skill smithing 43
+  xp 170
+  group Armor
+
+recipe moonsteel_greaves
+  needs moonsteel_ingot 3
+  needs leather
+  station anvil
+  skill smithing 44
+  xp 259
+  group Armor
+
+recipe moonsteel_cuirass
+  needs moonsteel_ingot 4
+  needs leather 2
+  station anvil
+  skill smithing 46
+  xp 344
+  group Armor
+
+recipe copper_ring
+  needs copper_ingot
+  station anvil
+  skill smithing 3
+  xp 12
+  group Trinkets
+
+recipe silver_ring
+  needs silver_ingot
+  station anvil
+  skill smithing 22
+  xp 38
+  group Trinkets
+
+recipe gold_amulet
+  needs gold_ingot 2
+  needs leather
+  station anvil
+  skill smithing 32
+  xp 110
+  group Trinkets
+
+recipe moonstone_ring
+  needs moonstone 2
+  needs silver_ingot
+  station anvil
+  skill smithing 42
+  xp 120
+  group Trinkets

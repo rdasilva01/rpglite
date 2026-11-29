@@ -10,7 +10,7 @@
 #     Starts an item. The id is how code, loot tables and saved inventories refer to it,
 #     so keep ids stable. Keys for the item follow, one per line:
 #   name <display name>
-#   category material|food|tool|weapon|misc
+#   category material|food|tool|weapon|armor|misc
 #   weapon sword|axe|spear|dagger|hammer|bow|staff|pickaxe   (optional: the combat class)
 #   stack <1..999>          most of this item one slot holds (default 1)
 #   damage <n>              weapons: damage per hit (data/weapons.txt multiplies it per attack)
@@ -33,6 +33,19 @@
 #   places <station>        it's a crafting station: with it in hand, LMB sets it down
 #                           in the world (workbench campfire furnace anvil; see
 #                           data/recipes.txt)
+#   equip <slot> [defense=N] [health=N] [damage=N]
+#                           it's worn (armor, accessories): in the inventory window's
+#                           Equipment slot head|chest|legs|feet|hands|back|amulet|ring.
+#                           defense softens every blow on the player (the gear's total:
+#                           50 halves a blow, 100 takes two thirds off; never all of it),
+#                           scaled by a forged piece's quality; health adds to the max;
+#                           damage adds that many percent to the damage dealt
+#   wear <piece> [main=<paint>] [trim=<paint>] [accent=<paint>] [length=x]
+#                           how it shows on the figure (head .. back): a piece from
+#                           data/characters.txt's outfit vocabulary, painted the same way,
+#                           replacing the class's own piece for that slot (helmet, hood,
+#                           cap, padded, tunic, pants, boots, gloves, cloak...). Without
+#                           it (rings, amulets) nothing shows
 #   teaches <technique>     it's a book: RMB with it in hand reads it (it's used up) and
 #                           teaches a forging technique or trick for good
 #                           (data/forging.txt); master smiths in towns sell them
@@ -62,20 +75,20 @@
 # when a pickable prop gives them (stick, stone, flower, mushroom) and otherwise their
 # icon, extruded into a thin slab lying flat.
 
-# quality <level> <name> [damage=x] [power=x] [value=x] [color=<palette color>]
-#     What a quality does. Weapons and tools forged at the anvil (data/forging.txt) come
-#     out at a quality from -1 to 4; everything else is always 0 (Common). The name goes
-#     before the item's ("Fine Iron Sword"; Common's doesn't show), the color frames the
-#     icon and marks it with a pip, and the numbers multiply a weapon's damage, a tool's
-#     power and what anything of that quality is worth (shops' prices). Stacks only merge
-#     with the same quality. Levels not listed keep these values.
+# quality <level> <name> [damage=x] [power=x] [value=x] [defense=x] [color=<palette color>]
+#     What a quality does. Weapons, tools and armor forged at the anvil (data/forging.txt)
+#     come out at a quality from -1 to 4; everything else is always 0 (Common). The name
+#     goes before the item's ("Fine Iron Sword"; Common's doesn't show), the color frames
+#     the icon and marks it with a pip, and the numbers multiply a weapon's damage, a tool's
+#     power, armor's defense and what anything of that quality is worth (shops' prices).
+#     Stacks only merge with the same quality. Levels not listed keep these values.
 
-quality -1 Flawed     damage=0.85 power=0.85 value=0.5 color=Slate
-quality 0  Common     damage=1    power=1    value=1   color=Stone
-quality 1  Fine       damage=1.08 power=1.08 value=1.5 color=Forest
-quality 2  Superior   damage=1.16 power=1.16 value=2.5 color=Denim
-quality 3  Masterwork damage=1.28 power=1.28 value=5   color=Violet
-quality 4  Legendary  damage=1.4  power=1.4  value=10  color=Ochre
+quality -1 Flawed     damage=0.85 power=0.85 value=0.5 defense=0.85 color=Slate
+quality 0  Common     damage=1    power=1    value=1   defense=1    color=Stone
+quality 1  Fine       damage=1.08 power=1.08 value=1.5 defense=1.08 color=Forest
+quality 2  Superior   damage=1.16 power=1.16 value=2.5 defense=1.16 color=Denim
+quality 3  Masterwork damage=1.28 power=1.28 value=5   defense=1.28 color=Violet
+quality 4  Legendary  damage=1.4  power=1.4  value=10  defense=1.4  color=Ochre
 
 # --- shared icon colors -----------------------------------------------------------
 color k Black
@@ -1902,3 +1915,617 @@ item book_moonlit_quench
   desc Moonsteel only takes its temper under the moon.
   icon_from book_folding
   recolor D=Rose c=Pink L=PinkLight Y=Denim y=SkyLight
+
+# --- armor and accessories (game/equipment; recipes in data/recipes.txt) ----------------
+# Worn in the inventory window's Equipment slots: `equip <slot>` says where and what it
+# gives, `wear` how it shows on the figure (a piece from data/characters.txt's vocabulary,
+# replacing the class's own for that slot). Defense softens every blow: 50 defense halves
+# it, and it never reaches nothing. Cloth and leather come from wool and hides at the
+# workbench (Tailoring); metal armor from ingots at the anvil (Smithing, forgeable like
+# blades: the quality scales the defense). Each metal reuses one icon per piece with its
+# colors (the swords' recolors).
+
+item cloth
+  name Wool Cloth
+  category material
+  stack 64
+  desc Wool spun and woven into a sturdy bolt.
+  icon
+    ................
+    ................
+    ................
+    ..wwwwwwwwwwww..
+    ..waaaaaaaaaad..
+    ..wwwwwwwwwwww..
+    ..waaaaaaaaaad..
+    ..wwwwwwwwwwww..
+    ..waaaaaaaaaad..
+    ..ddddddddddda..
+    ...RRRR.........
+    ................
+    ................
+    ................
+    ................
+    ................
+
+item leather
+  name Leather
+  category material
+  stack 64
+  desc A hide tanned soft and tough.
+  icon_from hide
+  recolor d=Umber b=Bark u=Dirt
+
+# Wool: a little warmth and a little defense.
+item wool_cap
+  name Wool Cap
+  category armor
+  tier 1
+  equip head defense=1
+  wear cap main=cloth_cream trim=Rose accent=Rose
+  desc A snug cap with a bobble. Better than nothing.
+  icon
+    ................
+    ................
+    .......PP.......
+    .......PP.......
+    ......wwww......
+    ....wwwwaaaa....
+    ...wwwwwwaaaa...
+    ...wwwwwwwaaa...
+    ..RRRRRRRRRRRR..
+    ..CCCCCCCCCCCC..
+    ................
+    ................
+    ................
+    ................
+    ................
+    ................
+
+item wool_tunic
+  name Wool Tunic
+  category armor
+  tier 1
+  equip chest defense=2
+  wear tunic main=cloth_cream trim=Sky accent=Rose
+  desc Thick, warm and belted.
+  icon
+    ................
+    ................
+    ...wwwa..awww...
+    ..wwwwwSSwwwwa..
+    .wwwwwwwwwwwwaa.
+    .wwwwwwwwwwwwaa.
+    .aa.wwwwwwwa.da.
+    ....wwwwwwwa....
+    ....wwwwwwwa....
+    ....RRRRRRRR....
+    ....wwwwwwwa....
+    ....wwwwwwaa....
+    ....SSSSSSSS....
+    ................
+    ................
+    ................
+
+item wool_trousers
+  name Wool Trousers
+  category armor
+  tier 1
+  equip legs defense=1
+  wear pants main=cloth_denim
+  desc Sturdy blue trousers.
+  icon_from copper_greaves
+  recolor w=Blue t=Denim T=Violet x=Violet u=Umber O=Ochre
+
+item wool_cloak
+  name Wool Cloak
+  category armor
+  tier 1
+  equip back defense=1
+  wear cloak main=cloth_sky trim=Blue accent=Yellow
+  desc A long sky-blue cloak with a brass clasp.
+  icon
+    ................
+    ................
+    .....SSSSSS.....
+    ....SYsssssS....
+    ....ssssssss....
+    ...ssssssssSS...
+    ...sssssssssS...
+    ..ssssssssssSS..
+    ..sssssssssssS..
+    .ssssssssssssSS.
+    .sssssssssssssS.
+    .BBBBBBBBBBBBBB.
+    ................
+    ................
+    ................
+    ................
+
+# Leather: the tanner's goods, made at the workbench.
+item leather_hood
+  name Leather Hood
+  category armor
+  tier 1
+  equip head defense=2
+  wear hood main=leather trim=leather_dark
+  desc A deep hood that keeps the rain and the knocks off.
+  icon
+    ................
+    .......dd.......
+    .....ddbbd......
+    ....dbbbbbd.....
+    ...dbbbbbbbd....
+    ..dbbbkkkkbbd...
+    ..dbbkkkkkkbd...
+    ..dbbkkkkkkbd...
+    ..dbbkkkkkkbd...
+    ..dbbbkkkkbbbd..
+    .dbbbbbbbbbbbbd.
+    .uuuuuuuuuuuuuu.
+    ................
+    ................
+    ................
+    ................
+
+item leather_jerkin
+  name Leather Jerkin
+  category armor
+  tier 1
+  equip chest defense=4
+  wear padded main=leather trim=leather_dark accent=leather_dark
+  desc Boiled leather over a padded coat.
+  icon_from wool_tunic
+  recolor w=Dirt a=Bark d=Umber S=Umber R=Ochre
+
+item leather_pants
+  name Leather Pants
+  category armor
+  tier 1
+  equip legs defense=2
+  wear pants main=leather_dark
+  desc Dark, supple and hard to tear.
+  icon_from copper_greaves
+  recolor w=Bark t=Umber T=Umber x=Black u=Black O=Ochre
+
+item leather_boots
+  name Leather Boots
+  category armor
+  tier 1
+  equip feet defense=2
+  wear boots main=leather trim=Umber
+  desc Good boots. Every road is kinder in them.
+  icon_from copper_boots
+  recolor w=Dirt t=Bark T=Umber x=Umber u=Umber
+
+item leather_gloves
+  name Leather Gloves
+  category armor
+  tier 1
+  equip hands defense=1
+  wear gloves main=leather trim=Umber
+  desc For a sure grip on a hot handle.
+  icon_from copper_gauntlets
+  recolor w=Dirt t=Bark T=Umber x=Umber
+
+item fur_cloak
+  name Fur Cloak
+  category armor
+  tier 1
+  equip back defense=2
+  wear cloak main=fur_fawn trim=leather accent=Cream
+  desc A hide cloak lined with wool. Warm as a hearth.
+  icon_from wool_cloak
+  recolor s=Dirt S=Bark B=Cream Y=Ochre
+
+# Metal armor, by tier: helmet, cuirass (mail with plate shoulders), greaves, boots and
+# gauntlets. Copper (tier 2), iron (3), silver (4), gold (5), moonsteel (6).
+item copper_helmet
+  name Copper Helmet
+  category armor
+  tier 2
+  equip head defense=4
+  wear helmet main=metal_copper trim=metal_copper accent=Rose
+  desc A round helm with a nose guard.
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+  icon
+    ................
+    ................
+    ......wwtt......
+    ....wwttttTT....
+    ...wtttttttTT...
+    ..wttttttttTTx..
+    ..wtttttttTTTx..
+    ..xxxxxxxxxxxx..
+    ..tTx..tT..tTx..
+    ..tTx..tT..tTx..
+    ..tTx..tT..tTx..
+    ..tTx..Tx..tTx..
+    ...x........x...
+    ................
+    ................
+    ................
+
+item copper_cuirass
+  name Copper Cuirass
+  category armor
+  tier 2
+  equip chest defense=7
+  wear padded main=mail_copper trim=leather accent=metal_copper
+  desc Copper rings over a padded coat, plates at the shoulders.
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+  icon
+    ................
+    ................
+    ..TTx......xTT..
+    .TtwTx....xTwtT.
+    .TtwwTttttTwwtT.
+    .xTwttttttttwTx.
+    ..xxwttwwttTxx..
+    ....wttwwttT....
+    ....wttwwttT....
+    ....tttttttT....
+    ....uuuOOuuu....
+    ....tTTTTTTx....
+    .....xxxxxx.....
+    ................
+    ................
+    ................
+
+item copper_greaves
+  name Copper Greaves
+  category armor
+  tier 2
+  equip legs defense=4
+  wear pants main=mail_copper
+  desc Ringed leggings that ring when you run.
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+  icon
+    ................
+    ................
+    ....uuuOOuuu....
+    ....wttttttT....
+    ....wtttttTT....
+    ....wtT..wtT....
+    ....wtT..wtT....
+    ....xxx..xxx....
+    ....wtT..wtT....
+    ....wtT..wtT....
+    ....wtT..wtT....
+    ...wttT..wttT...
+    ...xxxx..xxxx...
+    ................
+    ................
+    ................
+
+item copper_boots
+  name Copper Boots
+  category armor
+  tier 2
+  equip feet defense=3
+  wear boots main=metal_copper trim=leather_dark
+  desc Plated boots. Mind your toes no longer.
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+  icon
+    ................
+    ................
+    .....uuuuu......
+    .....wtttT......
+    .....wtttT......
+    .....xxxxx......
+    .....wtttT......
+    .....wtttT......
+    .....wttttTT....
+    .....wtttttTT...
+    ....wwttttttTT..
+    ....xxxxxxxxxx..
+    ................
+    ................
+    ................
+    ................
+
+item copper_gauntlets
+  name Copper Gauntlets
+  category armor
+  tier 2
+  equip hands defense=2
+  wear gloves main=metal_copper trim=leather
+  desc Jointed plates over leather gloves.
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+  icon
+    ................
+    ................
+    .....w.w.w......
+    .....wtwtwt.....
+    .....wtwtwT.....
+    .....wttttT.....
+    ...wtwttttT.....
+    ...wtttttTT.....
+    ....wttttTx.....
+    .....xxxxx......
+    .....wtttT......
+    ....wttttTx.....
+    ....xxxxxxx.....
+    ................
+    ................
+    ................
+
+item iron_helmet
+  name Iron Helmet
+  category armor
+  tier 3
+  equip head defense=6
+  wear helmet main=metal_iron trim=metal_iron accent=Sky
+  desc Blue-grey and solid. Knocks just bounce.
+  icon_from copper_helmet
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item iron_cuirass
+  name Iron Cuirass
+  category armor
+  tier 3
+  equip chest defense=11
+  wear padded main=mail_iron trim=leather accent=metal_iron
+  desc Iron mail and iron plates: proper armor.
+  icon_from copper_cuirass
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item iron_greaves
+  name Iron Greaves
+  category armor
+  tier 3
+  equip legs defense=6
+  wear pants main=mail_iron
+  desc Iron leggings, heavy and sure.
+  icon_from copper_greaves
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item iron_boots
+  name Iron Boots
+  category armor
+  tier 3
+  equip feet defense=5
+  wear boots main=metal_iron trim=leather_dark
+  desc Every step a little thud.
+  icon_from copper_boots
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item iron_gauntlets
+  name Iron Gauntlets
+  category armor
+  tier 3
+  equip hands defense=4
+  wear gloves main=metal_iron trim=leather
+  desc Iron fingers that still bend.
+  icon_from copper_gauntlets
+  recolor w=SkyLight t=Sky T=Blue x=Denim
+
+item silver_helmet
+  name Silver Helmet
+  category armor
+  tier 4
+  equip head defense=9
+  wear helmet main=metal_silver trim=metal_silver accent=Mint
+  desc Bright as a mirror, light as a cap.
+  icon_from copper_helmet
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item silver_cuirass
+  name Silver Cuirass
+  category armor
+  tier 4
+  equip chest defense=16
+  wear padded main=mail_silver trim=leather accent=metal_silver
+  desc Fine silver mail that hardly weighs a thing.
+  icon_from copper_cuirass
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item silver_greaves
+  name Silver Greaves
+  category armor
+  tier 4
+  equip legs defense=9
+  wear pants main=mail_silver
+  desc Silver rings, close and quiet.
+  icon_from copper_greaves
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item silver_boots
+  name Silver Boots
+  category armor
+  tier 4
+  equip feet defense=7
+  wear boots main=metal_silver trim=leather_dark
+  desc They shine even in the mud.
+  icon_from copper_boots
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item silver_gauntlets
+  name Silver Gauntlets
+  category armor
+  tier 4
+  equip hands defense=5
+  wear gloves main=metal_silver trim=leather
+  desc Light silver plates on soft leather.
+  icon_from copper_gauntlets
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone
+
+item gold_helmet
+  name Gold Helmet
+  category armor
+  tier 5
+  equip head defense=12
+  wear helmet main=metal_gold trim=metal_gold accent=Rose
+  desc Gleaming, crested and impossible to miss.
+  icon_from copper_helmet
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item gold_cuirass
+  name Gold Cuirass
+  category armor
+  tier 5
+  equip chest defense=22
+  wear padded main=mail_gold trim=leather accent=metal_gold
+  desc Gold mail fit for a champion, and as heavy.
+  icon_from copper_cuirass
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item gold_greaves
+  name Gold Greaves
+  category armor
+  tier 5
+  equip legs defense=12
+  wear pants main=mail_gold
+  desc Golden rings from hip to ankle.
+  icon_from copper_greaves
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item gold_boots
+  name Gold Boots
+  category armor
+  tier 5
+  equip feet defense=9
+  wear boots main=metal_gold trim=leather_dark
+  desc Every step a little fanfare.
+  icon_from copper_boots
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item gold_gauntlets
+  name Gold Gauntlets
+  category armor
+  tier 5
+  equip hands defense=7
+  wear gloves main=metal_gold trim=leather
+  desc Golden hands. Try not to touch anything shiny.
+  icon_from copper_gauntlets
+  recolor w=Butter t=Yellow T=Ochre x=Umber
+
+item moonsteel_helmet
+  name Moonsteel Helmet
+  category armor
+  tier 6
+  equip head defense=17
+  wear helmet main=metal_moon trim=metal_moon accent=LavenderLight
+  desc Pale and cool, and harder than it has any right to be.
+  icon_from copper_helmet
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_cuirass
+  name Moonsteel Cuirass
+  category armor
+  tier 6
+  equip chest defense=30
+  wear padded main=mail_moon trim=leather_dark accent=metal_moon
+  desc Moonsteel mail. Blows glance off like light off water.
+  icon_from copper_cuirass
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_greaves
+  name Moonsteel Greaves
+  category armor
+  tier 6
+  equip legs defense=17
+  wear pants main=mail_moon
+  desc Lavender rings that barely make a sound.
+  icon_from copper_greaves
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_boots
+  name Moonsteel Boots
+  category armor
+  tier 6
+  equip feet defense=12
+  wear boots main=metal_moon trim=leather_dark
+  desc Light as moonlight on a path.
+  icon_from copper_boots
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+item moonsteel_gauntlets
+  name Moonsteel Gauntlets
+  category armor
+  tier 6
+  equip hands defense=9
+  wear gloves main=metal_moon trim=leather_dark
+  desc Cold to put on, and then you forget them.
+  icon_from copper_gauntlets
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet
+
+# Accessories: small bonuses, not shown on the figure.
+item bone_charm
+  name Bone Charm
+  category armor
+  equip amulet health=10
+  desc A carved bone on a cord. You feel a little sturdier.
+  icon
+    ................
+    ..u.........u...
+    ...u.......u....
+    ...u.......u....
+    ....u.....u.....
+    .....u...u......
+    ......uuu.......
+    ......wwa.......
+    .....wwwaa......
+    .....wwwaa......
+    ......waa.......
+    .......a........
+    ................
+    ................
+    ................
+    ................
+
+item fang_necklace
+  name Fang Necklace
+  category armor
+  equip amulet damage=4
+  desc Wolf fangs on a thong. Fierce company.
+  icon_from bone_charm
+  recolor u=Bark w=Cream a=StoneLight
+
+item gold_amulet
+  name Gold Amulet
+  category armor
+  equip amulet defense=3 health=25
+  desc A heavy gold disc, warm against the chest.
+  icon_from bone_charm
+  recolor u=Ochre w=Butter a=Yellow
+
+item copper_ring
+  name Copper Ring
+  category armor
+  equip ring defense=2
+  desc A plain copper band with a green stone.
+  recolor w=PeachLight t=Peach T=Clay x=Umber
+  icon
+    ................
+    ................
+    .......mM.......
+    ......mMMM......
+    ......wttT......
+    .....wtxxtT.....
+    ....wtx..xTT....
+    ....tx....xT....
+    ....tx....xT....
+    ....tTx..xTT....
+    .....tTTTTT.....
+    ......xxxx......
+    ................
+    ................
+    ................
+    ................
+
+item silver_ring
+  name Silver Ring
+  category armor
+  equip ring defense=2 damage=5
+  desc A silver ring with a sky stone. Your blows land truer.
+  icon_from copper_ring
+  recolor w=Cream t=SkyLight T=StoneLight x=Stone m=SkyLight M=Sky
+
+item moonstone_ring
+  name Moonstone Ring
+  category armor
+  equip ring health=10 damage=8
+  desc A moonstone in moonsteel. It hums when you fight.
+  icon_from copper_ring
+  recolor w=Cream t=LavenderLight T=Lavender x=Violet m=Cream M=Lavender

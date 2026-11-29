@@ -171,7 +171,7 @@ ForgeScore scoreForge(const ForgeDb& db, const ForgeClass& cls, std::string_view
 // --- the session ----------------------------------------------------------------------------------
 
 ForgeSession::ForgeSession(const ForgeDb& db, ForgeSetup setup) : db_(&db), setup_(std::move(setup)) {
-    if (const ForgeClass* c = db.forClass(setup_.weapon)) cls_ = *c;
+    if (const ForgeClass* c = setup_.armor ? db.forArmor(*setup_.armor) : db.forClass(setup_.weapon)) cls_ = *c;
     piece_ = billetFor(cls_);
 }
 

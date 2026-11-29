@@ -102,16 +102,14 @@ void drawStats(engine::UiBatch& batch, const ui::Canvas& canvas, engine::UiRect 
         batch.text(stats.x + u, stats.y, std::string(slotHint(*hoveredEmpty)), s, ui::rgba(Pal::Slate));
         return;
     }
-    const std::string main = statsText(total);
-    const float w = batch.text(stats.x + u, stats.y, main, s, ui::rgba(total.defense > 0.0f ? Pal::Umber : Pal::Slate));
+    batch.text(stats.x + u, stats.y, statsText(total), s, ui::rgba(total.defense > 0.0f ? Pal::Umber : Pal::Slate));
+    // The bonuses at the right of the panel's title row.
     std::string bonus;
-    if (total.health > 0.0f) bonus += "+" + whole(total.health) + " hp";
-    if (total.damage > 0.0f) bonus += (bonus.empty() ? "" : "  ") + std::string("+") + whole(total.damage * 100.0f) + "% dmg";
+    if (total.health > 0.0f) bonus += "+" + whole(total.health) + " health";
+    if (total.damage > 0.0f) bonus += (bonus.empty() ? "" : "  ") + std::string("+") + whole(total.damage * 100.0f) + "% damage";
     if (bonus.empty()) return;
-    const float bw = batch.textWidth(bonus, s);
-    if (stats.x + u + w + u * 6 + bw <= stats.right()) {
-        batch.text(stats.right() - bw - u, stats.y, bonus, s, ui::rgba(Pal::Forest));
-    }
+    const float titleY = stats.y - u * static_cast<float>(ui::kSlot + 3 + ui::kTitle + 1);
+    batch.text(stats.right() - batch.textWidth(bonus, s) - u, titleY, bonus, s, ui::rgba(Pal::Forest));
 }
 
 }  // namespace rpg::equipui
