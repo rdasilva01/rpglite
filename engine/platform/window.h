@@ -28,6 +28,8 @@ public:
     void handleEvent(const SDL_Event& event);
     void swapBuffers();
     void setTitle(const char* title);
+    // Hides the cursor and keeps reporting mouse motion at the screen edges (mouse look).
+    void setRelativeMouseMode(bool enabled);
 
     // Drawable size in pixels. On high-DPI screens this can differ from the requested size.
     int pixelWidth() const { return pixelWidth_; }

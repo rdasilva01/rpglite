@@ -37,14 +37,18 @@ ctest --test-dir build --output-on-failure                # run all tests
 - Run CMake from PowerShell, not Git Bash. Under Git Bash, MSYS2's `cc.exe` fails CMake's compiler check.
 - Check visual changes with `--screenshot` (save to the scratchpad) and read the PNG back. Debug builds also log GL driver errors through the debug callback.
 - Game keys:
-  - Tab cycles the views: Scene / Materials / Patterns.
+  - Tab cycles the views: World / Showcase / Materials / Patterns.
   - F5 reloads `shaders/` and `data/materials.txt` without a rebuild.
   - F2 toggles linear vs gamma lighting.
-  - Space pauses the scene orbit.
   - Esc quits.
-- Command-line options: `--view scene|materials|patterns` picks the starting view, and `--gamma-lighting` starts in gamma mode.
-- In the gallery views, the window title shows the recipe of the tile under the mouse.
-- Add `--no-vsync` to measure raw frame times. The window title shows the average and worst frame time.
+  - World view: hold the right mouse button to look, WASD to fly, Space/Ctrl for up/down, Shift for fast.
+  - Showcase view: Space pauses the orbit.
+- Command-line options:
+  - `--view world|showcase|materials|patterns` picks the starting view.
+  - `--seed N` sets the world seed (default 1337).
+  - `--gamma-lighting` starts in gamma mode.
+- In the gallery views, the window title shows the recipe of the tile under the mouse. In the World view it shows the position and chunk stats.
+- Add `--no-vsync` to measure raw frame times. The window title shows the average and worst frame time, and the exit log line shows the average.
 - For performance checks, use a separate `build-release` dir configured with `-DCMAKE_BUILD_TYPE=Release`. Debug-build frame times are not meaningful.
 - Executables are linked fully static (`-static`) and need only Windows system DLLs.
 
@@ -56,9 +60,11 @@ ctest --test-dir build --output-on-failure                # run all tests
   - `core`: logging, file reading and the fixed timestep
   - `platform`: SDL3 window, input, time and screenshots
   - `gfx`: GL loader, shaders, meshes, texture arrays and colors
-  - `math`: vec/mat (header-only), hashing and tileable noise. Add quaternions only when needed.
+  - `math`: vec/mat/frustum (header-only), hashing and noise (tileable or not). Add quaternions only when needed.
   - `proc`: patterns, texture recipes and baking, and the materials-file parser
 - `game/` holds the RPG: world generation, the player, the camera controller and later all gameplay systems.
+  - It builds as the `game` static library, so tests can link it. `game/main.cpp` is the only file outside the library.
+  - Terrain and world code live in `game/world/`.
 - Dependencies point one way only: `game` → `engine`. If game code needs something generic, add it to the engine in a generic form.
 - Only `engine/platform` and `engine/app` include SDL headers. Engine headers forward-declare SDL types, and game code never sees SDL. Keys use `engine::Key`, whose values are USB HID codes and therefore equal SDL scancodes.
 - The game implements `engine::App` (`init` / `tick` / `render` / `shutdown`). `engine::run` owns the window, input and main loop.
@@ -75,18 +81,28 @@ ctest --test-dir build --output-on-failure                # run all tests
 - Never name variables `near` or `far`; windows.h defines them as macros.
 
 ### Meshes and shaders
-- Geometry is built on the CPU in `MeshData` (no GL calls, so it's unit-testable) and uploaded with `Mesh::upload`.
-- `LitVertex` attribute locations are 0 = position, 1 = normal, 2 = color, and shaders must use those `layout(location)`s.
-- Faces don't share vertices, which gives the flat-shaded look. Counter-clockwise faces are fronts, and back faces are culled.
-- Combine static objects into one `MeshData` so they draw in one call.
-- Shaders live in `shaders/` and are read at runtime from the source tree (`RPGLITE_ASSET_DIR`). GLSL 330 has no includes, so shared helpers are duplicated.
+- `Mesh` uploads any vertex format described by a `VertexLayout`.
+- Objects and props:
+  - Built on the CPU in `MeshData` with `LitVertex` (no GL calls, so it's unit-testable).
+  - Attribute locations are 0 position, 1 normal, 2 color, 3 uv, 4 layer.
+  - Faces don't share vertices, which gives the flat-shaded look. Counter-clockwise faces are fronts, and back faces are culled.
+  - Combine static objects into one `MeshData` so they draw in one call.
+- Terrain:
+  - Uses its own 16-byte `TerrainVertex` (position + layer), with vertices shared across the grid.
+  - `terrain.frag` computes the flat face normal from `dFdx`/`dFdy` of the world position, and uses box mapping for UVs.
+  - Each triangle takes its material from its last vertex (`flat` qualifier, GL provoking vertex), so material borders are triangle-shaped.
+- Shaders live in `shaders/` and are read at runtime from the source tree (`RPGLITE_ASSET_DIR`).
+- `loadShaderSource` supports `#include "file"`, relative to the including file. Shared lighting and fog live in `shaders/common/lighting.glsl`.
 - `Shader::build` / `loadFiles` keep the old program if the new one fails, so hot reload can't break the game. Look up uniform locations again after a reload.
+- `game/lighting.*` holds the lighting values (`defaultLighting`) and sets the shared lighting uniforms on any shader that includes `lighting.glsl`.
 
 ### Color pipeline
 - Every color input (vertex colors, light colors, clear color) is an sRGB palette value.
 - `lit.frag` converts inputs to linear, lights in linear space, and writes sRGB itself into a plain (non-sRGB) framebuffer. Don't enable `GL_FRAMEBUFFER_SRGB`.
 - Linear is the default because it keeps shaded faces pastel. Gamma mode (F2) exists for comparison.
 - Ambient light is a light, cool sky/lavender blend. Warm or saturated ambient multiplied by pastel albedo turns shadows muddy brown.
+- The sun is fairly low (raking) and stronger than the ambient light (0.8 vs 0.4). This is what makes low-poly facets visible; with a softer sun the terrain looks smooth.
+- Textures are stored mipmapped: nearest when magnified (crisp pixels), trilinear when minified (no shimmer in the distance).
 
 ### Procedural textures (no image assets)
 - The repo contains no texture image files.
@@ -117,8 +133,22 @@ ctest --test-dir build --output-on-failure                # run all tests
 - Meeting this rule is what lets chunks regenerate the same way after being unloaded, and lets tests check exact outputs.
 
 ### World
-- The world is split into fixed-size chunks around the player, loaded and unloaded as the player moves.
-- Generation stays separate from GPU upload. Chunks are generated as CPU-side mesh data first, then uploaded. This keeps the option of moving generation onto worker threads later.
+- `terrainHeight(seed, x, z)` (`game/world/terrain.cpp`) is the single source of ground height. It layers:
+  - continent noise (seas vs land, where mountains go)
+  - hills
+  - ridged mountains
+  - small bumps
+  Use it for anything that needs the ground height, such as camera clamping and, later, player physics and object placement.
+- Chunks are 16 × 16 quads of 4 m (64 m), and sea level is y = 0.
+- `generateChunk` is pure, CPU-only and makes no GL calls. It picks a material per vertex by height and slope (sand, rock, snow, dirt, grass), and adds a flat water quad if the chunk dips below sea level.
+- Neighboring chunks must match exactly at their edges. `terrain_test.cpp` checks this, and also that every triangle faces up (a downward one would be culled).
+- `World` streams chunks within `viewRadius` (6 chunks, 384 m) of a focus point:
+  - It loads the nearest missing chunks first, within a per-frame time budget.
+  - It frees chunks past radius + 1.
+  - It frustum-culls chunks by their bounding boxes.
+  - Fog reaches full strength just before the view edge, which hides chunks popping in.
+- Changing material layers (F5) calls `World::reset`, which regenerates every chunk.
+- Terrain textures repeat every 2 m (16 px/m) and should use only pixel-sized detail. Large shapes inside a tile form a visible grid at a distance.
 
 ### Main loop
 - Simulation runs on a fixed timestep (60 Hz, `engine/core/fixed_timestep`, integer nanoseconds). A frame may run zero or several ticks. `render(alpha)` blends between the last two simulation states.

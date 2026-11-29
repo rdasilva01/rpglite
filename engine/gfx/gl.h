@@ -84,6 +84,7 @@ using GLDEBUGPROC = void(RPGLITE_GLAPI*)(GLenum source, GLenum type, GLuint id, 
     X(void, BindTexture, (GLenum target, GLuint texture))                                               \
     X(void, ActiveTexture, (GLenum texture))                                                            \
     X(void, TexParameteri, (GLenum target, GLenum pname, GLint param))                                  \
+    X(void, GenerateMipmap, (GLenum target))                                                            \
     X(void, TexImage3D, (GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, \
                          GLsizei depth, GLint border, GLenum format, GLenum type, const void* pixels))
 
@@ -124,6 +125,8 @@ inline constexpr GLenum DEPTH_TEST       = 0x0B71;
 inline constexpr GLenum UNPACK_ALIGNMENT = 0x0CF5;
 inline constexpr GLenum PACK_ALIGNMENT   = 0x0D05;
 inline constexpr GLenum NEAREST          = 0x2600;
+inline constexpr GLenum LINEAR           = 0x2601;
+inline constexpr GLenum LINEAR_MIPMAP_LINEAR = 0x2703;
 inline constexpr GLenum TEXTURE_MAG_FILTER = 0x2800;
 inline constexpr GLenum TEXTURE_MIN_FILTER = 0x2801;
 inline constexpr GLenum TEXTURE_WRAP_S   = 0x2802;

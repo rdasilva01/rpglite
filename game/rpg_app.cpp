@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "engine/core/log.h"
 #include "engine/gfx/gl.h"
+#include "engine/math/frustum.h"
 #include "engine/math/mat4.h"
 #include "engine/math/scalar.h"
 #include "engine/platform/input.h"
@@ -18,19 +20,39 @@ using engine::Mat4;
 using engine::Vec3;
 
 constexpr float kOrbitRadiansPerSecond = 0.15f;
+constexpr std::uint64_t kChunkBudgetNs = 4'000'000;  // terrain generation per frame
+constexpr float kTerrainTileSize = 2.0f;               // world units per texture repeat (16 px/m)
 constexpr const char* kMaterialsPath = RPGLITE_ASSET_DIR "/data/materials.txt";
+#define RPGLITE_SHADER(name) RPGLITE_ASSET_DIR "/shaders/" name
 
 const char* viewName(View view) {
     switch (view) {
-        case View::Scene: return "Scene";
+        case View::World: return "World";
+        case View::Showcase: return "Showcase";
         case View::Materials: return "Materials";
         case View::Patterns: return "Patterns";
     }
     return "";
 }
 
+View nextView(View view) {
+    switch (view) {
+        case View::World: return View::Showcase;
+        case View::Showcase: return View::Materials;
+        case View::Materials: return View::Patterns;
+        case View::Patterns: return View::World;
+    }
+    return View::World;
+}
+
 Vec3 paletteVec(Pal entry) {
     return engine::toVec3(color(entry));
+}
+
+void clearTo(Pal entry) {
+    const Vec3 c = paletteVec(entry);
+    gl::ClearColor(c.x, c.y, c.z, 1.0f);
+    gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
 }
 
 }  // namespace
@@ -39,31 +61,32 @@ bool RpgApp::init(engine::AppContext&) {
     if (!loadShaders() || !loadMaterials()) {
         return false;
     }
-    buildScene();
-    engine::logInfo("Tab: next view | F5: reload shaders + materials | F2: lighting | Space: pause orbit");
+    buildShowcase();
+    world_.reset(seed_, terrainLayers());
+
+    camera_.position = {0.0f, std::max(terrainHeight(seed_, 0.0f, 0.0f), kSeaLevel) + 12.0f, 0.0f};
+    camera_.pitch = -0.2f;
+    prevCamera_ = camera_;
+    world_.preload(camera_.position);
+
+    engine::logInfo("world seed %u | Tab: next view | F5: reload shaders + materials | F2: lighting", seed_);
     return true;
 }
 
 bool RpgApp::loadShaders() {
-    const bool litOk = litShader_.loadFiles(RPGLITE_ASSET_DIR "/shaders/lit.vert", RPGLITE_ASSET_DIR "/shaders/lit.frag");
-    const bool unlitOk =
-        unlitShader_.loadFiles(RPGLITE_ASSET_DIR "/shaders/unlit.vert", RPGLITE_ASSET_DIR "/shaders/unlit.frag");
-    if (!litShader_.valid() || !unlitShader_.valid()) {
+    bool ok = litShader_.loadFiles(RPGLITE_SHADER("lit.vert"), RPGLITE_SHADER("lit.frag"));
+    ok = unlitShader_.loadFiles(RPGLITE_SHADER("unlit.vert"), RPGLITE_SHADER("unlit.frag")) && ok;
+    ok = terrainShader_.loadFiles(RPGLITE_SHADER("terrain.vert"), RPGLITE_SHADER("terrain.frag")) && ok;
+    if (!litShader_.valid() || !unlitShader_.valid() || !terrainShader_.valid()) {
         return false;
     }
-    lit_.viewProj = litShader_.uniform("uViewProj");
-    lit_.model = litShader_.uniform("uModel");
-    lit_.textures = litShader_.uniform("uTextures");
-    lit_.linearLighting = litShader_.uniform("uLinearLighting");
-    lit_.sunDir = litShader_.uniform("uSunDir");
-    lit_.sunColor = litShader_.uniform("uSunColor");
-    lit_.sunIntensity = litShader_.uniform("uSunIntensity");
-    lit_.skyColor = litShader_.uniform("uSkyColor");
-    lit_.groundColor = litShader_.uniform("uGroundColor");
-    lit_.ambientIntensity = litShader_.uniform("uAmbientIntensity");
-    unlit_.viewProj = unlitShader_.uniform("uViewProj");
-    unlit_.textures = unlitShader_.uniform("uTextures");
-    return litOk && unlitOk;
+    lit_ = {litShader_.uniform("uViewProj"), litShader_.uniform("uModel"), litShader_.uniform("uTextures")};
+    unlit_ = {unlitShader_.uniform("uViewProj"), unlitShader_.uniform("uTextures")};
+    terrain_ = {terrainShader_.uniform("uViewProj"), terrainShader_.uniform("uTextures"),
+                terrainShader_.uniform("uTileSize")};
+    litLighting_.lookup(litShader_);
+    terrainLighting_.lookup(terrainShader_);
+    return ok;
 }
 
 bool RpgApp::loadMaterials() {
@@ -74,8 +97,27 @@ bool RpgApp::loadMaterials() {
     return true;
 }
 
+TerrainLayers RpgApp::terrainLayers() const {
+    TerrainLayers layers;
+    layers.grass = materials_.layerOf("grass");
+    layers.dirt = materials_.layerOf("dirt");
+    layers.sand = materials_.layerOf("sand");
+    layers.rock = materials_.layerOf("rock");
+    layers.snow = materials_.layerOf("snow");
+    layers.water = materials_.layerOf("water");
+    return layers;
+}
+
+// Material layers can move on reload, so everything that stores them is rebuilt.
+void RpgApp::rebuildAfterMaterialsChange() {
+    galleryDirty_ = true;
+    buildShowcase();
+    world_.reset(seed_, terrainLayers());
+    world_.preload(camera_.position);
+}
+
 // Every material on a cube, in a ring around a small cobble platform.
-void RpgApp::buildScene() {
+void RpgApp::buildShowcase() {
     const auto surfaceFor = [&](const char* name, Pal fallback) {
         const int layer = materials_.layerOf(name);
         return layer >= 0 ? engine::texturedSurface(layer) : engine::flatSurface(engine::toRgba8(color(fallback)));
@@ -94,7 +136,7 @@ void RpgApp::buildScene() {
         const Vec3 center{radius * std::cos(angle), 0.5f, radius * std::sin(angle)};
         mesh.addBox(center, {0.5f, 0.5f, 0.5f}, engine::texturedSurface(static_cast<int>(i)));
     }
-    scene_.upload(mesh);
+    showcase_.upload(mesh);
 }
 
 void RpgApp::tick(engine::AppContext& ctx) {
@@ -110,20 +152,33 @@ void RpgApp::tick(engine::AppContext& ctx) {
         engine::logInfo("lighting: %s", linearLighting_ ? "linear" : "sRGB/gamma");
     }
     if (input.pressed(engine::Key::Tab)) {
-        view_ = view_ == View::Scene ? View::Materials : view_ == View::Materials ? View::Patterns : View::Scene;
-    }
-    if (input.pressed(engine::Key::Space)) {
-        orbitPaused_ = !orbitPaused_;
+        view_ = nextView(view_);
     }
 
+    prevCamera_ = camera_;
     prevOrbitAngle_ = orbitAngle_;
-    if (!orbitPaused_) {
-        orbitAngle_ += kOrbitRadiansPerSecond * static_cast<float>(ctx.tickSeconds);
+    if (view_ == View::World) {
+        tickWorld(ctx);
+    } else if (view_ == View::Showcase) {
+        if (input.pressed(engine::Key::Space)) orbitPaused_ = !orbitPaused_;
+        if (!orbitPaused_) orbitAngle_ += kOrbitRadiansPerSecond * static_cast<float>(ctx.tickSeconds);
+        if (orbitAngle_ > engine::kTwoPi) {  // wrap both so the blend stays continuous
+            orbitAngle_ -= engine::kTwoPi;
+            prevOrbitAngle_ -= engine::kTwoPi;
+        }
     }
-    if (orbitAngle_ > engine::kTwoPi) {  // wrap both so the blend stays continuous
-        orbitAngle_ -= engine::kTwoPi;
-        prevOrbitAngle_ -= engine::kTwoPi;
+
+    const bool wantCapture = view_ == View::World && input.mouseDown(engine::MouseButton::Right);
+    if (wantCapture != mouseCaptured_) {
+        ctx.window.setRelativeMouseMode(wantCapture);
+        mouseCaptured_ = wantCapture;
     }
+}
+
+void RpgApp::tickWorld(engine::AppContext& ctx) {
+    const std::uint32_t seed = seed_;
+    camera_.tick(ctx.input, static_cast<float>(ctx.tickSeconds),
+                 [seed](float x, float z) { return std::max(terrainHeight(seed, x, z), kSeaLevel); });
 }
 
 void RpgApp::render(engine::AppContext& ctx, float alpha) {
@@ -132,34 +187,68 @@ void RpgApp::render(engine::AppContext& ctx, float alpha) {
         const bool shadersOk = loadShaders();
         const bool materialsOk = materials_.load(kMaterialsPath);
         if (materialsOk) {
-            galleryDirty_ = true;
-            buildScene();
+            rebuildAfterMaterialsChange();
         }
         engine::logInfo("reload: shaders %s, materials %s", shadersOk ? "ok" : "FAILED", materialsOk ? "ok" : "FAILED");
     }
 
-    if (view_ == View::Scene) {
-        renderScene(ctx, alpha);
-    } else {
-        renderGallery(ctx);
+    switch (view_) {
+        case View::World: renderWorld(ctx, alpha); break;
+        case View::Showcase: renderShowcase(ctx, alpha); break;
+        case View::Materials:
+        case View::Patterns: renderGallery(ctx); break;
     }
 }
 
-void RpgApp::renderScene(engine::AppContext& ctx, float alpha) {
-    ctx.status = "Scene  (Tab: next view, Space: pause orbit)";
+float RpgApp::aspect(const engine::AppContext& ctx) const {
+    const int width = ctx.window.pixelWidth();
+    const int height = ctx.window.pixelHeight();
+    return height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+}
 
-    const Vec3 sky = paletteVec(Pal::Sky);
-    gl::ClearColor(sky.x, sky.y, sky.z, 1.0f);
-    gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
+    const FlyCamera camera = FlyCamera::blend(prevCamera_, camera_, alpha);
+    world_.update(camera.position, kChunkBudgetNs);
+
+    clearTo(Pal::Sky);
     gl::Enable(gl::DEPTH_TEST);
     gl::Enable(gl::CULL_FACE);
 
-    const int width = ctx.window.pixelWidth();
-    const int height = ctx.window.pixelHeight();
-    const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+    const float viewDistance = world_.viewDistance();
+    const Mat4 viewProj =
+        engine::perspective(engine::radians(60.0f), aspect(ctx), 0.1f, viewDistance + kChunkSize) * camera.view();
+
+    LightingSettings lighting = defaultLighting(linearLighting_);
+    lighting.fogStart = viewDistance * 0.6f;
+    lighting.fogEnd = viewDistance * 0.95f;  // fully fogged before chunks pop in
+
+    terrainShader_.bind();
+    materials_.textures().bind(0);
+    engine::setUniform(terrain_.textures, 0);
+    engine::setUniform(terrain_.viewProj, viewProj);
+    engine::setUniform(terrain_.tileSize, kTerrainTileSize);
+    terrainLighting_.apply(lighting, camera.position);
+    world_.draw(engine::Frustum::fromViewProj(viewProj));
+
+    char status[200];
+    std::snprintf(status, sizeof(status),
+                  "World  pos %.0f %.0f %.0f  |  chunks %d drawn / %d loaded, %.2f ms each  |  "
+                  "RMB look, WASD, Space/Ctrl, Shift",
+                  static_cast<double>(camera.position.x), static_cast<double>(camera.position.y),
+                  static_cast<double>(camera.position.z), world_.drawnChunks(),
+                  static_cast<int>(world_.loadedChunks()), world_.averageGenerateMs());
+    ctx.status = status;
+}
+
+void RpgApp::renderShowcase(engine::AppContext& ctx, float alpha) {
+    ctx.status = "Showcase  (Tab: next view, Space: pause orbit)";
+    clearTo(Pal::Sky);
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Enable(gl::CULL_FACE);
+
     const float orbit = engine::lerp(prevOrbitAngle_, orbitAngle_, alpha);
     const Vec3 eye{9.0f * std::cos(orbit), 4.5f, 9.0f * std::sin(orbit)};
-    const Mat4 viewProj = engine::perspective(engine::radians(55.0f), aspect, 0.1f, 500.0f) *
+    const Mat4 viewProj = engine::perspective(engine::radians(55.0f), aspect(ctx), 0.1f, 500.0f) *
                           engine::lookAt(eye, {0.0f, 0.4f, 0.0f}, {0.0f, 1.0f, 0.0f});
 
     litShader_.bind();
@@ -167,15 +256,8 @@ void RpgApp::renderScene(engine::AppContext& ctx, float alpha) {
     engine::setUniform(lit_.textures, 0);
     engine::setUniform(lit_.viewProj, viewProj);
     engine::setUniform(lit_.model, Mat4{});
-    engine::setUniform(lit_.linearLighting, linearLighting_ ? 1 : 0);
-    engine::setUniform(lit_.sunDir, engine::normalize(Vec3{0.45f, 0.85f, 0.3f}));
-    engine::setUniform(lit_.sunColor, paletteVec(Pal::Cream));
-    engine::setUniform(lit_.sunIntensity, 0.6f);
-    // Cool, light ambient keeps shadows pastel (lavender-ish) instead of muddy brown.
-    engine::setUniform(lit_.skyColor, paletteVec(Pal::SkyLight));
-    engine::setUniform(lit_.groundColor, paletteVec(Pal::LavenderLight));
-    engine::setUniform(lit_.ambientIntensity, 0.55f);
-    scene_.draw();
+    litLighting_.apply(defaultLighting(linearLighting_), eye);
+    showcase_.draw();
 }
 
 void RpgApp::renderGallery(engine::AppContext& ctx) {
@@ -194,9 +276,7 @@ void RpgApp::renderGallery(engine::AppContext& ctx) {
     const std::string* label = gallery_.labelAt(ctx.input.mouseX() * density, ctx.input.mouseY() * density);
     ctx.status = label ? *label : std::string(viewName(view_)) + "  (Tab: next view, hover a tile for its recipe)";
 
-    const Vec3 background = paletteVec(Pal::Cream);
-    gl::ClearColor(background.x, background.y, background.z, 1.0f);
-    gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+    clearTo(Pal::Cream);
     gl::Disable(gl::DEPTH_TEST);
     gl::Disable(gl::CULL_FACE);
 

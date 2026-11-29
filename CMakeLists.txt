@@ -65,15 +65,23 @@ target_link_libraries(engine PUBLIC SDL3::SDL3-static)
 rpglite_target_defaults(engine)
 
 # --- Game ---------------------------------------------------------------------
-add_executable(rpglite
+# All game code except main() is a library, so tests can link it.
+add_library(game STATIC
   game/gallery.cpp
-  game/main.cpp
+  game/lighting.cpp
   game/materials.cpp
   game/rpg_app.cpp
+  game/world/fly_camera.cpp
+  game/world/terrain.cpp
+  game/world/world.cpp
 )
-target_link_libraries(rpglite PRIVATE engine)
+target_link_libraries(game PUBLIC engine)
 # Shaders and data/ are read from the source tree at runtime, so edits show up with F5 and no rebuild.
-target_compile_definitions(rpglite PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
+target_compile_definitions(game PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
+rpglite_target_defaults(game)
+
+add_executable(rpglite game/main.cpp)
+target_link_libraries(rpglite PRIVATE game)
 rpglite_target_defaults(rpglite)
 
 # --- Tests --------------------------------------------------------------------
@@ -93,13 +101,15 @@ if(RPGLITE_BUILD_TESTS)
     tests/test_main.cpp
     tests/core/fixed_timestep_test.cpp
     tests/gfx/mesh_data_test.cpp
+    tests/math/frustum_test.cpp
     tests/math/math_test.cpp
     tests/math/noise_test.cpp
     tests/proc/material_library_test.cpp
     tests/proc/pattern_test.cpp
     tests/proc/texture_recipe_test.cpp
+    tests/world/terrain_test.cpp
   )
-  target_link_libraries(rpglite_tests PRIVATE engine doctest::doctest)
+  target_link_libraries(rpglite_tests PRIVATE game doctest::doctest)
   rpglite_target_defaults(rpglite_tests)
   add_test(NAME rpglite_tests COMMAND rpglite_tests)
 endif()

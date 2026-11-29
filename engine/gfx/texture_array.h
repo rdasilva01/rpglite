@@ -6,7 +6,7 @@
 namespace engine {
 
 // A GL_TEXTURE_2D_ARRAY of square, same-size tiles: one layer per baked texture.
-// Uses nearest filtering (crisp pixels) and repeat wrapping.
+// Nearest filtering when magnified (crisp pixels), mipmapped when minified, repeat wrapping.
 class TextureArray {
 public:
     TextureArray() = default;

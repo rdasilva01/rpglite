@@ -120,4 +120,8 @@ void Window::setTitle(const char* title) {
     SDL_SetWindowTitle(window_, title);
 }
 
+void Window::setRelativeMouseMode(bool enabled) {
+    SDL_SetWindowRelativeMouseMode(window_, enabled);
+}
+
 }  // namespace engine

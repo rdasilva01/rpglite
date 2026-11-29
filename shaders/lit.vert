@@ -12,13 +12,16 @@ uniform mat4 uModel;
 out vec3 vNormal;
 out vec3 vColor;
 out vec2 vUv;
+out vec3 vWorldPos;
 flat out float vLayer;
 
 void main() {
+    vec4 world = uModel * vec4(aPosition, 1.0);
     // mat3(uModel) is a valid normal matrix only while models use rotation and uniform scale.
     vNormal = mat3(uModel) * aNormal;
     vColor = aColor.rgb;
     vUv = aUv;
+    vWorldPos = world.xyz;
     vLayer = aLayer;
-    gl_Position = uViewProj * (uModel * vec4(aPosition, 1.0));
+    gl_Position = uViewProj * world;
 }

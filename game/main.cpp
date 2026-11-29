@@ -25,16 +25,20 @@ int main(int argc, char** argv) {
             options.linearLighting = false;
         } else if (std::strcmp(arg, "--view") == 0 && hasValue) {
             const char* view = argv[++i];
-            if (std::strcmp(view, "scene") == 0) {
-                options.view = rpg::View::Scene;
+            if (std::strcmp(view, "world") == 0) {
+                options.view = rpg::View::World;
+            } else if (std::strcmp(view, "showcase") == 0) {
+                options.view = rpg::View::Showcase;
             } else if (std::strcmp(view, "materials") == 0) {
                 options.view = rpg::View::Materials;
             } else if (std::strcmp(view, "patterns") == 0) {
                 options.view = rpg::View::Patterns;
             } else {
-                engine::logError("unknown view '%s' (scene, materials, patterns)", view);
+                engine::logError("unknown view '%s' (world, showcase, materials, patterns)", view);
                 return 2;
             }
+        } else if (std::strcmp(arg, "--seed") == 0 && hasValue) {
+            options.seed = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         } else {
             engine::logError("unknown argument: %s", arg);
             return 2;

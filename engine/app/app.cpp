@@ -85,6 +85,7 @@ int run(const AppConfig& config, App& app) {
     TitleBar titleBar;
     std::uint64_t frameIndex = 0;
     std::uint64_t lastNs = nowNs();
+    const std::uint64_t startNs = lastNs;
     stats.windowStartNs = lastNs;
 
     while (!ctx.quitRequested) {
@@ -129,8 +130,10 @@ int run(const AppConfig& config, App& app) {
     }
 
     app.shutdown(ctx);
-    logInfo("exit after %llu frames, %llu ticks", static_cast<unsigned long long>(frameIndex),
-            static_cast<unsigned long long>(timestep.totalTicks()));
+    const double runMs = static_cast<double>(nowNs() - startNs) * 1e-6;
+    logInfo("exit after %llu frames, %llu ticks, %.2f ms per frame on average",
+            static_cast<unsigned long long>(frameIndex), static_cast<unsigned long long>(timestep.totalTicks()),
+            frameIndex ? runMs / static_cast<double>(frameIndex) : 0.0);
     return 0;
 }
 

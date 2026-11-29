@@ -54,17 +54,20 @@ palette snow     Cream      StoneLight SkyLight    Stone
 palette ore      Stone      Slate     StoneLight   Black   Yellow   Butter
 
 # --- ground -------------------------------------------------------------------
+# Terrain repeats these tiles thousands of times, so they use only pixel-sized detail
+# (speckles, short strokes). Blobs or other large shapes inside a tile turn into a
+# visible grid at a distance.
 material grass grass
   fill 0
-  noise scale=4 | v<0.35:1 v>0.7:2
-  strokes count=48 len=3 | ink:2
-  strokes count=24 len=2 seed=7 | ink:1
+  strokes count=40 len=2 | ink:1
+  strokes count=30 len=2 seed=3 | ink:2
+  speckle density=0.03 seed=5 | ink:1
 
 material dirt dirt
   fill 0
-  noise scale=4 octaves=2 | v<0.4:1 v>0.75:2
-  speckle density=0.05 | ink:1
-  dots spacing=16 radius=1.5 jitter=1 | ink:3
+  speckle density=0.14 | ink:1
+  speckle density=0.06 seed=2 | ink:2
+  speckle density=0.015 seed=3 | ink:3
 
 material sand sand
   fill 0
@@ -73,13 +76,20 @@ material sand sand
 
 material snow snow
   fill 0
-  noise scale=4 | v<0.3:1 v>0.75:2
-  speckle density=0.03 | ink:2
+  speckle density=0.06 | ink:1
+  speckle density=0.04 seed=2 | ink:2
+
+material rock stone
+  fill 0
+  speckle density=0.12 | ink:1
+  strokes count=12 len=3 dir=/ | ink:1
+  speckle density=0.04 seed=4 | ink:2
+  speckle density=0.01 seed=6 | ink:3
 
 material water water
   fill 0
-  noise scale=2 | v<0.35:1
-  waves length=16 spacing=8 amp=1 | ink:3
+  speckle density=0.05 | ink:1
+  waves length=32 spacing=16 amp=1 | ink:2
 
 material cobble stone
   fill 0

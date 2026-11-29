@@ -1,6 +1,7 @@
 #include "engine/gfx/shader.h"
 
 #include <optional>
+#include <sstream>
 #include <utility>
 
 #include "engine/core/file.h"
@@ -88,9 +89,50 @@ bool Shader::build(const char* vertexSource, const char* fragmentSource, const c
     return true;
 }
 
+std::optional<std::string> loadShaderSource(const std::string& path, int depth) {
+    if (depth > 8) {
+        logError("%s: #include nested too deeply", path.c_str());
+        return std::nullopt;
+    }
+    const std::optional<std::string> text = readTextFile(path);
+    if (!text) {
+        return std::nullopt;
+    }
+    const std::string directory = path.substr(0, path.find_last_of("/\\") + 1);
+
+    std::string out;
+    out.reserve(text->size());
+    std::istringstream lines(*text);
+    std::string line;
+    int lineNumber = 0;
+    while (std::getline(lines, line)) {
+        ++lineNumber;
+        const std::size_t start = line.find_first_not_of(" \t");
+        if (start == std::string::npos || line.compare(start, 9, "#include ") != 0) {
+            out += line;
+            out += '\n';
+            continue;
+        }
+        const std::size_t open = line.find('"', start);
+        const std::size_t close = open == std::string::npos ? std::string::npos : line.find('"', open + 1);
+        if (close == std::string::npos) {
+            logError("%s:%d: expected #include \"file\"", path.c_str(), lineNumber);
+            return std::nullopt;
+        }
+        const std::optional<std::string> included =
+            loadShaderSource(directory + line.substr(open + 1, close - open - 1), depth + 1);
+        if (!included) {
+            return std::nullopt;
+        }
+        // Errors inside the include report its own line numbers; the parent's resume after.
+        out += "#line 1\n" + *included + "#line " + std::to_string(lineNumber + 1) + "\n";
+    }
+    return out;
+}
+
 bool Shader::loadFiles(const std::string& vertexPath, const std::string& fragmentPath) {
-    const std::optional<std::string> vs = readTextFile(vertexPath);
-    const std::optional<std::string> fs = readTextFile(fragmentPath);
+    const std::optional<std::string> vs = loadShaderSource(vertexPath);
+    const std::optional<std::string> fs = loadShaderSource(fragmentPath);
     if (!vs || !fs) {
         return false;
     }

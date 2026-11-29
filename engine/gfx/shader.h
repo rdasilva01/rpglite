@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include "engine/gfx/gl.h"
@@ -35,6 +36,10 @@ private:
 
     GLuint program_ = 0;
 };
+
+// Reads a shader file, replacing each `#include "file"` line (path relative to the
+// including file) with that file's contents. GLSL 330 has no includes of its own.
+std::optional<std::string> loadShaderSource(const std::string& path, int depth = 0);
 
 inline void setUniform(GLint location, int v) { gl::Uniform1i(location, v); }
 inline void setUniform(GLint location, float v) { gl::Uniform1f(location, v); }

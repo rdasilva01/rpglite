@@ -14,7 +14,10 @@ void TextureArray::upload(int size, int layers, const Rgba8* pixels) {
     gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
     gl::TexImage3D(gl::TEXTURE_2D_ARRAY, 0, static_cast<GLint>(gl::RGBA8), size, size, layers, 0, gl::RGBA,
                    gl::UNSIGNED_BYTE, pixels);
-    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, static_cast<GLint>(gl::NEAREST));
+    // Crisp pixels up close (nearest when magnified); smooth mipmaps in the distance so
+    // far terrain doesn't shimmer.
+    gl::GenerateMipmap(gl::TEXTURE_2D_ARRAY);
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, static_cast<GLint>(gl::LINEAR_MIPMAP_LINEAR));
     gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAG_FILTER, static_cast<GLint>(gl::NEAREST));
     gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_S, static_cast<GLint>(gl::REPEAT));
     gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_T, static_cast<GLint>(gl::REPEAT));

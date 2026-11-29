@@ -10,7 +10,21 @@ const void* offsetPtr(std::size_t offset) {
     return reinterpret_cast<const void*>(offset);
 }
 
+constexpr VertexAttrib kLitVertexAttribs[] = {
+    {0, 3, gl::FLOAT, false, offsetof(LitVertex, position)},
+    {1, 3, gl::FLOAT, false, offsetof(LitVertex, normal)},
+    {2, 4, gl::UNSIGNED_BYTE, true, offsetof(LitVertex, color)},
+    {3, 2, gl::FLOAT, false, offsetof(LitVertex, uv)},
+    {4, 1, gl::FLOAT, false, offsetof(LitVertex, layer)},
+};
+
+const VertexLayout kLitVertexLayout{static_cast<GLsizei>(sizeof(LitVertex)), kLitVertexAttribs};
+
 }  // namespace
+
+const VertexLayout& litVertexLayout() {
+    return kLitVertexLayout;
+}
 
 Mesh::~Mesh() {
     destroy();
@@ -33,38 +47,34 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
     return *this;
 }
 
-void Mesh::upload(const MeshData& data) {
-    if (!vao_) {
-        gl::GenVertexArrays(1, &vao_);
-        gl::GenBuffers(1, &vbo_);
-        gl::GenBuffers(1, &ibo_);
-    }
+void Mesh::upload(const void* vertices, std::size_t vertexCount, const VertexLayout& layout,
+                  std::span<const std::uint32_t> indices) {
+    destroy();  // fresh VAO, so no attribute from an older layout stays enabled
+    gl::GenVertexArrays(1, &vao_);
+    gl::GenBuffers(1, &vbo_);
+    gl::GenBuffers(1, &ibo_);
     gl::BindVertexArray(vao_);
 
     gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
-    gl::BufferData(gl::ARRAY_BUFFER, static_cast<GLsizeiptr>(data.vertices.size() * sizeof(LitVertex)),
-                   data.vertices.data(), gl::STATIC_DRAW);
-
-    constexpr auto stride = static_cast<GLsizei>(sizeof(LitVertex));
-    gl::EnableVertexAttribArray(0);
-    gl::VertexAttribPointer(0, 3, gl::FLOAT, 0, stride, offsetPtr(offsetof(LitVertex, position)));
-    gl::EnableVertexAttribArray(1);
-    gl::VertexAttribPointer(1, 3, gl::FLOAT, 0, stride, offsetPtr(offsetof(LitVertex, normal)));
-    gl::EnableVertexAttribArray(2);
-    gl::VertexAttribPointer(2, 4, gl::UNSIGNED_BYTE, 1, stride, offsetPtr(offsetof(LitVertex, color)));
-    gl::EnableVertexAttribArray(3);
-    gl::VertexAttribPointer(3, 2, gl::FLOAT, 0, stride, offsetPtr(offsetof(LitVertex, uv)));
-    gl::EnableVertexAttribArray(4);
-    gl::VertexAttribPointer(4, 1, gl::FLOAT, 0, stride, offsetPtr(offsetof(LitVertex, layer)));
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<GLsizeiptr>(vertexCount * static_cast<std::size_t>(layout.stride)),
+                   vertices, gl::STATIC_DRAW);
+    for (const VertexAttrib& attrib : layout.attribs) {
+        gl::EnableVertexAttribArray(attrib.location);
+        gl::VertexAttribPointer(attrib.location, attrib.components, attrib.type, attrib.normalized ? 1 : 0,
+                                layout.stride, offsetPtr(attrib.offset));
+    }
 
     // The element buffer binding is stored in the VAO, so bind it while the VAO is bound.
     gl::BindBuffer(gl::ELEMENT_ARRAY_BUFFER, ibo_);
-    gl::BufferData(gl::ELEMENT_ARRAY_BUFFER,
-                   static_cast<GLsizeiptr>(data.indices.size() * sizeof(std::uint32_t)), data.indices.data(),
+    gl::BufferData(gl::ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size_bytes()), indices.data(),
                    gl::STATIC_DRAW);
 
     gl::BindVertexArray(0);
-    indexCount_ = static_cast<GLsizei>(data.indices.size());
+    indexCount_ = static_cast<GLsizei>(indices.size());
+}
+
+void Mesh::upload(const MeshData& data) {
+    upload(data.vertices.data(), data.vertices.size(), litVertexLayout(), data.indices);
 }
 
 void Mesh::draw() const {
