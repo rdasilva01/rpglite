@@ -68,6 +68,15 @@ void drawStackIcon(engine::UiBatch& batch, const Canvas& canvas, const Items& it
                    engine::UiRect slot);
 // Its count in the slot's bottom-right corner, when more than one (text pass).
 void drawStackCount(engine::UiBatch& batch, const Canvas& canvas, const ItemStack& stack, engine::UiRect slot);
+// A small gold coin (kCoinSize UI pixels square, inked), its top-left at (x, y): beside
+// prices and the wallet. Flat rects only, so it joins any draw.
+inline constexpr int kCoinSize = 7;
+void drawCoin(engine::UiBatch& batch, const Canvas& canvas, float x, float y);
+// A number followed by a coin, with the number's top-left at (x, y) (screen pixels, on the
+// UI grid). Returns the width. `outlined`: the text outlined in black, for over the world.
+float drawCoins(engine::UiBatch& batch, const Canvas& canvas, float x, float y, int coins, Pal color,
+                bool outlined = false);
+float coinsWidth(const engine::UiBatch& batch, const Canvas& canvas, int coins);
 // A key cap such as [E]: a small box with the key's letter (panel pass + text pass).
 engine::UiRect keyCapRect(const engine::UiBatch& batch, const Canvas& canvas, float x, float y, std::string_view key);
 void drawKeyCapFrame(engine::UiBatch& batch, const Canvas& canvas, engine::UiRect r);

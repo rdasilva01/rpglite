@@ -1,0 +1,225 @@
+# rpglite shops: who trades what, and for how much. Edit this file while the game runs and
+# press F5 to reload it (with the other data files).
+#
+# values craft=<x> labor=<coins> level=<coins>
+#     How an item without its own `value` (data/items.txt) is priced from its recipe:
+#     (the inputs' values x craft + labor + level x the skill level the recipe needs),
+#     shared among what one craft makes. So crafting pays: a crafted item is worth more
+#     than its inputs. Defaults: craft=1.3 labor=0.5 level=0.2.
+#
+# shop <id>
+#     Starts a shop kind. Keys follow, one per line:
+#   name <display name>      the trade window's title, after the trader's name
+#   goods <text>             what they sell, for dialogue ({goods} in data/dialogue.txt)
+#   runs <post> ...          who may run it (each trader gets one kind that fits their post,
+#                            picked by weight, the same in every game of a world):
+#                              stall[:<looks>]  a town market stall's vendor; the counter's
+#                                               look: 0 fruit, 1 vegetables, 2 bread and
+#                                               cheese, 3 pots and jugs (stall:0,1: either)
+#                              shop             a town shop's vendor
+#                              hall             the market hall's vendor
+#                              tavern           the innkeeper
+#                              village          one villager per village
+#                              farm             half of the other village farmers
+#                              hut[:<roles>]    a lone hut's owner (hermit, woodcutter, farmer)
+#   weight <n>               how likely, among the kinds a post fits (default 1)
+#   markup <x>               sells at value x this (default 1.25)
+#   pays <x>                 buys at value x this (default 0.5; less than the markup). A
+#                            cheap item sells in lots: 4 sticks for a coin
+#   purse hut=N village=N town=N
+#                            coins it can pay out a day (what the player pays it adds to
+#                            that); refilled every morning at 6:00
+#   tiers hut=N village=N town=N
+#                            the highest item tier it stocks there (default: any)
+#   sells <what> <n|min-max> [<chance>%] [hut] [village] [town]
+#                            stock, rolled every morning: <what> is an item, or every item
+#                            of category:<c>, weapon:<class> or tool:<kind> (within the
+#                            tier limit). Each is stocked with the chance (default 100%),
+#                            only where the line says (default: anywhere)
+#   buys <what> ...          what it buys: items, category:<c>, weapon:<class>, tool:<kind>
+#
+# Prices: buying one costs max(1, value x markup); n sold fetch value x pays x n, rounded
+# down. What the player sells, the trader sells on (at their price) until the morning.
+
+values craft=1.3 labor=0.5 level=0.2
+
+# --- town market stalls -----------------------------------------------------------------
+
+shop produce
+  name Greengrocer
+  goods fresh fruit, berries and mushrooms
+  runs stall:0,1 farm
+  markup 1.2
+  pays 0.5
+  purse hut=10 village=40 town=90
+  sells apple 4-10
+  sells berries 6-16
+  sells mushroom 3-8 70%
+  sells egg 2-6 50%
+  sells flower 2-5 40%
+  buys apple berries mushroom egg flower
+
+shop bakery
+  name Bakery
+  goods warm pies, baked apples and good things to eat
+  runs stall:2
+  markup 1.3
+  pays 0.5
+  purse town=100
+  sells baked_apple 3-6
+  sells berry_tart 1-3
+  sells fried_egg 2-4 70%
+  sells mushroom_skewer 2-4 60%
+  sells cooked_meat 1-3 50%
+  buys apple berries egg mushroom raw_meat category:food
+
+shop tanner
+  name Hides and Wool
+  goods hides, wool and feathers
+  runs stall:3 hall
+  markup 1.25
+  pays 0.55
+  purse town=150
+  sells hide 2-5
+  sells wool 3-8
+  sells feather 4-12
+  sells bone 2-5 50%
+  sells antler 1-2 30%
+  buys hide wool feather bone fang antler slime_gel
+
+shop builder
+  name Wood and Stone
+  goods logs, planks, stone and flint
+  runs stall:3
+  markup 1.25
+  pays 0.5
+  purse town=120
+  sells log 6-14
+  sells plank 8-20
+  sells stick 8-20
+  sells stone 10-24
+  sells flint 3-8
+  sells fiber 6-16
+  sells handle 2-6 60%
+  buys log plank stick stone flint fiber pine_cone handle
+
+shop fletcher
+  name Fletcher
+  goods arrows and bows
+  runs stall:3 shop
+  weight 0.6
+  markup 1.3
+  pays 0.55
+  purse town=160
+  tiers town=3
+  sells arrow 20-40
+  sells feather 4-10
+  sells weapon:bow 1 50%
+  buys arrow feather stick flint weapon:bow
+
+# --- town shops and the tavern ------------------------------------------------------------
+
+shop general
+  name General Goods
+  goods odds and ends of every kind
+  runs shop hall village
+  weight 1.2
+  markup 1.3
+  pays 0.4
+  purse hut=20 village=70 town=200
+  tiers village=1 town=2
+  sells apple 3-8
+  sells fiber 4-10
+  sells plank 4-10
+  sells handle 2-6
+  sells arrow 10-30
+  sells stone_axe 1 60%
+  sells stone_pickaxe 1 60%
+  sells wooden_sword 1 40%
+  sells dagger 1 40%
+  sells campfire 1 40%
+  sells workbench 1 30%
+  sells copper_ingot 2-4 40% town
+  sells copper_pickaxe 1 30% town
+  buys category:material category:food flower
+
+shop smith
+  name Smithy
+  goods tools, blades and ingots
+  runs shop
+  markup 1.3
+  pays 0.6
+  purse village=80 town=400
+  tiers village=2 town=4
+  sells copper_ingot 3-8
+  sells iron_ingot 2-6 80%
+  sells silver_ingot 1-3 40%
+  sells tool:pickaxe 1 60%
+  sells tool:axe 1 60%
+  sells weapon:sword 1 50%
+  sells weapon:dagger 1 40%
+  sells weapon:spear 1 40%
+  sells weapon:hammer 1 30%
+  sells anvil 1 20%
+  buys copper_ore iron_ore silver_ore gold_ore moonstone
+  buys copper_ingot iron_ingot silver_ingot gold_ingot moonsteel_ingot
+  buys weapon:sword weapon:dagger weapon:spear weapon:hammer tool:axe tool:pickaxe
+
+shop tavern
+  name Tavern
+  goods hot stew and hearty food
+  runs tavern
+  markup 1.3
+  pays 0.5
+  purse town=180
+  sells cooked_meat 3-6
+  sells baked_apple 2-5
+  sells mushroom_skewer 2-4
+  sells fried_egg 2-4
+  sells berry_tart 1-3 60%
+  sells hearty_stew 1-2 40%
+  buys raw_meat egg mushroom berries apple category:food
+
+# --- villages and huts --------------------------------------------------------------------
+
+shop farmstead
+  name Farm Goods
+  goods eggs, wool and fresh fruit
+  runs farm hut:farmer
+  markup 1.2
+  pays 0.5
+  purse hut=25 village=45
+  sells egg 3-8
+  sells wool 2-6
+  sells apple 3-8
+  sells raw_meat 1-3 50%
+  sells feather 2-6 50%
+  buys berries mushroom flower fiber hide
+
+shop herbalist
+  name Herbalist
+  goods mushrooms, berries and flowers
+  runs hut:hermit
+  markup 1.25
+  pays 0.55
+  purse hut=30
+  sells mushroom 3-8
+  sells berries 4-10
+  sells flower 2-6
+  sells fiber 4-8
+  sells mushroom_skewer 1-2 50%
+  buys flower mushroom berries slime_gel fang
+
+shop woodcutter
+  name Woodcutter
+  goods logs, planks and handles
+  runs hut:woodcutter
+  markup 1.25
+  pays 0.5
+  purse hut=30
+  sells log 4-10
+  sells plank 4-10
+  sells stick 6-14
+  sells handle 2-5
+  sells stone_axe 1 40%
+  buys log stick pine_cone hide raw_meat tool:axe

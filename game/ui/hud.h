@@ -41,6 +41,9 @@ public:
     // "+25 Woodcutting" with the skill's icon, in Violet. XP for the same skill in quick
     // succession adds up.
     void xpToast(std::string_view skill, std::string_view name, float xp, std::string icon);
+    // "+24 coins" (Forest) or "-38 coins" (Umber) with the coin's icon; changes in quick
+    // succession add up. The wallet beside the hotbar glints for a moment.
+    void coinToast(int delta);
 
     void tick(float dt, const PlayerInventory& inventory);
 
@@ -56,6 +59,7 @@ public:
         float holdProgress = 0.0f;     // 0..1 how long E has been held on a target with a hold action
         std::string hint{};            // a line over the hotbar about the item in hand (placing a station)
         Pal hintColor = Pal::Cream;
+        int coins = -1;                // the wallet, left of the hotbar (-1: hidden)
     };
     void draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& view) const;
 
@@ -84,6 +88,7 @@ private:
     bool manaInUse_ = false;
     float manaShown_ = 0.0f;
     float clock_ = 0.0f;  // seconds, for blinking
+    float coinGlint_ = 0.0f;   // 1 when the wallet changed, fading
     std::string handItem_;     // the item in the selected hotbar slot, to show its name when it changes
     int handSlot_ = -1;
     float handAge_ = 99.0f;

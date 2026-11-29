@@ -102,6 +102,10 @@ public:
             const std::optional<int> tier = words.size() == 2 ? engine::parseInt(words[1]) : std::nullopt;
             if (!tier || *tier < 0 || *tier > 99) return error("expected 'tier <0..99>'");
             current_->def.tier = *tier;
+        } else if (key == "value") {
+            const std::optional<float> value = words.size() == 2 ? engine::parseFloat(words[1]) : std::nullopt;
+            if (!value || *value <= 0.0f || *value > 1000000.0f) return error("expected 'value <coins, above 0>'");
+            current_->def.value = *value;
         } else if (key == "size") {
             const std::optional<float> size = words.size() == 2 ? engine::parseFloat(words[1]) : std::nullopt;
             if (!size || *size <= 0.0f || *size > 4.0f) return error("expected 'size <meters, up to 4>'");
@@ -131,8 +135,8 @@ public:
             parseRecolor(words);
         } else {
             error("unknown key '" + std::string(key) +
-                  "' (keys: item name category weapon stack damage speed reach tier tool look food places size desc "
-                  "icon icon_from recolor color outline)");
+                  "' (keys: item name category weapon stack damage speed reach tier tool look food places value size "
+                  "desc icon icon_from recolor color outline)");
         }
     }
 

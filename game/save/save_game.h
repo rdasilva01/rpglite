@@ -14,6 +14,7 @@
 #include "game/creatures/creatures.h"
 #include "game/items/inventory.h"
 #include "game/save/save_format.h"
+#include "game/trade/trade.h"
 #include "game/world/chests.h"
 #include "game/world/ground_items.h"
 #include "game/world/world.h"
@@ -73,6 +74,9 @@ struct SaveGame {
     std::vector<SavedChest> chests;
     std::vector<GroundItem> groundItems;
     std::vector<KillRecord> kills;  // creatures waiting to respawn, and kill counts (loot seeds)
+    // Trading: the wallet ([wallet]) and every trader's changes today ([vendors]: what the
+    // player bought and sold, and the coins that changed hands).
+    TradeState trade;
 };
 
 // One section of the file: its name, and how to write it and read one of its lines (false:

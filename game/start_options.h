@@ -65,6 +65,20 @@ struct RpgOptions {
     // --talk <role|stall|any>: start talking to the nearest villager of that role (the player
     // stands in front of them). Empty: don't.
     std::string talk;
+    // --trade <post|shop|any>: start trading with the nearest such trader: a post (stall,
+    // shop, hall, tavern, village, farm, hut), a shop kind from data/shops.txt (smith,
+    // general...) or anyone. The player stands in front of them, the trade window open (at
+    // night: in front of their stall or door, told they're closed). Empty: don't.
+    std::string trade;
+    // --coins N: the wallet holds N coins. -1: as it is.
+    int coins = -1;
+    // --buy / --sell <item>[:5|:all],...: clicks in the trade window open at start, in order
+    // (:5 and :all are shift-clicks: up to five, the whole stack). --hover <item> (or
+    // stock:<item>): the mouse rests on the player's slot with that item (or the stock's),
+    // showing its tooltip.
+    std::string buy;
+    std::string sell;
+    std::string hover;
     // --spawn-near-creature <species>: start a little way from the nearest group of that
     // species (data/creatures.txt), facing it, standing still so it doesn't notice yet.
     std::string spawnNearCreature;

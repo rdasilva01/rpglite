@@ -49,6 +49,7 @@
 #include "game/save/save_game.h"
 #include "game/skills/skills.h"
 #include "game/start_options.h"
+#include "game/trade/trading.h"
 #include "game/ui/floating_text.h"
 #include "game/ui/hud.h"
 #include "game/ui/inventory_screen.h"
@@ -139,6 +140,8 @@ public:
     // Crafting: recipes (data/recipes.txt), stations in the world, placing them, crafting.
     Workshop& workshop() { return workshop_; }
     const RecipeDb& recipes() const { return workshop_.recipes(); }
+    // Trading: shops (data/shops.txt), item values, the wallet, who trades, the open trade.
+    Trading& trading() { return trading_; }
     // Words floating up from a point in the world ("Needs Mining 12").
     FloatingTexts& floatingTexts() { return floating_; }
     // The settlement the player is in (null outside), as the welcome toast saw it.
@@ -147,7 +150,7 @@ public:
     // is open. Read gameplay mouse buttons (attacks) only then: the click that captures
     // the mouse again happens while this is false.
     bool playing() const { return cursorCaptured_ && !windowOpen(); }
-    // A window is open (inventory, chest, crafting, skills): the cursor is free, camera and player stop.
+    // A window is open (inventory, chest, crafting, trade, skills): the cursor is free, camera and player stop.
     bool windowOpen() const { return screen_.isOpen() || skillsScreen_.isOpen(); }
 
 private:
@@ -161,6 +164,7 @@ private:
     bool loadSkills();
     bool loadResources();
     bool loadRecipes();
+    bool loadShops();
     void buildPlayerModel();
     void rebuildAfterMaterialsChange();
     void buildShowcase();
@@ -207,6 +211,10 @@ private:
     void openSkills(engine::AppContext& ctx);
     void openChest(engine::AppContext& ctx, std::uint64_t id);
     void openCrafting(engine::AppContext& ctx, Station station, std::uint64_t stationId);
+    // E on a trader: their trade window (with a greeting), or why they're closed.
+    void openTrade(engine::AppContext& ctx, std::uint64_t villager);
+    TradeWorld tradeWorld();
+    void tickTrade(float dt);
     void closeWindow();
     void dropInFront(const ItemStack& stack);
     void syncCursor(engine::AppContext& ctx);
@@ -232,6 +240,9 @@ private:
     void spawnAtSettlement();
     void spawnAtSmithy();
     void talkAtStart();
+    void tradeAtStart(engine::AppContext& ctx);
+    void applyTradeOptions(engine::AppContext& ctx);
+    void standBefore(engine::Vec2 at, float yaw, float distance);
     void spawnNearCreature();
     void spawnNearOre();
     void spawnCrowd();
@@ -343,6 +354,10 @@ private:
     std::uint32_t meals_ = 0;          // seeds the crumbs
     std::uint64_t pendingChest_ = 0;   // a chest E was pressed on, opened after the interaction
     std::uint64_t pendingStation_ = 0; // a station E was used on, its crafting window opened after
+    std::uint64_t pendingTrade_ = 0;   // a trader E was used on, their trade window opened after
+    // Trading: the wallet, the shops, and the trade window's counter.
+    Trading trading_;
+    double tradeTickNs_ = 0.0;  // prompts, the open trade and coins, for the exit log
     std::optional<Interactable> holdTarget_;  // E went down on a target with a hold action
     float holdTime_ = 0.0f;
     bool cursorWanted_ = true;     // false after Esc released the mouse, until a click

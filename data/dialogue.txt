@@ -11,8 +11,14 @@
 #     lines in turn, starting at a place picked by who they are.
 #
 # Placeholders: {name} the speaker, {settlement} where they live, {kind} hut, village or
-# town, {role} their role's name, {goods} what a vendor's stall sells.
+# town, {role} their role's name, {goods} what a trader sells (their shop's `goods` in
+# data/shops.txt; a stall's wares for anyone else).
 # Keep lines short: the speech bubble wraps them over a few lines.
+#
+# Traders greet you with their role's next line as the trade window opens (it shows at the
+# top of the window). The trade_* roles are their reactions there, one picked per trade:
+# trade_buy (you bought), trade_sell (you sold), trade_short (you can't pay),
+# trade_broke (their purse is empty for the day), trade_refuse (they don't buy that).
 
 role any
   first Oh, hello there! I'm {name}.
@@ -46,9 +52,11 @@ role vendor
   first Welcome, welcome! {name}'s the name, and these are the finest {goods} in {settlement}!
   first Ah, a customer! I'm {name}. Have a look at my {goods}.
   line Fresh {goods}, best prices in town!
-  line I'd sell you some {goods}, but my scales are being fixed. Come back soon!
   line Business is good when the sun's out.
   line Everyone in {settlement} comes to me for {goods}. Everyone!
+  line Looking to sell? I pay fair coin for anything I can use.
+  line New stock every morning. Come early for the best {goods}!
+  line Made it yourself? Crafted goods fetch the best prices.
 
 role guard
   first Halt! ...Oh, just a traveler. I'm {name}, of the {settlement} watch.
@@ -77,3 +85,35 @@ role hermit
   line I came out here for the quiet. Mostly I got the quiet.
   line Mushrooms, berries, rainwater. What more does one need?
   line Don't tell the townsfolk where I live. They'd only want advice.
+
+# --- trade reactions (in the trade window) ---------------------------------------------
+
+role trade_buy
+  line A fine choice!
+  line Pleasure doing business.
+  line That one's a favorite in {settlement}.
+  line Take good care of it.
+  line Anything else catch your eye?
+  line Sold! Come back any time.
+
+role trade_sell
+  line Hm, decent work. I'll take it.
+  line I know just who'll want this.
+  line Fair price, fair trade.
+  line Bring me more of these any time.
+  line Nicely made. Your own work?
+
+role trade_short
+  line Ah... you're a little short, friend.
+  line No coin, no goods, I'm afraid.
+  line Come back when your purse is heavier.
+
+role trade_broke
+  line My purse is empty for today. Come back tomorrow!
+  line I can't pay for any more today, sorry.
+  line That's all the coin I have till morning.
+
+role trade_refuse
+  line I've no use for that, sorry.
+  line Try someone else for that one.
+  line Not my trade, I'm afraid. I deal in {goods}.

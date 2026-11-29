@@ -144,6 +144,7 @@ void RpgApp::captureGame(SaveGame& out) const {
     }
     for (const GatherDrop& d : gathering_.pendingDrops()) out.groundItems.push_back(fallingItem(d.item, d.count, d.position));
     out.kills = creatures_.killRecords();
+    out.trade = trading_.state(clock_.totalHours());
 }
 
 // Puts a save's state into the running game (at start, or over a game in progress: F9).
@@ -175,6 +176,7 @@ void RpgApp::restoreGame(const SaveGame& game) {
 
     inventory_ = game.inventory;
     playerSkills_.restore(game.skills);
+    trading_.restore(game.trade);
     if (game.player) {
         const SavedPlayer& p = *game.player;
         PlayerVitals vitals;

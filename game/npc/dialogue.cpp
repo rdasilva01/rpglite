@@ -72,6 +72,14 @@ std::string DialogueDb::line(std::string_view roleId, std::uint64_t villager, in
     return fillLine(index < ownCount ? own->lines[index] : any->lines[index - ownCount], vars);
 }
 
+std::string DialogueDb::pick(std::string_view roleId, std::uint32_t seed, const DialogueVars& vars) const {
+    const RoleLines* own = role(roleId);
+    if (!own) return {};
+    const std::vector<std::string>& from = own->lines.empty() ? own->first : own->lines;
+    if (from.empty()) return {};
+    return fillLine(from[engine::hash32(seed) % from.size()], vars);
+}
+
 std::string fillLine(std::string_view text, const DialogueVars& vars) {
     std::string out;
     out.reserve(text.size() + 16);

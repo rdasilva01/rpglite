@@ -33,6 +33,13 @@
 #   places <station>        it's a crafting station: with it in hand, LMB sets it down
 #                           in the world (workbench campfire furnace anvil; see
 #                           data/recipes.txt)
+#   value <coins>           what one is worth (decimals are fine: 0.5). Shops sell at
+#                           value x their markup and buy at value x their share
+#                           (data/shops.txt). Without it, an item's recipe sets it: the
+#                           inputs' values x about 1.3 plus a little per skill level the
+#                           recipe needs (shared among what one craft makes), so crafting
+#                           always pays. Raw materials, ores, food and creature drops need
+#                           one; an item with neither is worth nothing (shops won't buy it)
 #   size <meters>           how big it lies on the ground when shown as its icon
 #                           (default by category: weapon 0.8, tool 0.6, material 0.4,
 #                           food 0.32, misc 0.3)
@@ -89,6 +96,7 @@ item stick
   name Stick
   category material
   stack 64
+  value 0.5
   desc A sturdy stick. The start of many things.
   icon
     ................
@@ -112,6 +120,7 @@ item stone
   name Stone
   category material
   stack 64
+  value 0.5
   desc A smooth stone that fits the hand.
   icon
     ................
@@ -135,6 +144,7 @@ item flint
   name Flint
   category material
   stack 64
+  value 1
   desc A sharp-edged shard. Strike it, or bind it to a stick.
   icon
     ................
@@ -158,6 +168,7 @@ item fiber
   name Plant Fiber
   category material
   stack 64
+  value 0.5
   desc Tough grass, twisted into strands.
   icon
     ................
@@ -181,6 +192,7 @@ item log
   name Log
   category material
   stack 16
+  value 1
   size 0.6
   desc A length of trunk, heavy and dry.
   icon
@@ -205,6 +217,7 @@ item coin
   name Coin
   category misc
   stack 999
+  value 1
   size 0.2
   desc Shiny. Villagers will want these.
   icon
@@ -229,6 +242,7 @@ item pine_cone
   name Pine Cone
   category material
   stack 32
+  value 0.5
   size 0.3
   desc A pine's seeds, packed tight. Plant one, some day.
   icon
@@ -254,6 +268,7 @@ item copper_ore
   name Copper Ore
   category material
   stack 64
+  value 2
   desc A lump of rock shot through with copper.
   icon
     ................
@@ -277,6 +292,7 @@ item iron_ore
   name Iron Ore
   category material
   stack 64
+  value 4
   desc Heavy, blue-grey and stubborn. Iron waits inside.
   icon
     ................
@@ -300,6 +316,7 @@ item silver_ore
   name Silver Ore
   category material
   stack 64
+  value 8
   desc Cold, bright veins of silver.
   icon
     ................
@@ -323,6 +340,7 @@ item gold_ore
   name Gold Ore
   category material
   stack 64
+  value 14
   desc Warm yellow glints in the stone.
   icon
     ................
@@ -346,6 +364,7 @@ item moonstone
   name Moonstone
   category material
   stack 64
+  value 22
   desc A pale crystal from the high peaks. It hums at night.
   icon
     ................
@@ -432,6 +451,7 @@ item apple
   name Apple
   category food
   stack 32
+  value 2
   food heal=10
   desc Crisp and sweet. Restores a little health.
   icon
@@ -456,6 +476,7 @@ item berries
   name Berries
   category food
   stack 32
+  value 1
   food heal=6 stamina=10
   desc A handful of wild berries.
   icon
@@ -480,6 +501,7 @@ item mushroom
   name Mushroom
   category food
   stack 32
+  value 1
   food heal=5
   desc A spotted forest mushroom. Probably edible.
   icon
@@ -504,6 +526,7 @@ item flower
   name Flower
   category misc
   stack 32
+  value 1
   desc A meadow flower. Pretty, and not much else.
   icon
     ................
@@ -528,6 +551,7 @@ item wool
   name Wool
   category material
   stack 64
+  value 3
   desc Soft and warm, straight off a sheep.
   icon
     ................
@@ -551,6 +575,7 @@ item raw_meat
   name Raw Meat
   category food
   stack 32
+  value 3
   food heal=4
   desc Needs a fire before it's a meal.
   icon
@@ -575,6 +600,7 @@ item feather
   name Feather
   category material
   stack 64
+  value 1
   desc Light as anything. Arrows will want these.
   icon
     ................
@@ -598,6 +624,7 @@ item hide
   name Hide
   category material
   stack 32
+  value 5
   desc A tough pelt, ready for tanning.
   icon
     ................
@@ -621,6 +648,7 @@ item antler
   name Antler
   category material
   stack 16
+  value 6
   desc Hard and branching. Shed in the woods, or not.
   icon
     ................
@@ -644,6 +672,7 @@ item slime_gel
   name Slime Gel
   category material
   stack 64
+  value 2
   desc Wobbly, sticky and faintly cool.
   icon
     ................
@@ -667,6 +696,7 @@ item bone
   name Bone
   category material
   stack 64
+  value 2
   desc Clean and strong.
   icon
     ................
@@ -690,6 +720,7 @@ item fang
   name Fang
   category material
   stack 64
+  value 4
   desc Sharp. Keep the pointy end away from you.
   icon
     ................
@@ -713,6 +744,7 @@ item egg
   name Egg
   category food
   stack 16
+  value 2
   food heal=6 stamina=5
   desc Fresh from the coop.
   icon

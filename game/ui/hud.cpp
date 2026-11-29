@@ -98,7 +98,29 @@ void Hud::xpToast(std::string_view skill, std::string_view name, float xp, std::
     toasts_.back().value = xp;
 }
 
+void Hud::coinToast(int delta) {
+    if (delta == 0) return;
+    coinGlint_ = 1.0f;
+    const auto text = [](int total) {
+        const int n = total < 0 ? -total : total;
+        return (total < 0 ? "-" : "+") + std::to_string(n) + (n == 1 ? " coin" : " coins");
+    };
+    for (Toast& t : toasts_) {
+        if (t.item == "coins" && t.age < kToastMergeSeconds) {
+            t.count += delta;
+            t.text = text(t.count);
+            t.color = t.count < 0 ? Pal::Umber : Pal::Forest;
+            t.age = 0.0f;
+            return;
+        }
+    }
+    toast(text(delta), "coin", delta < 0 ? Pal::Umber : Pal::Forest);
+    toasts_.back().item = "coins";
+    toasts_.back().count = delta;
+}
+
 void Hud::tick(float dt, const PlayerInventory& inventory) {
+    coinGlint_ = std::max(0.0f, coinGlint_ - 2.0f * dt);
     for (Toast& t : toasts_) t.age += dt;
     std::erase_if(toasts_, [](const Toast& t) { return t.age >= kToastSeconds; });
 
@@ -203,6 +225,15 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             labels.push_back({std::round((static_cast<float>(canvas.pixelWidth) - w) / (2.0f * u)) * u,
                               canvas.px(static_cast<float>(hy - 26)), view.hint, rgba(view.hintColor), true});
         }
+        // The wallet, left of the hotbar: the count and a coin, glinting when it changes.
+        if (view.coins >= 0) {
+            const std::string count = std::to_string(view.coins);
+            const float coinX = canvas.px(static_cast<float>(hx - 4 - ui::kCoinSize));
+            const float y = canvas.px(static_cast<float>(ui::hotbarY(canvas) + 7));
+            ui::drawCoin(batch, canvas, coinX, y);
+            labels.push_back({coinX - u * 3 - batch.textWidth(count, s), y, count,
+                              rgba(coinGlint_ > 0.0f ? Pal::Yellow : Pal::Cream), true});
+        }
         for (int i = 0; i < ui::kHotbarSlots; ++i) {
             const ItemStack& stack = view.inventory.slots[i];
             if (stack.empty()) continue;
@@ -295,7 +326,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             "WASD move   Shift sprint   Space jump",
             "LMB attack   RMB guard / aim / skill / eat",
             "C or Alt dodge   Mouse look   Wheel zoom",
-            "E interact (hold: pick up)   Q drop   1-8 hotbar",
+            "E use, talk, trade (hold: pick up)   Q drop   1-8 hotbar",
             "Tab / I inventory and crafting   K skills",
             "Station in hand: LMB place, RMB turn   Esc release mouse",
             "F1 views   F2 lighting   F3 free camera",

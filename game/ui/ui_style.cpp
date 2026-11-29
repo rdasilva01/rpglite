@@ -58,6 +58,45 @@ void drawStackCount(engine::UiBatch& batch, const Canvas& canvas, const ItemStac
                        rgba(Pal::Cream), rgba(Pal::Black));
 }
 
+void drawCoin(engine::UiBatch& batch, const Canvas& canvas, float x, float y) {
+    // K ink, Y gold, O its shade, W the glint.
+    static constexpr const char* kRows[kCoinSize] = {
+        "..KKK..", ".KWYYK.", "KWYYYOK", "KYYYYOK", "KYYYOOK", ".KYOOK.", "..KKK..",
+    };
+    const float u = canvas.px(1.0f);
+    for (int row = 0; row < kCoinSize; ++row) {
+        const std::string_view line = kRows[row];
+        for (std::size_t start = 0; start < line.size();) {
+            std::size_t end = start + 1;
+            while (end < line.size() && line[end] == line[start]) ++end;
+            const char c = line[start];
+            if (c != '.') {
+                const Pal pal = c == 'K' ? Pal::Black : c == 'Y' ? Pal::Yellow : c == 'O' ? Pal::Ochre : Pal::Butter;
+                batch.rect({x + u * static_cast<float>(start), y + u * static_cast<float>(row),
+                            u * static_cast<float>(end - start), u},
+                           rgba(pal));
+            }
+            start = end;
+        }
+    }
+}
+
+float coinsWidth(const engine::UiBatch& batch, const Canvas& canvas, int coins) {
+    return batch.textWidth(std::to_string(coins), canvas.scale) + canvas.px(2.0f + kCoinSize);
+}
+
+float drawCoins(engine::UiBatch& batch, const Canvas& canvas, float x, float y, int coins, Pal color, bool outlined) {
+    const std::string text = std::to_string(coins);
+    const float w = batch.textWidth(text, canvas.scale);
+    if (outlined) {
+        batch.textOutlined(x, y, text, canvas.scale, rgba(color), rgba(Pal::Black));
+    } else {
+        batch.text(x, y, text, canvas.scale, rgba(color));
+    }
+    drawCoin(batch, canvas, x + w + canvas.px(2.0f), y);
+    return w + canvas.px(2.0f + kCoinSize);
+}
+
 engine::UiRect keyCapRect(const engine::UiBatch& batch, const Canvas& canvas, float x, float y, std::string_view key) {
     const float w = std::max(batch.textWidth(key, canvas.scale) + canvas.px(6.0f), canvas.px(11.0f));
     return {x, y, w, canvas.px(11.0f)};

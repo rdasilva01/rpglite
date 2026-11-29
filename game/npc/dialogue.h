@@ -33,6 +33,10 @@ public:
     // through the role's lines (mixed with the "any" lines) starting at a place picked by
     // the id. Placeholders are filled in from `vars`. Empty if there are no lines at all.
     std::string line(std::string_view role, std::uint64_t villager, int talk, const DialogueVars& vars) const;
+    // One of a role's lines (its "first" lines if it has no others), picked by `seed`, with
+    // the placeholders filled in: reactions such as "trade_buy" (data/dialogue.txt). Pure.
+    // Empty if the role has none.
+    std::string pick(std::string_view role, std::uint32_t seed, const DialogueVars& vars) const;
 
     const RoleLines* role(std::string_view id) const;
     bool empty() const { return roles_.empty(); }

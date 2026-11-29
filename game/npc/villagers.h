@@ -134,8 +134,13 @@ public:
     // "Talk to <name>" targets for the interaction system.
     void gather(engine::Vec3 center, float radius, std::vector<Interactable>& out) const;
     // The villager stops, turns to the player (in tick) and says its next line. Returns it
-    // (null if there is no such villager).
-    const std::string* talk(std::uint64_t id, const DialogueDb& dialogue, const CharacterDb& db);
+    // (null if there is no such villager). `goods` fills {goods} (empty: a stall's goods, or
+    // "fine wares"): what a trader sells.
+    const std::string* talk(std::uint64_t id, const DialogueDb& dialogue, const CharacterDb& db,
+                            std::string_view goods = {});
+    // Keeps a talking villager talking (facing the player) for at least `seconds` more:
+    // while the player trades with them.
+    void attend(std::uint64_t id, float seconds);
 
     const Villager* find(std::uint64_t id) const;
     const std::vector<std::unique_ptr<Villager>>& all() const { return villagers_; }

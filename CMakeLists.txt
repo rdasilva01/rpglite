@@ -135,6 +135,10 @@ add_library(game STATIC
   game/skills/level_up.cpp
   game/skills/skills.cpp
   game/start_options.cpp
+  game/trade/shops.cpp
+  game/trade/trade.cpp
+  game/trade/trading.cpp
+  game/trade/values.cpp
   game/ui/floating_text.cpp
   game/ui/crafting_panel.cpp
   game/ui/hud.cpp
@@ -202,6 +206,7 @@ if(RPGLITE_BUILD_TESTS)
     tests/proc/texture_recipe_test.cpp
     tests/save/save_test.cpp
     tests/skills/skills_test.cpp
+    tests/trade/trade_test.cpp
     tests/ui/font_test.cpp
     tests/ui/ui_batch_test.cpp
     tests/world/chests_test.cpp

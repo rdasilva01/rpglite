@@ -641,7 +641,8 @@ void Villagers::gather(Vec3 center, float radius, std::vector<Interactable>& out
     }
 }
 
-const std::string* Villagers::talk(std::uint64_t id, const DialogueDb& dialogue, const CharacterDb& db) {
+const std::string* Villagers::talk(std::uint64_t id, const DialogueDb& dialogue, const CharacterDb& db,
+                                   std::string_view trade) {
     for (const auto& ptr : villagers_) {
         Villager& v = *ptr;
         if (v.resident.id != id) continue;
@@ -650,7 +651,8 @@ const std::string* Villagers::talk(std::uint64_t id, const DialogueDb& dialogue,
         v.target = -1;
         const Settlement& s = *v.settlement;
         const OutfitDef* role = db.outfit(v.resident.role);
-        const std::string_view goods = v.resident.stall >= 0 && v.resident.stall < static_cast<int>(s.stalls.size())
+        const std::string_view goods = !trade.empty() ? trade
+                                       : v.resident.stall >= 0 && v.resident.stall < static_cast<int>(s.stalls.size())
                                            ? stallGoods(s.stalls[static_cast<std::size_t>(v.resident.stall)].variant)
                                            : std::string_view("fine wares");
         const DialogueVars vars{v.resident.name, s.name, settlementKindName(s.kind),
@@ -664,6 +666,16 @@ const std::string* Villagers::talk(std::uint64_t id, const DialogueDb& dialogue,
         return &v.line;
     }
     return nullptr;
+}
+
+void Villagers::attend(std::uint64_t id, float seconds) {
+    for (const auto& ptr : villagers_) {
+        Villager& v = *ptr;
+        if (v.resident.id != id || v.mode != Villager::Mode::Talk) continue;
+        v.timer = std::max(v.timer, seconds);
+        v.lineTime = std::max(v.lineTime, v.lineAge + seconds);
+        return;
+    }
 }
 
 const Villager* Villagers::find(std::uint64_t id) const {

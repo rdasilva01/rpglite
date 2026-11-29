@@ -160,6 +160,19 @@ SaveGame sampleGame() {
     g.groundItems.push_back(flying);
 
     g.kills = {{0x10, 270.5, 1}, {0x20, 0.0, 3}};
+
+    g.trade.coins = 4321;
+    VendorState mara;
+    mara.day = 2;
+    mara.coins = -38;
+    mara.bought = {{"copper_sword", 1}, {"apple", 12}};
+    mara.sold = {{"iron_ore", 7}, {"item_from_the_future", 1}};
+    g.trade.vendors[0xfedcba9876543210ull] = mara;
+    VendorState odo;
+    odo.day = -1;  // before the first dawn
+    odo.coins = 120;
+    odo.bought = {{"log", 3}};
+    g.trade.vendors[0x42] = odo;
     return g;
 }
 
@@ -262,6 +275,16 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
         CHECK(a.kills[i].id == b.kills[i].id);
         CHECK(a.kills[i].respawnSeconds == b.kills[i].respawnSeconds);
         CHECK(a.kills[i].kills == b.kills[i].kills);
+    }
+    CHECK(a.trade.coins == b.trade.coins);
+    REQUIRE(a.trade.vendors.size() == b.trade.vendors.size());
+    for (const auto& [id, v] : a.trade.vendors) {
+        REQUIRE(b.trade.vendors.contains(id));
+        const VendorState& w = b.trade.vendors.at(id);
+        CHECK(v.day == w.day);
+        CHECK(v.coins == w.coins);
+        CHECK(v.bought == w.bought);
+        CHECK(v.sold == w.sold);
     }
 }
 

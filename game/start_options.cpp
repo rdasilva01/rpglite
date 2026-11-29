@@ -10,6 +10,7 @@
 
 #include "engine/core/log.h"
 #include "engine/math/scalar.h"
+#include "engine/platform/input.h"
 #include "engine/platform/window.h"
 #include "game/rpg_app.h"
 #include "game/ui/ui_style.h"
@@ -30,7 +31,7 @@ constexpr std::string_view kTestOptions[] = {
     "--spawn-near", "--drop-all", "--give-all", "--give", "--drop", "--place", "--race", "--class",
     "--hair", "--hair-color", "--talk", "--spawn-near-creature", "--crowd", "--hit-nearest", "--hand",
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
-    "--spawn-near-ore", "--autoharvest", "--reload-after",
+    "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
 };
 
 }  // namespace
@@ -154,6 +155,16 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.hairColor = argv[++i];  // a hair material: hair_brown, hair_pink...
         } else if (std::strcmp(arg, "--talk") == 0 && hasValue) {
             options.talk = argv[++i];  // a villager role, "stall" (a market vendor) or "any": talk to the nearest one at start
+        } else if (std::strcmp(arg, "--trade") == 0 && hasValue) {
+            options.trade = argv[++i];  // a trader's post, a shop kind or "any": trade with the nearest one at start
+        } else if (std::strcmp(arg, "--coins") == 0 && hasValue) {
+            options.coins = std::clamp(std::atoi(argv[++i]), 0, kMaxCoins);  // coins in the wallet at start
+        } else if (std::strcmp(arg, "--buy") == 0 && hasValue) {
+            options.buy = argv[++i];  // item[:5],...: bought in the trade window at start
+        } else if (std::strcmp(arg, "--sell") == 0 && hasValue) {
+            options.sell = argv[++i];  // item[:all],...: sold in the trade window at start
+        } else if (std::strcmp(arg, "--hover") == 0 && hasValue) {
+            options.hover = argv[++i];  // item or stock:<item>: the mouse over its slot in the window
         } else if (std::strcmp(arg, "--spawn-near-creature") == 0 && hasValue) {
             options.spawnNearCreature = argv[++i];  // a creature id from data/creatures.txt: start near its nearest group
         } else if (std::strcmp(arg, "--crowd") == 0 && hasValue) {
@@ -263,6 +274,27 @@ void RpgApp::applyPlayerLook() {
     if (!options_.hairColor.empty()) playerAppearance_.hairColor = options_.hairColor;
 }
 
+// Stands the player `distance` in front of something at `at` facing `yaw` (a villager, a
+// stall's counter, a door), facing it, with the camera from the side, a little behind the
+// player: the first side where walls don't pull it in and it isn't under a roof.
+void RpgApp::standBefore(engine::Vec2 at, float yaw, float distance) {
+    const engine::Vec2 p = at + engine::Vec2{-std::sin(yaw), -std::cos(yaw)} * distance;
+    player_.body().position = {p.x, ground_(p.x, p.y), p.y};
+    player_.body().facing = yaw + engine::kPi;  // facing it
+    world_.preload(player_.body().position);
+    const Vec3 target = player_.body().position + Vec3{0.0f, player_.height() * 0.62f, 0.0f};
+    const SettlementPtr here = settlementAt(seed_, player_.body().position.x, player_.body().position.z, 10.0f);
+    for (const float offset : {0.9f, -0.9f, 1.6f, -1.6f, 0.4f, -0.4f, 2.4f, -2.4f, 0.0f}) {
+        follow_.yaw = yaw + engine::kPi + offset;
+        const Vec3 eye = follow_.eye(target, ground_, colliders_);
+        bool clear = engine::length(eye - target) > 0.85f * follow_.distance;
+        if (here) {
+            for (const Building& b : here->buildings) clear = clear && !b.contains({eye.x, eye.z}, 1.5f);
+        }
+        if (clear) break;
+    }
+}
+
 // --talk <role|stall|any>: the nearest such villager, with the player in front of them, talking.
 void RpgApp::talkAtStart() {
     const std::string& role = options_.talk;
@@ -282,29 +314,144 @@ void RpgApp::talkAtStart() {
         engine::logError("--talk: no %s villager near the player", role.c_str());
         return;
     }
-    const float yaw = best->body.facing;
-    const Vec3 forward{-std::sin(yaw), 0.0f, -std::cos(yaw)};
-    const float distance = best->resident.stall >= 0 ? 1.9f : 1.5f;  // vendors: across the counter
-    const Vec3 p = best->body.position + forward * distance;
-    player_.body().position = {p.x, ground_(p.x, p.z), p.z};
-    player_.body().facing = yaw + engine::kPi;  // facing the villager
-    world_.preload(player_.body().position);
-    // The camera from the side, a little behind the player: the first side where walls
-    // don't pull it in and it isn't under a roof.
-    const Vec3 target = player_.body().position + Vec3{0.0f, player_.height() * 0.62f, 0.0f};
-    const SettlementPtr here = settlementAt(seed_, player_.body().position.x, player_.body().position.z, 10.0f);
-    for (const float offset : {0.9f, -0.9f, 1.6f, -1.6f, 0.4f, -0.4f, 2.4f, -2.4f, 0.0f}) {
-        follow_.yaw = yaw + engine::kPi + offset;
-        const Vec3 eye = follow_.eye(target, ground_, colliders_);
-        bool clear = engine::length(eye - target) > 0.85f * follow_.distance;
-        if (here) {
-            for (const Building& b : here->buildings) clear = clear && !b.contains({eye.x, eye.z}, 1.5f);
-        }
-        if (clear) break;
-    }
-    villagers_.talk(best->resident.id, dialogue_, characters_.db());
+    // Vendors: across the counter.
+    standBefore({best->body.position.x, best->body.position.z}, best->body.facing, best->resident.stall >= 0 ? 1.9f : 1.5f);
+    const ShopDef* shop = trading_.shopOf(*best, villagers_, seed_);
+    villagers_.talk(best->resident.id, dialogue_, characters_.db(), shop ? std::string_view(shop->goods) : std::string_view());
     engine::logInfo("--talk: %s (%s): \"%s\"", best->resident.name.c_str(), best->resident.role.c_str(),
                     best->line.c_str());
+}
+
+// --trade <post|shop|any>: the nearest trader of that post or shop kind (searching the
+// settlements out to 4 km when none is about), the player in front of them and their
+// trade window open; one gone in for the night: in front of their stall or door, E pressed.
+void RpgApp::tradeAtStart(engine::AppContext& ctx) {
+    const std::string& want = options_.trade;
+    const auto fits = [&](const Trader& t) {
+        return want == "any" || t.shop->id == want || (knownPost(want) && postMatches(want, t.post));
+    };
+    if (want != "any" && !knownPost(want) && !trading_.shops().find(want)) {
+        engine::logError("--trade: '%s' is neither a post (stall shop hall tavern village farm hut) nor a shop in "
+                         "data/shops.txt", want.c_str());
+        return;
+    }
+    const auto nearest = [&](bool indoors) {
+        const Villager* best = nullptr;
+        float bestDistance = 0.0f;
+        for (const auto& v : villagers_.all()) {
+            if (v->indoors != indoors) continue;
+            const Trader* t = trading_.traderOf(*v, villagers_, seed_);
+            if (!t || !fits(*t)) continue;
+            const float d = engine::length(v->body.position - player_.body().position);
+            if (!best || d < bestDistance) best = v.get(), bestDistance = d;
+        }
+        return best;
+    };
+    if (!nearest(false) && !nearest(true)) {  // none about: the nearest settlement that has one
+        std::vector<SettlementPtr> near = settlementsNear(seed_, player_.body().position.x, player_.body().position.z, 4000.0f);
+        const engine::Vec2 from{player_.body().position.x, player_.body().position.z};
+        std::sort(near.begin(), near.end(), [&](const SettlementPtr& a, const SettlementPtr& b) {
+            return engine::length(a->center - from) < engine::length(b->center - from);
+        });
+        for (const SettlementPtr& s : near) {
+            const std::vector<Resident> residents = residentsOf(seed_, *s, characters_.db());
+            std::vector<const Resident*> pointers;
+            for (const Resident& r : residents) pointers.push_back(&r);
+            const std::vector<Trader> traders = tradersOf(seed_, *s, pointers, trading_.shops());
+            if (std::none_of(traders.begin(), traders.end(), fits)) continue;
+            player_.body().position = {s->approach.x, ground_(s->approach.x, s->approach.y), s->approach.y};
+            world_.preload(player_.body().position);
+            villagers_.spawn(seed_, s, characters_.db(), ground_);
+            break;
+        }
+    }
+    if (const Villager* v = nearest(false)) {
+        standBefore({v->body.position.x, v->body.position.z}, v->body.facing, v->resident.stall >= 0 ? 1.9f : 1.5f);
+        openTrade(ctx, v->resident.id);
+        engine::logInfo("--trade: %s (%s at %s): \"%s\"", v->resident.name.c_str(),
+                        trading_.shopOf(*v, villagers_, seed_)->id.c_str(), v->settlement->name.c_str(),
+                        trading_.line().c_str());
+    } else if (const Villager* closed = nearest(true)) {  // gone in for the night: their stall or door
+        const Settlement& s = *closed->settlement;
+        const int stall = closed->resident.stall;
+        if (stall >= 0 && stall < static_cast<int>(s.stalls.size())) {
+            const MarketStall& m = s.stalls[static_cast<std::size_t>(stall)];
+            standBefore(m.vendor, m.yaw, 2.2f);
+        } else {
+            standBefore(closed->door, closed->doorYaw, 1.3f);
+        }
+        interactions_.update(player_.body().position, player_.body().facing);
+        openTrade(ctx, closed->resident.id);  // says they're closed
+        engine::logInfo("--trade: %s is closed for the night", closed->resident.name.c_str());
+    } else {
+        engine::logError("--trade: no %s trader within 4 km", want.c_str());
+    }
+}
+
+// --sell, then --buy <item>[:all|:5],...: clicks in the trade window, as the player would
+// make them (toasts, the trader's reaction). --hover <item|stock:item>: the mouse on its slot.
+void RpgApp::applyTradeOptions(engine::AppContext& ctx) {
+    if (options_.buy.empty() && options_.sell.empty() && options_.hover.empty()) return;
+    if (screen_.mode() != InventoryScreen::Mode::Trade || !trading_.desk()) {
+        engine::logError("--buy, --sell and --hover need a trade window open (--trade)");
+        return;
+    }
+    const auto each = [](const std::string& list, const auto& fn) {
+        for (std::size_t start = 0; start < list.size();) {
+            std::size_t end = list.find(',', start);
+            if (end == std::string::npos) end = list.size();
+            const std::string entry = list.substr(start, end - start);
+            start = end + 1;
+            const std::size_t colon = entry.find(':');
+            fn(entry.substr(0, colon), colon != std::string::npos);  // ":5" / ":all": a shift-click
+        }
+    };
+    const auto slotOf = [&](const std::string& item) {
+        for (int i = 0; i < inventory_.slots.size(); ++i) {
+            if (inventory_.slots[i].item == item && !inventory_.slots[i].empty()) return i;
+        }
+        return -1;
+    };
+    each(options_.sell, [&](const std::string& item, bool many) {
+        const int slot = slotOf(item);
+        if (slot < 0) {
+            engine::logError("--sell: no %s in the inventory", item.c_str());
+            return;
+        }
+        TradeWorld w = tradeWorld();
+        trading_.trade({TradeRequest::Kind::Sell, item, slot, many}, w);
+        engine::logInfo("--sell %s: %d coins; %s says \"%s\"", item.c_str(), trading_.coins(),
+                        trading_.traderName().c_str(), trading_.line().c_str());
+    });
+    each(options_.buy, [&](const std::string& item, bool many) {
+        TradeWorld w = tradeWorld();
+        trading_.trade({TradeRequest::Kind::Buy, item, -1, many}, w);
+        engine::logInfo("--buy %s: %d coins left; %s says \"%s\"", item.c_str(), trading_.coins(),
+                        trading_.traderName().c_str(), trading_.line().c_str());
+    });
+    if (options_.hover.empty()) return;
+    const bool stock = options_.hover.starts_with("stock:");
+    const std::string item = stock ? options_.hover.substr(6) : options_.hover;
+    const InventoryScreen::Context context = screenContext(ctx);
+    const InventoryScreen::Layout layout = screen_.currentLayout(context);
+    const std::vector<ItemStack> wares = trading_.desk()->stock();
+    for (const InventoryScreen::SlotView& view : layout.slots) {
+        bool match = false;
+        if (stock && view.group == InventoryScreen::Group::Stock) {
+            match = view.index < static_cast<int>(wares.size()) && wares[static_cast<std::size_t>(view.index)].item == item;
+        } else if (!stock && view.group != InventoryScreen::Group::Stock) {
+            const int slot = view.group == InventoryScreen::Group::Hotbar ? view.index
+                                                                          : PlayerInventory::kBackpackBegin + view.index;
+            match = inventory_.slots[slot].item == item && !inventory_.slots[slot].empty();
+        }
+        if (!match) continue;
+        const float density = ctx.window.pixelDensity();
+        const float x = (view.rect.x + 0.5f * view.rect.w) / density, y = (view.rect.y + 0.5f * view.rect.h) / density;
+        ctx.window.warpMouse(x, y);
+        ctx.input.setMousePosition(x, y);
+        return;
+    }
+    engine::logError("--hover: no %s slot holds %s", stock ? "stock" : "inventory", item.c_str());
 }
 
 // The chest next to the spawn point, a few steps ahead of the camera, facing the player.
@@ -379,6 +526,7 @@ void RpgApp::applyStartOptions(engine::AppContext& ctx) {
         options_.drop.empty()) {
         placeStarterChest();
     }
+    if (options_.coins >= 0) trading_.addCoins(options_.coins - trading_.coins());  // --give's coins add to it
     if (options_.giveAll) {  // a stack of every item, for trying them out
         for (const ItemDef& item : items_.db().items()) giveItems(item.id, std::min(item.maxStack, 12));
     }

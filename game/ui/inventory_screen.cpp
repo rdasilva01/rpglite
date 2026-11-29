@@ -19,6 +19,12 @@ constexpr int kPanelGap = 8;          // between the chest and player panels
 constexpr int kTooltipWidth = 132;    // text wraps at this many UI pixels
 constexpr int kCraftingMaxWidth = 330;   // the crafting panel grows with the screen up to this
 constexpr int kCraftingMaxHeight = 236;
+// The trade window's trader panel: their line over the stock, a price under each stock
+// slot, the purse at the bottom.
+constexpr int kQuoteLines = 3;
+constexpr int kPriceRow = 9;
+constexpr int kFooter = 14;
+constexpr std::uint8_t kGreyAlpha = 100;  // items the trader won't buy
 
 int gridWidth() {
     return kColumns * ui::kSlot + (kColumns - 1) * ui::kSlotGap;
@@ -36,13 +42,23 @@ int gridHeight(int rows) {
     return rows * ui::kSlot + (rows - 1) * ui::kSlotGap;
 }
 
-// A grid of slots in UI pixels, starting at (x, y).
+int quoteHeight() {
+    return kQuoteLines * engine::builtinFont().lineHeight;
+}
+
+// The trader panel's height for some rows of stock.
+int tradeHeight(int rows) {
+    return 2 * ui::kPad + ui::kTitle + quoteHeight() + 3 + rows * (ui::kSlot + kPriceRow + ui::kSlotGap) - ui::kSlotGap +
+           kFooter;
+}
+
+// A grid of slots in UI pixels, starting at (x, y), `rowGap` between rows.
 void addGrid(InventoryScreen::Layout& layout, const ui::Canvas& canvas, InventoryScreen::Group group, int count,
-             int x, int y) {
+             int x, int y, int rowGap = ui::kSlotGap) {
     for (int i = 0; i < count; ++i) {
         const int col = i % kColumns, row = i / kColumns;
         layout.slots.push_back({group, i,
-                                canvas.rect(x + col * (ui::kSlot + ui::kSlotGap), y + row * (ui::kSlot + ui::kSlotGap),
+                                canvas.rect(x + col * (ui::kSlot + ui::kSlotGap), y + row * (ui::kSlot + rowGap),
                                             ui::kSlot, ui::kSlot)});
     }
 }
@@ -64,6 +80,18 @@ Pal categoryColor(ItemCategory category) {
     return Pal::Slate;
 }
 
+bool playerGroup(InventoryScreen::Group group) {
+    return group == InventoryScreen::Group::Hotbar || group == InventoryScreen::Group::Backpack;
+}
+
+int playerSlot(const InventoryScreen::SlotView& view) {
+    return view.group == InventoryScreen::Group::Hotbar ? view.index : PlayerInventory::kBackpackBegin + view.index;
+}
+
+std::string coins(int n) {
+    return std::to_string(n) + (n == 1 ? " coin" : " coins");
+}
+
 }  // namespace
 
 InventoryScreen::Layout InventoryScreen::layout(Mode mode, const ui::Canvas& canvas, int chestSlots,
@@ -78,12 +106,13 @@ InventoryScreen::Layout InventoryScreen::layout(Mode mode, const ui::Canvas& can
     const int playerY = ui::hotbarY(canvas) - (ui::kPad + ui::kTitle + gridHeight(backpackRows) + kHotbarSeparation +
                                                ui::kSlotGap);
     int playerX = ui::hotbarX(canvas) - ui::kPad;
+    const bool sideBySide = canvas.width() >= 2 * panelWidth() + kPanelGap + 2 * ui::kMargin;
 
     if (mode == Mode::Chest) {
         const int rows = rowsFor(chestSlots);
         const int chestHeight = 2 * ui::kPad + ui::kTitle + gridHeight(rows);
         int chestX = 0, chestY = 0;
-        if (canvas.width() >= 2 * panelWidth() + kPanelGap + 2 * ui::kMargin) {  // side by side
+        if (sideBySide) {
             chestX = (canvas.width() - (2 * panelWidth() + kPanelGap)) / 2;
             playerX = chestX + panelWidth() + kPanelGap;
             chestY = playerY + playerHeight - chestHeight;
@@ -93,6 +122,28 @@ InventoryScreen::Layout InventoryScreen::layout(Mode mode, const ui::Canvas& can
         }
         layout.panels.push_back({canvas.rect(chestX, chestY, panelWidth(), chestHeight), sideTitle});
         addGrid(layout, canvas, Group::Chest, chestSlots, chestX + ui::kPad, chestY + ui::kPad + ui::kTitle);
+    } else if (mode == Mode::Trade) {
+        // Beside the backpack, bottoms level; above it on narrow windows, with as many rows
+        // as fit there.
+        int rows = std::clamp(rowsFor(chestSlots), 1, kStockRows);
+        int x = 0, y = 0;
+        if (sideBySide) {
+            x = (canvas.width() - (2 * panelWidth() + kPanelGap)) / 2;
+            playerX = x + panelWidth() + kPanelGap;
+            y = playerY + playerHeight - tradeHeight(rows);
+        } else {
+            while (rows > 1 && playerY - kPanelGap - tradeHeight(rows) < ui::kMargin / 2) --rows;
+            x = playerX;
+            y = playerY - kPanelGap - tradeHeight(rows);
+        }
+        layout.stockRows = rows;
+        layout.panels.push_back({canvas.rect(x, y, panelWidth(), tradeHeight(rows)), sideTitle});
+        const int quoteY = y + ui::kPad + ui::kTitle;
+        layout.quote = canvas.rect(x + ui::kPad, quoteY, gridWidth(), quoteHeight());
+        const int gridY = quoteY + quoteHeight() + 3;
+        addGrid(layout, canvas, Group::Stock, rows * kColumns, x + ui::kPad, gridY, kPriceRow + ui::kSlotGap);
+        layout.footer = canvas.rect(x + ui::kPad, y + tradeHeight(rows) - ui::kPad - kFooter + 3, gridWidth(),
+                                    kFooter - 3);
     } else {  // the crafting panel to the left, from near the top down to the backpack's bottom
         const int width = std::clamp(canvas.width() - panelWidth() - kPanelGap - 2 * ui::kMargin, panelWidth(),
                                      kCraftingMaxWidth);
@@ -105,6 +156,7 @@ InventoryScreen::Layout InventoryScreen::layout(Mode mode, const ui::Canvas& can
     }
 
     layout.panels.push_back({canvas.rect(playerX, playerY, panelWidth(), playerHeight), "Backpack"});
+    layout.wallet = canvas.rect(playerX + ui::kPad, playerY + ui::kPad - 1, gridWidth(), ui::kTitle - 2);
     addGrid(layout, canvas, Group::Backpack, PlayerInventory::kBackpackSlots, playerX + ui::kPad,
             playerY + ui::kPad + ui::kTitle);
     addGrid(layout, canvas, Group::Hotbar, PlayerInventory::kHotbarSlots, playerX + ui::kPad,
@@ -126,8 +178,17 @@ void InventoryScreen::openCrafting(Station station, std::uint64_t stationId) {
     crafting_.open(station);
 }
 
+void InventoryScreen::openTrade(std::string title) {
+    mode_ = Mode::Trade;
+    chestId_ = 0;
+    stationId_ = 0;
+    chestTitle_ = std::move(title);
+    stockScroll_ = 0;
+    stockRows_ = kMinStockRows;
+}
+
 std::string InventoryScreen::sideTitle() const {
-    if (mode_ == Mode::Chest) return chestTitle_;
+    if (mode_ == Mode::Chest || mode_ == Mode::Trade) return chestTitle_;
     return std::string(stationName(crafting_.station()));
 }
 
@@ -152,10 +213,24 @@ void InventoryScreen::close(PlayerInventory& inventory, const Items& items, std:
     mode_ = Mode::Closed;
     chestId_ = 0;
     stationId_ = 0;
+    stock_.clear();
 }
 
 InventoryScreen::Layout InventoryScreen::currentLayout(const Context& ctx) const {
-    return layout(mode_, ctx.canvas, ctx.chest ? ctx.chest->size() : 0, sideTitle());
+    syncStock(ctx);
+    const int side = mode_ == Mode::Trade ? stockRows_ * kColumns : (ctx.chest ? ctx.chest->size() : 0);
+    return layout(mode_, ctx.canvas, side, sideTitle());
+}
+
+// The trader's stock as the slots show it (they point into it). The grid grows to show it
+// (up to kStockRows, then the wheel scrolls), and never shrinks while the window is open.
+void InventoryScreen::syncStock(const Context& ctx) const {
+    if (mode_ == Mode::Trade && ctx.trade) {
+        stock_ = ctx.trade->stock();
+        stockRows_ = std::clamp(rowsFor(static_cast<int>(stock_.size())), stockRows_, kStockRows);
+    } else {
+        stock_.clear();
+    }
 }
 
 ItemStack* InventoryScreen::slotStack(const SlotView& view, Context& ctx) const {
@@ -163,6 +238,10 @@ ItemStack* InventoryScreen::slotStack(const SlotView& view, Context& ctx) const 
         case Group::Hotbar: return &ctx.inventory.hotbar(view.index);
         case Group::Backpack: return &ctx.inventory.backpack(view.index);
         case Group::Chest: return ctx.chest && view.index < ctx.chest->size() ? &(*ctx.chest)[view.index] : nullptr;
+        case Group::Stock: {
+            const std::size_t entry = static_cast<std::size_t>(stockScroll_ * kColumns + view.index);
+            return entry < stock_.size() ? &stock_[entry] : nullptr;
+        }
     }
     return nullptr;
 }
@@ -172,7 +251,7 @@ const ItemStack* InventoryScreen::slotStack(const SlotView& view, const Context&
 }
 
 void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std::vector<ItemStack>& drops,
-                                  CraftingPanel::Request& craft) {
+                                  CraftingPanel::Request& craft, TradeRequest& trade) {
     if (!isOpen()) return;
     const Layout layout = currentLayout(ctx);
     if (layout.crafting.w > 0.0f) {
@@ -181,6 +260,27 @@ void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std:
                 craft = crafting_.handleInput(input, *c, layout.crafting);
             }
         }
+    }
+    if (mode_ == Mode::Trade) {
+        // The wheel scrolls the stock; clicks buy and sell, nothing is picked up.
+        const int maxScroll = std::max(0, rowsFor(static_cast<int>(stock_.size())) - layout.stockRows);
+        if (input.wheel() != 0.0f && !layout.panels.empty() && layout.panels.front().rect.contains(ctx.mouse.x, ctx.mouse.y)) {
+            stockScroll_ -= static_cast<int>(std::round(input.wheel()));
+        }
+        stockScroll_ = std::clamp(stockScroll_, 0, maxScroll);
+        if (!input.mousePressed(engine::MouseButton::Left) || !ctx.trade) return;
+        for (const SlotView& view : layout.slots) {
+            if (!view.rect.contains(ctx.mouse.x, ctx.mouse.y)) continue;
+            const ItemStack* stack = slotStack(view, ctx);
+            if (!stack || stack->empty()) return;
+            if (view.group == Group::Stock) {
+                trade = {TradeRequest::Kind::Buy, stack->item, -1, input.shiftDown()};
+            } else {
+                trade = {TradeRequest::Kind::Sell, stack->item, playerSlot(view), input.shiftDown()};
+            }
+            return;
+        }
+        return;
     }
     const bool left = input.mousePressed(engine::MouseButton::Left);
     const bool right = input.mousePressed(engine::MouseButton::Right);
@@ -191,6 +291,11 @@ void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std:
         if (!view.rect.contains(ctx.mouse.x, ctx.mouse.y)) continue;
         ItemStack* slot = slotStack(view, ctx);
         if (!slot) return;
+        if (view.group == Group::Chest && ctx.wallet && held_.empty() && !slot->empty() && slot->item == ctx.walletItem) {
+            *ctx.wallet += slot->count;  // coins go straight into the wallet
+            slot->clear();
+            return;
+        }
         if (left && input.shiftDown() && held_.empty()) {
             constexpr int kBackpack = PlayerInventory::kBackpackBegin;
             if (view.group == Group::Chest) {
@@ -237,8 +342,9 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
     const ui::Canvas& canvas = ctx.canvas;
     const int s = canvas.scale;
     const float u = canvas.px(1.0f);
-    const Layout layout = currentLayout(ctx);
+    const Layout layout = currentLayout(ctx);  // (with the trader's stock as it is now)
     const ItemDb& db = ctx.items.db();
+    const TradeDesk* trade = mode_ == Mode::Trade ? ctx.trade : nullptr;
 
     // The crafting panel draws itself (its own passes), first.
     const auto isCrafting = [&](const PanelView& panel) {
@@ -260,6 +366,7 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
                     panel.rect.w - u * 2 * ui::kPad, u},
                    rgba(Pal::Sand));
     }
+    if (layout.footer.w > 0.0f) batch.rect({layout.footer.x, layout.footer.y - u * 2, layout.footer.w, u}, rgba(Pal::Sand));
     for (const SlotView& view : layout.slots) {
         const bool hover = view.rect.contains(ctx.mouse.x, ctx.mouse.y);
         if (hover) hovered = &view;
@@ -267,9 +374,17 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
         ui::drawSlot(batch, canvas, view.rect,
                      hand ? ui::SlotLook::Selected : (hover ? ui::SlotLook::Hover : ui::SlotLook::Normal));
     }
-    // Pass 2: icons.
+    // Pass 2: icons (the trade window greys what the trader won't buy).
     for (const SlotView& view : layout.slots) {
-        if (const ItemStack* stack = slotStack(view, ctx)) ui::drawStackIcon(batch, canvas, ctx.items, *stack, view.rect);
+        const ItemStack* stack = slotStack(view, ctx);
+        if (!stack || stack->empty()) continue;
+        if (trade && playerGroup(view.group) && !trade->buys(stack->item)) {
+            batch.image(&ctx.items.icons(), db.iconLayer(stack->item),
+                        {view.rect.x + u * ui::kIconInset, view.rect.y + u * ui::kIconInset, u * kIconSize, u * kIconSize},
+                        {255, 255, 255, kGreyAlpha});
+        } else {
+            ui::drawStackIcon(batch, canvas, ctx.items, *stack, view.rect);
+        }
     }
     // Pass 3: titles and counts.
     for (const PanelView& panel : layout.panels) {
@@ -280,60 +395,17 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
     for (const SlotView& view : layout.slots) {
         if (const ItemStack* stack = slotStack(view, ctx)) ui::drawStackCount(batch, canvas, *stack, view.rect);
     }
+    // The wallet, at the right of the backpack's title.
+    if (ctx.coins >= 0 && layout.wallet.w > 0.0f) {
+        const float w = ui::coinsWidth(batch, canvas, ctx.coins);
+        ui::drawCoins(batch, canvas, layout.wallet.right() - w - u, layout.wallet.y, ctx.coins,
+                      ctx.coinFlash > 0.0f ? Pal::Ochre : Pal::Black);
+    }
+    if (trade) drawTrade(batch, ctx, layout);
 
     // Tooltip for the hovered item.
     const ItemStack* hoveredStack = hovered ? slotStack(*hovered, ctx) : nullptr;
-    if (held_.empty() && hoveredStack && !hoveredStack->empty()) {
-        const ItemDef* def = db.find(hoveredStack->item);
-        const std::string name = def ? def->name : hoveredStack->item;
-        std::string kind = def ? capitalized(categoryName(def->category)) : "Unknown item";
-        if (def && def->weapon != WeaponClass::None) kind += " - " + capitalized(weaponClassName(def->weapon));
-        if (def && def->tier > 0 && (def->weapon != WeaponClass::None || !def->tool.empty())) {
-            kind += ", tier " + std::to_string(def->tier);
-        }
-        if (def && def->food.edible()) kind += " - heals " + std::to_string(static_cast<int>(std::lround(def->food.heal)));
-        const std::vector<std::string> lines =
-            def ? engine::wrapText(batch.font(), def->description, kTooltipWidth) : std::vector<std::string>{};
-        float w = std::max(batch.textWidth(name, s), batch.textWidth(kind, s));
-        for (const std::string& line : lines) w = std::max(w, batch.textWidth(line, s));
-        const float lineH = u * static_cast<float>(batch.font().lineHeight);
-        const float h = u * 8 + lineH * 2 + (lines.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(lines.size()));
-        // Beside the window holding the slot (right, else left), level with the slot, so it
-        // never hides other slots; above the window if neither side has room.
-        const float boxW = w + u * 12;
-        const auto screenW = static_cast<float>(canvas.pixelWidth), screenH = static_cast<float>(canvas.pixelHeight);
-        UiRect panel = hovered->rect;
-        for (const PanelView& p : layout.panels) {
-            if (p.rect.contains(hovered->rect.x, hovered->rect.y)) panel = p.rect;
-        }
-        float y = hovered->rect.y - u * 2;
-        const auto fits = [&](float x) {
-            if (x < u * 2 || x + boxW > screenW - u * 2) return false;
-            const UiRect box{x, y, boxW, h};
-            return std::none_of(layout.panels.begin(), layout.panels.end(), [&](const PanelView& p) {
-                return box.x < p.rect.right() && p.rect.x < box.right() && box.y < p.rect.bottom() &&
-                       p.rect.y < box.bottom();
-            });
-        };
-        float x = panel.right() + u * 4;
-        if (!fits(x)) x = panel.x - u * 4 - boxW;
-        if (!fits(x)) {
-            x = std::min(hovered->rect.x, screenW - boxW - u * 2);
-            y = panel.y - h - u * 4;
-        }
-        x = std::round(std::max(x, 0.0f) / u) * u;
-        y = std::round(std::clamp(y, u * 2, std::max(u * 2, screenH - h - u * 2)) / u) * u;
-        ui::drawPanel(batch, canvas, {x, y, boxW, h}, Pal::PeachLight);
-        float ty = y + u * 5;
-        batch.text(x + u * 6, ty, name, s, rgba(Pal::Black));
-        ty += lineH;
-        batch.text(x + u * 6, ty, kind, s, rgba(def ? categoryColor(def->category) : Pal::Slate));
-        ty += lineH + u * 3;
-        for (const std::string& line : lines) {
-            batch.text(x + u * 6, ty, line, s, rgba(Pal::Umber));
-            ty += lineH;
-        }
-    }
+    if (held_.empty() && hoveredStack && !hoveredStack->empty()) drawTooltip(batch, ctx, layout, *hovered, *hoveredStack);
 
     // The held stack follows the mouse, on top of everything.
     if (!held_.empty()) {
@@ -343,6 +415,145 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
                           u * ui::kSlot};
         ui::drawStackIcon(batch, canvas, ctx.items, held_, slot);
         ui::drawStackCount(batch, canvas, held_, slot);
+    }
+}
+
+// The trader's line over the stock, a price under each stock slot (Rose when the wallet
+// can't pay it), the purse and a scroll mark at the bottom.
+void InventoryScreen::drawTrade(engine::UiBatch& batch, const Context& ctx, const Layout& layout) const {
+    const ui::Canvas& canvas = ctx.canvas;
+    const int s = canvas.scale;
+    const float u = canvas.px(1.0f);
+    const TradeDesk& trade = *ctx.trade;
+    const engine::BitmapFont& font = batch.font();
+
+    if (!ctx.traderLine.empty() && layout.quote.w > 0.0f) {
+        const std::string quoted = "\"" + std::string(ctx.traderLine) + "\"";
+        const std::vector<std::string> lines = engine::wrapText(font, quoted, static_cast<int>(layout.quote.w / u));
+        float y = layout.quote.y;
+        for (std::size_t i = 0; i < lines.size() && i < static_cast<std::size_t>(kQuoteLines); ++i) {
+            std::string line = lines[i];
+            if (i + 1 == static_cast<std::size_t>(kQuoteLines) && lines.size() > i + 1) line += "...";
+            batch.text(layout.quote.x + u, y, line, s, rgba(Pal::Umber));
+            y += u * static_cast<float>(font.lineHeight);
+        }
+    }
+    for (const SlotView& view : layout.slots) {
+        if (view.group != Group::Stock) continue;
+        const ItemStack* stack = slotStack(view, ctx);
+        if (!stack || stack->empty()) continue;
+        const int price = trade.buyPrice(stack->item);
+        const std::string text = std::to_string(price);
+        const float w = batch.textWidth(text, s);
+        const float x = std::round((view.rect.x + 0.5f * (view.rect.w - w)) / u) * u;
+        batch.text(x, view.rect.bottom() + u, text, s, rgba(ctx.coins >= 0 && price > ctx.coins ? Pal::Rose : Pal::Umber));
+    }
+    // The purse, and where the stock goes on when it doesn't fit.
+    const std::string purse = std::string(ctx.traderName) + "'s purse ";
+    const Pal purseColor = trade.purse() > 0 ? Pal::Umber : Pal::Rose;
+    const float pw = batch.text(layout.footer.x + u, layout.footer.y, purse, s, rgba(purseColor));
+    ui::drawCoins(batch, canvas, layout.footer.x + u + pw, layout.footer.y, trade.purse(), purseColor);
+    const int rows = rowsFor(static_cast<int>(stock_.size()));
+    std::string right = "Shift: x" + std::to_string(TradeDesk::kManyBuy);
+    if (rows > layout.stockRows) {
+        right = "Wheel: " + std::to_string(stockScroll_ + 1) + "-" +
+                std::to_string(std::min(rows, stockScroll_ + layout.stockRows)) + "/" + std::to_string(rows);
+    } else if (stock_.empty()) {
+        right = "Sold out";
+    }
+    batch.text(layout.footer.right() - batch.textWidth(right, s) - u, layout.footer.y, right, s, rgba(Pal::Slate));
+}
+
+void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, const Layout& layout, const SlotView& hovered,
+                                  const ItemStack& stack) const {
+    const ui::Canvas& canvas = ctx.canvas;
+    const int s = canvas.scale;
+    const float u = canvas.px(1.0f);
+    const ItemDb& db = ctx.items.db();
+    const ItemDef* def = db.find(stack.item);
+    const std::string name = def ? def->name : stack.item;
+    std::string kind = def ? capitalized(categoryName(def->category)) : "Unknown item";
+    if (def && def->weapon != WeaponClass::None) kind += " - " + capitalized(weaponClassName(def->weapon));
+    if (def && def->tier > 0 && (def->weapon != WeaponClass::None || !def->tool.empty())) {
+        kind += ", tier " + std::to_string(def->tier);
+    }
+    if (def && def->food.edible()) kind += " - heals " + std::to_string(static_cast<int>(std::lround(def->food.heal)));
+    // In the trade window: what it costs, or what the trader pays for it.
+    struct Extra {
+        std::string text;
+        Pal color;
+    };
+    std::vector<Extra> extras;
+    if (mode_ == Mode::Trade && ctx.trade) {
+        const TradeDesk& trade = *ctx.trade;
+        const std::string trader(ctx.traderName);
+        if (hovered.group == Group::Stock) {
+            const int price = trade.buyPrice(stack.item);
+            extras.push_back({"Price: " + coins(price) + "   (" + std::to_string(stack.count) + " left)",
+                              ctx.coins >= 0 && price > ctx.coins ? Pal::Rose : Pal::Forest});
+            extras.push_back({"Click: buy 1   Shift: " + std::to_string(TradeDesk::kManyBuy), Pal::Slate});
+        } else if (!trade.buys(stack.item)) {
+            extras.push_back({trader + " doesn't buy this", Pal::Rose});
+        } else {
+            const int lot = trade.sellLot(stack.item);
+            const int each = trade.sellTotal(stack.item, lot);
+            extras.push_back({lot <= 1 ? "Sells for " + coins(each)
+                                       : "Sells: " + std::to_string(lot) + " for " + coins(each),
+                              stack.count < lot ? Pal::Umber : Pal::Forest});
+            int all = stack.count;  // whole lots
+            while (all > 1 && trade.sellTotal(stack.item, all - 1) == trade.sellTotal(stack.item, all)) --all;
+            if (stack.count > lot) {
+                extras.push_back({"Shift: " + std::to_string(all) + " for " + coins(trade.sellTotal(stack.item, all)),
+                                  Pal::Slate});
+            }
+        }
+    }
+    const std::vector<std::string> lines =
+        def ? engine::wrapText(batch.font(), def->description, kTooltipWidth) : std::vector<std::string>{};
+    float w = std::max(batch.textWidth(name, s), batch.textWidth(kind, s));
+    for (const std::string& line : lines) w = std::max(w, batch.textWidth(line, s));
+    for (const Extra& e : extras) w = std::max(w, batch.textWidth(e.text, s));
+    const float lineH = u * static_cast<float>(batch.font().lineHeight);
+    const float h = u * 8 + lineH * 2 + (lines.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(lines.size())) +
+                    (extras.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(extras.size()));
+    // Beside the window holding the slot (right, else left), level with the slot, so it
+    // never hides other slots; above the window if neither side has room.
+    const float boxW = w + u * 12;
+    const auto screenW = static_cast<float>(canvas.pixelWidth), screenH = static_cast<float>(canvas.pixelHeight);
+    UiRect panel = hovered.rect;
+    for (const PanelView& p : layout.panels) {
+        if (p.rect.contains(hovered.rect.x, hovered.rect.y)) panel = p.rect;
+    }
+    float y = hovered.rect.y - u * 2;
+    const auto fits = [&](float x) {
+        if (x < u * 2 || x + boxW > screenW - u * 2) return false;
+        const UiRect box{x, y, boxW, h};
+        return std::none_of(layout.panels.begin(), layout.panels.end(), [&](const PanelView& p) {
+            return box.x < p.rect.right() && p.rect.x < box.right() && box.y < p.rect.bottom() && p.rect.y < box.bottom();
+        });
+    };
+    float x = panel.right() + u * 4;
+    if (!fits(x)) x = panel.x - u * 4 - boxW;
+    if (!fits(x)) {
+        x = std::min(hovered.rect.x, screenW - boxW - u * 2);
+        y = panel.y - h - u * 4;
+    }
+    x = std::round(std::max(x, 0.0f) / u) * u;
+    y = std::round(std::clamp(y, u * 2, std::max(u * 2, screenH - h - u * 2)) / u) * u;
+    ui::drawPanel(batch, canvas, {x, y, boxW, h}, Pal::PeachLight);
+    float ty = y + u * 5;
+    batch.text(x + u * 6, ty, name, s, rgba(Pal::Black));
+    ty += lineH;
+    batch.text(x + u * 6, ty, kind, s, rgba(def ? categoryColor(def->category) : Pal::Slate));
+    ty += lineH + u * 3;
+    for (const std::string& line : lines) {
+        batch.text(x + u * 6, ty, line, s, rgba(Pal::Umber));
+        ty += lineH;
+    }
+    if (!extras.empty() && !lines.empty()) ty += u * 3;
+    for (const Extra& e : extras) {
+        batch.text(x + u * 6, ty, e.text, s, rgba(e.color));
+        ty += lineH;
     }
 }
 

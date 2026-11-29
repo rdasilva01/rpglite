@@ -57,6 +57,7 @@ constexpr const char* kWeaponsPath = RPGLITE_ASSET_DIR "/data/weapons.txt";
 constexpr const char* kSkillsPath = RPGLITE_ASSET_DIR "/data/skills.txt";
 constexpr const char* kResourcesPath = RPGLITE_ASSET_DIR "/data/resources.txt";
 constexpr const char* kRecipesPath = RPGLITE_ASSET_DIR "/data/recipes.txt";
+constexpr const char* kShopsPath = RPGLITE_ASSET_DIR "/data/shops.txt";
 constexpr float kHoldSeconds = 0.5f;  // holding E this long on a placed station picks it up
 constexpr float kRegrowKeepClear = 24.0f;  // harvested things don't grow back this close to the player
 constexpr float kGatherTextDistance = 30.0f;
@@ -114,6 +115,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     loadResources();
     gathering_.setData(&resources_.db());
     loadRecipes();
+    loadShops();
     buildShowcase();
     renderer_.setSeed(seed_);
     updateRenderLayers();
@@ -155,7 +157,8 @@ bool RpgApp::init(engine::AppContext& ctx) {
     // that move the player also set the camera and the respawn point.
     const bool loaded = startSaves();
     const bool moved = options_.spawn || options_.spawnAt || !options_.spawnNear.empty() ||
-                       !options_.spawnNearCreature.empty() || !options_.spawnNearOre.empty() || !options_.talk.empty();
+                       !options_.spawnNearCreature.empty() || !options_.spawnNearOre.empty() || !options_.talk.empty() ||
+                       !options_.trade.empty();
     const std::optional<engine::Vec2>& spawn = options_.spawn;
     if (!loaded || spawn) {
         player_.place(spawn ? Vec3{spawn->x, ground_(spawn->x, spawn->y), spawn->y} : findSpawn(ground_), 0.0f);
@@ -187,9 +190,11 @@ bool RpgApp::init(engine::AppContext& ctx) {
     }
     applyStartOptions(ctx);
     if (!options_.talk.empty()) talkAtStart();
+    if (!options_.trade.empty()) tradeAtStart(ctx);
     applyCombatOptions();
     applySkillOptions();
     applyCraftingOptions(ctx);
+    applyTradeOptions(ctx);  // after --give and --coins
     player_.place(player_.body().position, player_.body().facing);
     if (!loaded || moved) {  // a loaded game keeps its respawn point
         if (options_.spawnNearCreature.empty() && !options_.spawnAt) spawnPoint_ = player_.body().position;
@@ -274,6 +279,10 @@ bool RpgApp::loadSkills() {
 
 bool RpgApp::loadRecipes() {
     return workshop_.load(kRecipesPath, items_.db(), skills_.db());  // on errors the previous recipes stay
+}
+
+bool RpgApp::loadShops() {
+    return trading_.load(kShopsPath, items_.db(), workshop_.recipes());  // on errors the previous shops stay
 }
 
 bool RpgApp::loadResources() {
@@ -444,6 +453,13 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
     ++worldTicks_;
     tickSaves(ctx);  // F6, F9, autosaves
     tickWindowsAndActions(ctx);
+    // Coins never stay in the inventory (from a chest, an old save...): into the wallet.
+    const std::uint64_t coinsStart = engine::nowNs();
+    if (const int coins = inventory_.count(kCoinItem); coins > 0) {
+        inventory_.remove(kCoinItem, coins);
+        hud_.coinToast(trading_.addCoins(coins));
+    }
+    tradeTickNs_ += static_cast<double>(engine::nowNs() - coinsStart);
     const bool look = cursorCaptured_ && !windowOpen();
 
     if (input.pressed(Key::F3)) {
@@ -521,6 +537,7 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
         const PropInstance* station = world_.findProp(screen_.stationId());
         if (!station || engine::length(station->position - player_.body().position) > Workshop::kUseRange) closeWindow();
     }
+    tickTrade(dt);
 }
 
 void RpgApp::render(engine::AppContext& ctx, float alpha) {
@@ -538,6 +555,8 @@ void RpgApp::render(engine::AppContext& ctx, float alpha) {
         const bool resourcesOk = loadResources();
         if (resourcesOk) gathering_.setData(&resources_.db());
         const bool recipesOk = loadRecipes();
+        const bool shopsOk = loadShops();  // with the items' values again
+        if (screen_.mode() == InventoryScreen::Mode::Trade && !trading_.isOpen()) closeWindow();
         if (materialsOk) {
             rebuildAfterMaterialsChange();
         } else if (itemsOk) {
@@ -556,11 +575,11 @@ void RpgApp::render(engine::AppContext& ctx, float alpha) {
             bestiaryDirty_ = true;
         }
         engine::logInfo("reload: shaders %s, materials %s, items %s, characters %s, dialogue %s, creatures %s, weapons %s, "
-                        "skills %s, resources %s, recipes %s",
+                        "skills %s, resources %s, recipes %s, shops %s",
                         shadersOk ? "ok" : "FAILED", materialsOk ? "ok" : "FAILED", itemsOk ? "ok" : "FAILED",
                         charactersOk ? "ok" : "FAILED", dialogueOk ? "ok" : "FAILED", creaturesOk ? "ok" : "FAILED",
                         weaponsOk ? "ok" : "FAILED", skillsOk ? "ok" : "FAILED", resourcesOk ? "ok" : "FAILED",
-                        recipesOk ? "ok" : "FAILED");
+                        recipesOk ? "ok" : "FAILED", shopsOk ? "ok" : "FAILED");
     }
 
     switch (view_) {
@@ -783,6 +802,7 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
         if (v && v->talking()) view.showPrompt = false;
     }
     view.cursorReleased = !cursorWanted_ && !windowOpen();
+    view.coins = trading_.coins();
     view.holdProgress = holdTarget_ ? holdTime_ / kHoldSeconds : 0.0f;
     if (const std::optional<Placement>& preview = workshop_.preview(); preview && !freeCamera_) {
         view.hint = preview->ok() ? std::string("LMB place   RMB turn") : std::string(placeBlockText(preview->block));
@@ -824,6 +844,14 @@ InventoryScreen::Context RpgApp::screenContext(engine::AppContext& ctx) {
     context.skills = &skills_.db();
     context.playerSkills = &playerSkills_;
     context.shift = ctx.input.shiftDown();
+    context.coins = trading_.coins();
+    context.coinFlash = trading_.flash();
+    context.walletItem = kCoinItem;
+    if (screen_.mode() == InventoryScreen::Mode::Trade) {
+        context.trade = trading_.desk();
+        context.traderName = trading_.traderName();
+        context.traderLine = trading_.line();
+    }
     return context;
 }
 
@@ -862,7 +890,8 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
         if (input.pressed(static_cast<Key>(static_cast<int>(Key::Num1) + i))) inventory_.selected = i;
     }
     if (input.pressed(Key::E)) {
-        if (screen_.mode() == InventoryScreen::Mode::Chest || screen_.mode() == InventoryScreen::Mode::Crafting) {
+        if (screen_.mode() == InventoryScreen::Mode::Chest || screen_.mode() == InventoryScreen::Mode::Crafting ||
+            screen_.mode() == InventoryScreen::Mode::Trade) {
             closeWindow();
         } else if (!windowOpen() && !freeCamera_ && player_.controllable()) {
             const std::optional<Interactable>& target = interactions_.target();
@@ -900,6 +929,10 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
         }
         pendingStation_ = 0;
     }
+    if (pendingTrade_) {  // a trader: their trade window (or why not)
+        openTrade(ctx, pendingTrade_);
+        pendingTrade_ = 0;
+    }
     if (input.pressed(Key::Q) && !windowOpen()) {  // Q drops one, Ctrl+Q the whole stack
         ItemStack& hand = inventory_.selectedStack();
         if (!hand.empty()) {
@@ -912,8 +945,16 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
     if (screen_.isOpen()) {
         std::vector<ItemStack> drops;
         CraftingPanel::Request craft;
+        TradeRequest trade;
         InventoryScreen::Context context = screenContext(ctx);
-        screen_.handleInput(input, context, drops, craft);
+        int wallet = trading_.coins();  // coins clicked in a chest go in here
+        context.wallet = &wallet;
+        screen_.handleInput(input, context, drops, craft, trade);
+        if (wallet != trading_.coins()) hud_.coinToast(trading_.addCoins(wallet - trading_.coins()));
+        if (trade.kind != TradeRequest::Kind::None) {
+            TradeWorld w = tradeWorld();
+            trading_.trade(trade, w);
+        }
         for (const ItemStack& stack : drops) dropInFront(stack);
         if (craft.recipe) {  // at the open station, or (by hand) where the player stands
             PropInstance at;
@@ -975,6 +1016,45 @@ void RpgApp::openCrafting(engine::AppContext& ctx, Station station, std::uint64_
     syncCursor(ctx);
 }
 
+void RpgApp::openTrade(engine::AppContext& ctx, std::uint64_t id) {
+    const Villager* v = villagers_.find(id);
+    const ShopDef* shop = v ? trading_.shopOf(*v, villagers_, seed_) : nullptr;
+    if (!shop) return;
+    if (const Trading::Closed why = Trading::closed(*v, clock_.hour()); why != Trading::Closed::Open) {
+        hud_.toast(Trading::closedText(why, *v), {}, Pal::Rose);
+        return;
+    }
+    const std::string* greeting = villagers_.talk(id, dialogue_, characters_.db(), shop->goods);  // turns to the player
+    if (!trading_.open(*v, villagers_, seed_, clock_.totalHours(), items_.db(), greeting ? *greeting : std::string())) return;
+    screen_.openTrade(trading_.title());
+    syncCursor(ctx);
+}
+
+TradeWorld RpgApp::tradeWorld() {
+    TradeWorld w;
+    w.inventory = &inventory_.slots;
+    w.items = &items_.db();
+    w.dialogue = &dialogue_;
+    w.particles = &particles_;
+    w.seed = seed_;
+    w.toast = [this](const std::string& text, Pal color) { hud_.toast(text, {}, color); };
+    w.itemToast = [this](std::string_view item, int count) { hud_.itemToast(item, count, items_.db()); };
+    w.coinToast = [this](int coins) { hud_.coinToast(coins); };
+    return w;
+}
+
+// The trader keeps facing the player while the window is open; it closes when they leave,
+// close up for the night, take shelter, or the player walks off.
+void RpgApp::tickTrade(float dt) {
+    const std::uint64_t start = engine::nowNs();
+    const std::optional<std::string> why = trading_.tick(dt, villagers_, player_.body().position, clock_.hour(),
+                                                         clock_.totalHours(), seed_, items_.db());
+    tradeTickNs_ += static_cast<double>(engine::nowNs() - start);
+    if (!why || screen_.mode() != InventoryScreen::Mode::Trade) return;
+    closeWindow();
+    if (!why->empty()) hud_.toast(*why, {}, Pal::Rose);
+}
+
 void RpgApp::openSkills(engine::AppContext& ctx) {
     skillsScreen_.open();
     syncCursor(ctx);
@@ -982,6 +1062,7 @@ void RpgApp::openSkills(engine::AppContext& ctx) {
 
 void RpgApp::closeWindow() {
     skillsScreen_.close();
+    trading_.close();
     if (screen_.mode() == InventoryScreen::Mode::Chest) chests_.setOpen(screen_.chestId(), false);
     std::vector<ItemStack> drops;
     screen_.close(inventory_, items_, drops);
@@ -1000,6 +1081,10 @@ std::uint32_t RpgApp::spawnGroundItem(std::string_view item, int count, Vec3 pos
 }
 
 void RpgApp::giveItems(std::string_view item, int count) {
+    if (item == kCoinItem) {  // into the wallet
+        hud_.coinToast(trading_.addCoins(count));
+        return;
+    }
     const int left = inventory_.add(items_.db(), item, count);
     if (count > left) hud_.itemToast(item, count - left, items_.db());
     if (left > 0) {
@@ -1079,6 +1164,11 @@ void RpgApp::registerInteractions() {
                            GroundItem* g = groundItems_.find(static_cast<std::uint32_t>(target.id));
                            if (!g) return;
                            const ItemStack stack = g->stack;
+                           if (stack.item == kCoinItem) {  // coins: into the wallet, always room
+                               groundItems_.remove(g->id);
+                               hud_.coinToast(trading_.addCoins(stack.count));
+                               return;
+                           }
                            const int taken = stack.count - inventory_.add(items_.db(), stack.item, stack.count);
                            if (taken <= 0) {
                                hud_.toast("Inventory full", {}, Pal::Rose);
@@ -1110,13 +1200,23 @@ void RpgApp::registerInteractions() {
                            workshop_.gather(world_, center, radius, items_.db(), out);
                        },
                        [this](const Interactable& target) { pendingStation_ = target.id; }});
-    // Villagers: talk to them.
+    // Villagers: talk to them, or trade with the traders (their stalls and doors say when
+    // they've closed for the night).
     villagerSource_ = interactions_.add({"villagers",
                                          [this](Vec3 center, float radius, std::vector<Interactable>& out) {
+                                             const std::size_t first = out.size();
                                              villagers_.gather(center, radius, out);
+                                             const std::uint64_t start = engine::nowNs();
+                                             trading_.gather(villagers_, seed_, center, radius, out, first);
+                                             tradeTickNs_ += static_cast<double>(engine::nowNs() - start);
                                          },
                                          [this](const Interactable& target) {
-                                             villagers_.talk(target.id, dialogue_, characters_.db());
+                                             const Villager* v = villagers_.find(target.id);
+                                             if (v && trading_.shopOf(*v, villagers_, seed_)) {
+                                                 pendingTrade_ = target.id;  // opened after the interaction
+                                             } else {
+                                                 villagers_.talk(target.id, dialogue_, characters_.db());
+                                             }
                                          }});
 }
 
@@ -1157,6 +1257,8 @@ void RpgApp::shutdown(engine::AppContext& ctx) {
                         renderer_.skyDrawCalls(), ambientDrawNs_ * 1e-6 / characterFrames_);
         engine::logInfo("gathering: %.3f ms per tick (swings, falls, bars); %d props harvested, waiting to grow back",
                         gatherTickNs_ * 1e-6 / villagerTicks_, static_cast<int>(world_.harvestedProps().size()));
+        engine::logInfo("trading: %.4f ms per tick (trade prompts, the open trade, coins); %d coins in the wallet",
+                        tradeTickNs_ * 1e-6 / villagerTicks_, trading_.coins());
         engine::logInfo("ambience now: %d butterflies, %d fireflies, %d flocks, %d chimneys, %d lamps, %d particles",
                         static_cast<int>(ambient_.butterflies().size()), ambient_.fireflies(),
                         static_cast<int>(ambient_.flocks().size()), static_cast<int>(ambient_.chimneys().size()),

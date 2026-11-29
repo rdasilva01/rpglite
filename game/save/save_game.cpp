@@ -339,8 +339,51 @@ bool readCreatures(SaveLine& l, SaveGame& g) {
     return true;
 }
 
+// --- [wallet] -----------------------------------------------------------------------------------
+
+void writeWallet(const SaveGame& g, SaveWriter& w) {
+    w.line("coins").i(g.trade.coins);
+}
+
+bool readWallet(SaveLine& l, SaveGame& g) {
+    if (l.key() == "coins") g.trade.coins = std::clamp(l.i32(), 0, kMaxCoins);
+    return true;
+}
+
+// --- [vendors] ----------------------------------------------------------------------------------
+// One line per trader: its id, the trade day, the coins that changed hands, then how many
+// items the player bought (and each item and count), then how many sold (the same).
+
+void writeVendors(const SaveGame& g, SaveWriter& w) {
+    for (const auto& [id, v] : g.trade.vendors) {  // a std::map: in id order
+        w.line("vendor").id(id).i(v.day).i(v.coins).u(v.bought.size());
+        for (const auto& [item, count] : v.bought) w.word(item).i(count);
+        w.u(v.sold.size());
+        for (const auto& [item, count] : v.sold) w.word(item).i(count);
+    }
+}
+
+bool readVendors(SaveLine& l, SaveGame& g) {
+    if (l.key() != "vendor") return true;
+    const std::uint64_t id = l.id();
+    VendorState v;
+    v.day = l.i();
+    v.coins = l.i32();
+    for (std::map<std::string, int>* items : {&v.bought, &v.sold}) {
+        const std::uint32_t count = l.u32();
+        if (count > 100000) return false;
+        for (std::uint32_t i = 0; i < count && l.ok(); ++i) {
+            std::string item = l.text();
+            const int n = l.i32();
+            if (!item.empty() && n > 0) (*items)[std::move(item)] += n;
+        }
+    }
+    g.trade.vendors[id] = std::move(v);
+    return true;
+}
+
 // The sections in file order. New ones go anywhere (readers don't care about the order).
-constexpr std::array<SaveSectionDef, 10> kSections = {{
+constexpr std::array<SaveSectionDef, 12> kSections = {{
     {"game", writeGame, readGame},
     {"clock", writeClock, readClock},
     {"player", writePlayer, readPlayer},
@@ -351,6 +394,8 @@ constexpr std::array<SaveSectionDef, 10> kSections = {{
     {"chests", writeChests, readChests},
     {"ground_items", writeGroundItems, readGroundItems},
     {"creatures", writeCreatures, readCreatures},
+    {"wallet", writeWallet, readWallet},
+    {"vendors", writeVendors, readVendors},
 }};
 
 }  // namespace

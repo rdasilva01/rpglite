@@ -79,6 +79,9 @@ struct ItemDef {
     WeaponLook look;     // the held model's materials (`look`)
     FoodStats food;      // eating it (`food`)
     std::string places;  // a crafting station it puts in the world (`places workbench`); empty: none
+    // What one is worth in coins (`value`), before a shop's markup or share. 0: not set,
+    // so its recipe decides (game/trade/values.h); raw materials and drops set it.
+    float value = 0.0f;
     IconPixels icon = clearIcon();  // baked: palette colors, transparent background, ink outline
     int iconLayer = 0;  // layer in the icon texture (ItemDb::iconPixels)
 
