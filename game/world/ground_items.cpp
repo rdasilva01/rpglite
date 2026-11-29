@@ -60,6 +60,18 @@ std::uint32_t GroundItems::spawn(std::string_view item, int count, Vec3 position
     return items_.back().id;
 }
 
+std::uint32_t GroundItems::restore(GroundItem item) {
+    item.id = nextId_++;
+    item.prevPosition = item.position;
+    item.prevYaw = item.yaw;
+    if (item.settled) {
+        item.velocity = {};
+        item.spin = 0.0f;
+    }
+    items_.push_back(std::move(item));
+    return items_.back().id;
+}
+
 void GroundItems::tick(float dt, const SurfaceFn& ground, const ColliderQuery& colliders,
                        const std::function<int(std::string_view item)>& maxStack) {
     std::vector<Collider> nearby;

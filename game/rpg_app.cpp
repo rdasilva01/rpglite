@@ -151,9 +151,17 @@ bool RpgApp::init(engine::AppContext& ctx) {
     creatures_.setLoot(&items_.loot(), [this](std::string_view item, int count, Vec3 position, Vec3 velocity) {
         spawnGroundItem(item, count, position, velocity);
     });
+    // This world's save (game/save), else a new game. The start options apply on top; those
+    // that move the player also set the camera and the respawn point.
+    const bool loaded = startSaves();
+    const bool moved = options_.spawn || options_.spawnAt || !options_.spawnNear.empty() ||
+                       !options_.spawnNearCreature.empty() || !options_.spawnNearOre.empty() || !options_.talk.empty();
     const std::optional<engine::Vec2>& spawn = options_.spawn;
-    player_.place(spawn ? Vec3{spawn->x, ground_(spawn->x, spawn->y), spawn->y} : findSpawn(ground_), 0.0f);
-    spawnPoint_ = player_.body().position;
+    if (!loaded || spawn) {
+        player_.place(spawn ? Vec3{spawn->x, ground_(spawn->x, spawn->y), spawn->y} : findSpawn(ground_), 0.0f);
+        spawnPoint_ = player_.body().position;
+    }
+    if (loaded) applyOptionsOverSave(moved);
     if (options_.spawnAt) spawnAtSettlement();
     if (!options_.spawnNearCreature.empty()) spawnNearCreature();
     if (!options_.spawnNearOre.empty()) spawnNearOre();
@@ -174,7 +182,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     if (options_.crowdCount > 0) spawnCrowd();
 
     registerInteractions();
-    if (const LootTable* kit = items_.loot().find("player_start")) {
+    if (const LootTable* kit = items_.loot().find("player_start"); kit && newGame_) {  // the starting kit: new games only
         for (const ItemStack& stack : rollLoot(*kit, seed_)) inventory_.add(items_.db(), stack.item, stack.count);
     }
     applyStartOptions(ctx);
@@ -183,13 +191,15 @@ bool RpgApp::init(engine::AppContext& ctx) {
     applySkillOptions();
     applyCraftingOptions(ctx);
     player_.place(player_.body().position, player_.body().facing);
-    if (options_.spawnNearCreature.empty() && !options_.spawnAt) spawnPoint_ = player_.body().position;
-    spawnFacing_ = player_.body().facing;
+    if (!loaded || moved) {  // a loaded game keeps its respawn point
+        if (options_.spawnNearCreature.empty() && !options_.spawnAt) spawnPoint_ = player_.body().position;
+        spawnFacing_ = player_.body().facing;
+    }
     prevFollow_ = follow_;
 
     engine::logInfo("world seed %u | F1: next view | F5: reload shaders + data | F2: lighting | F3: free camera | "
                     "F4 (hold): fast-forward time | LMB/RMB: attack, C/Alt: dodge | Tab: inventory and crafting | K: skills | "
-                    "Esc: release mouse | F10: quit", seed_);
+                    "Esc: release mouse | F6: save | F9: reload the save | F10: quit", seed_);
     return true;
 }
 
@@ -432,6 +442,7 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
     const auto dt = static_cast<float>(ctx.tickSeconds);
 
     ++worldTicks_;
+    tickSaves(ctx);  // F6, F9, autosaves
     tickWindowsAndActions(ctx);
     const bool look = cursorCaptured_ && !windowOpen();
 
@@ -738,7 +749,7 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
                       std::string(settlementKindName(currentSettlement_->kind)).c_str());
     }
     const int minutes = static_cast<int>(sky.hour * 60.0f);
-    char status[600];
+    char status[720];
     std::snprintf(status, sizeof(status),
                   "World  day %d %02d:%02d%s%s  player %.0f %.0f %.0f  %s  |  chunks %d drawn / %d loaded, %.2f ms each, "
                   "detail %d / %.2f ms  |  villagers %d drawn / %d  |  creatures %d drawn / %d  |  hp %.0f  |  fx %d  |  "
@@ -753,7 +764,8 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
                   freeCamera_ ? "FREE CAMERA: mouse look, WASD, Space/Ctrl, Shift, F3 back"
                               : "WASD move, Shift sprint, Space jump, LMB attack, RMB guard/aim/skill, C/Alt dodge, "
                                 "mouse look, wheel zoom, E interact, Q drop, Tab/I inventory, K skills, 1-8 hotbar, "
-                                "Esc mouse, F1 views, F3 free camera, F4 fast-forward time, F10 quit");
+                                "Esc mouse, F1 views, F3 free camera, F4 fast-forward time, F6 save, F9 load save, "
+                                "F10 quit");
     ctx.status = status;
 }
 
@@ -1120,7 +1132,8 @@ void RpgApp::updateSettlement() {
     }
 }
 
-void RpgApp::shutdown(engine::AppContext&) {
+void RpgApp::shutdown(engine::AppContext& ctx) {
+    saveOnExit(ctx);  // F10 or the window closed (or --save-on-exit)
     engine::logInfo("world: %d chunks loaded, %.2f ms per chunk (terrain + props), %.2f ms per detail mesh",
                     static_cast<int>(world_.loadedChunks()), world_.averageGenerateMs(), world_.averageDetailMs());
     if (villagerTicks_ > 0 && characterFrames_ > 0) {
@@ -1438,11 +1451,9 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
 }
 
 // Back after a defeat: at the last settlement visited (where its road comes in, or a
-// hut's door), else where the game started, with everything restored.
-void RpgApp::respawnPlayer() {
-    Vec3 at = spawnPoint_;
-    float facing = spawnFacing_;
-    std::string where;
+// hut's door), else where the game started.
+RpgApp::RespawnSpot RpgApp::respawnSpot() const {
+    RespawnSpot spot{spawnPoint_, spawnFacing_, {}};
     if (lastSettlement_) {
         const Settlement& s = *lastSettlement_;
         engine::Vec2 p = s.approach;
@@ -1451,19 +1462,26 @@ void RpgApp::respawnPlayer() {
             p = s.buildings.front().doorFront(1.8f);
             look = s.buildings.front().center - p;
         }
-        at = {p.x, ground_(p.x, p.y), p.y};
-        facing = engine::length(look) > 0.01f ? std::atan2(-look.x, -look.y) : 0.0f;
-        where = s.name;
+        spot.position = {p.x, ground_(p.x, p.y), p.y};
+        spot.facing = engine::length(look) > 0.01f ? std::atan2(-look.x, -look.y) : 0.0f;
+        spot.where = s.name;
     } else {
-        at.y = ground_(at.x, at.z);
+        spot.position.y = ground_(spot.position.x, spot.position.z);
     }
-    player_.respawn(at, facing);
+    return spot;
+}
+
+// ...with everything restored.
+void RpgApp::respawnPlayer() {
+    const RespawnSpot spot = respawnSpot();
+    player_.respawn(spot.position, spot.facing);
     combat_.reset();
-    world_.preload(at);
-    follow_.yaw = facing;
+    world_.preload(spot.position);
+    follow_.yaw = spot.facing;
     follow_.pitch = -0.35f;
     prevFollow_ = follow_;
-    hud_.toast(where.empty() ? std::string("You wake up, a little sore") : "You wake up in " + where, {}, Pal::Black);
+    hud_.toast(spot.where.empty() ? std::string("You wake up, a little sore") : "You wake up in " + spot.where, {},
+               Pal::Black);
 }
 
 // --- creatures ----------------------------------------------------------------------------

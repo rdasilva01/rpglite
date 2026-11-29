@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "game/items/items.h"
@@ -96,6 +97,8 @@ public:
     float gatherScale(const SkillDb& db, std::string_view skill) const;
 
     const std::unordered_map<std::string, float>& all() const { return xp_; }
+    // Replaces every skill's XP (a loaded save's all()). Unknown skills are kept.
+    void restore(std::unordered_map<std::string, float> xp) { xp_ = std::move(xp); }
 
 private:
     std::unordered_map<std::string, float> xp_;

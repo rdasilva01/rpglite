@@ -61,6 +61,7 @@ add_library(engine STATIC
   engine/proc/pattern.cpp
   engine/proc/texture_recipe.cpp
   engine/platform/input.cpp
+  engine/platform/paths.cpp
   engine/platform/screenshot.cpp
   engine/platform/time.cpp
   engine/platform/window.cpp
@@ -127,6 +128,10 @@ add_library(game STATIC
   game/render/sky_renderer.cpp
   game/render/world_renderer.cpp
   game/rpg_app.cpp
+  game/save/game_saves.cpp
+  game/save/game_state.cpp
+  game/save/save_format.cpp
+  game/save/save_game.cpp
   game/skills/level_up.cpp
   game/skills/skills.cpp
   game/start_options.cpp
@@ -195,6 +200,7 @@ if(RPGLITE_BUILD_TESTS)
     tests/proc/material_library_test.cpp
     tests/proc/pattern_test.cpp
     tests/proc/texture_recipe_test.cpp
+    tests/save/save_test.cpp
     tests/skills/skills_test.cpp
     tests/ui/font_test.cpp
     tests/ui/ui_batch_test.cpp

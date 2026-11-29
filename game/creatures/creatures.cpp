@@ -237,6 +237,33 @@ std::uint64_t Creatures::respawnTick(std::uint64_t id) const {
     return it != respawnAt_.end() ? it->second : 0;
 }
 
+std::vector<KillRecord> Creatures::killRecords() const {
+    std::unordered_map<std::uint64_t, KillRecord> records;
+    for (const auto& [id, kills] : kills_) records[id] = {id, 0.0, kills};
+    for (const auto& [id, at] : respawnAt_) {
+        if (at <= tick_) continue;
+        KillRecord& r = records[id];
+        r.id = id;
+        r.respawnSeconds = static_cast<double>(at - tick_) / static_cast<double>(kTicksPerSecond);
+    }
+    std::vector<KillRecord> out;
+    out.reserve(records.size());
+    for (const auto& [id, r] : records) out.push_back(r);
+    std::sort(out.begin(), out.end(), [](const KillRecord& a, const KillRecord& b) { return a.id < b.id; });
+    return out;
+}
+
+void Creatures::restoreKills(std::span<const KillRecord> records) {
+    respawnAt_.clear();
+    kills_.clear();
+    for (const KillRecord& r : records) {
+        if (r.kills > 0) kills_[r.id] = r.kills;
+        if (r.respawnSeconds > 0.0) {
+            respawnAt_[r.id] = tick_ + static_cast<std::uint64_t>(std::ceil(r.respawnSeconds * kTicksPerSecond));
+        }
+    }
+}
+
 float Creatures::roll(Creature& c) const {
     return engine::unitFloat(engine::hashCombine(idHash(c.id), c.rolls++));
 }

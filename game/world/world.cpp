@@ -85,6 +85,17 @@ void World::reset(std::uint32_t seed, const TerrainLayers& layers, const PropMod
     chunks_.clear();
 }
 
+void World::restore(std::unordered_set<std::uint64_t> removed,
+                    std::unordered_map<std::uint64_t, HarvestedProp> harvested,
+                    std::unordered_map<std::uint64_t, PropInstance> placed) {
+    removed_ = std::move(removed);
+    harvested_ = std::move(harvested);
+    placed_ = std::move(placed);
+    nextRegrow_ = 1e300;
+    for (const auto& [id, state] : harvested_) nextRegrow_ = std::min(nextRegrow_, state.regrowAt);
+    chunks_.clear();
+}
+
 void World::load(ChunkCoord coord) {
     const std::uint64_t start = engine::nowNs();
     const ChunkGround ground(seed_, coord);

@@ -191,6 +191,15 @@ public:
     // Times a prop was gathered (loot rolls use it).
     int timesGathered(std::uint64_t id) const;
 
+    // --- saves ----------------------------------------------------------------------------
+    // Times each prop was gathered: the plain map a save needs.
+    const std::unordered_map<std::uint64_t, int>& gatheredCounts() const { return gathered_; }
+    // Replaces it with a loaded save's, and drops everything in progress, falls too.
+    void restore(std::unordered_map<std::uint64_t, int> gathered);
+    // The loot of felled trees still falling, where it will land (a save made mid-fall keeps
+    // it as ground items).
+    std::vector<GatherDrop> pendingDrops() const;
+
 private:
     struct Work {
         float damage = 0.0f;

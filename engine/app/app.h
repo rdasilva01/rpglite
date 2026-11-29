@@ -22,7 +22,10 @@ struct AppContext {
     Window& window;
     Input& input;
     double tickSeconds;          // length of one simulation tick
-    bool quitRequested = false;  // the app sets this to exit at the end of the frame
+    // The app sets this to exit at the end of the frame; closing the window sets it too. So
+    // in shutdown() it says whether the user quit (false: the run ended by itself, after
+    // --quit-after frames).
+    bool quitRequested = false;
     std::string status;          // shown in the window title next to the frame stats
 };
 

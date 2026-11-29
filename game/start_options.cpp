@@ -23,6 +23,16 @@ Vec3 forwardOf(float yaw) {
     return {-std::sin(yaw), 0.0f, -std::cos(yaw)};
 }
 
+// Options for screenshots and checks: a run with any of them is a test run, which neither
+// loads nor writes the user's real save (only a --save-dir one).
+constexpr std::string_view kTestOptions[] = {
+    "--quit-after", "--screenshot", "--freeze-after", "--camera", "--spawn", "--ui", "--spawn-at",
+    "--spawn-near", "--drop-all", "--give-all", "--give", "--drop", "--place", "--race", "--class",
+    "--hair", "--hair-color", "--talk", "--spawn-near-creature", "--crowd", "--hit-nearest", "--hand",
+    "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
+    "--spawn-near-ore", "--autoharvest", "--reload-after",
+};
+
 }  // namespace
 
 // --- the command line --------------------------------------------------------------------------
@@ -31,6 +41,7 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
         const bool hasValue = i + 1 < argc;
+        for (const std::string_view test : kTestOptions) options.testRun = options.testRun || test == arg;
         if (std::strcmp(arg, "--quit-after") == 0 && hasValue) {
             config.quitAfterFrames = std::strtoull(argv[++i], nullptr, 10);
         } else if (std::strcmp(arg, "--screenshot") == 0 && hasValue) {
@@ -68,6 +79,7 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.camera.yaw = yaw;
             options.camera.pitch = pitch;
             options.camera.distance = distance;
+            options.cameraSet = true;
         } else if (std::strcmp(arg, "--spawn") == 0 && hasValue) {
             // x,z where the player starts (meters)
             const char* value = argv[++i];
@@ -83,8 +95,9 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             const std::string_view window = argv[++i];
             if (window == "inventory") {
                 options.window = StartWindow::Inventory;
-            } else if (window == "chest") {
+            } else if (window == "chest" || window == "chest:take") {
                 options.window = StartWindow::Chest;
+                options.chestTake = window == "chest:take";
             } else if (window == "released") {
                 options.window = StartWindow::Released;
             } else if (window == "skills") {
@@ -98,8 +111,8 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
                     if (colon != std::string_view::npos) options.craftingRecipe = std::string(rest.substr(colon + 1));
                 }
             } else {
-                engine::logError("unknown --ui state '%s' (inventory, chest, skills, crafting[:<station>[:<recipe>]], "
-                                 "released)",
+                engine::logError("unknown --ui state '%s' (inventory, chest, chest:take, skills, "
+                                 "crafting[:<station>[:<recipe>]], released)",
                                  argv[i]);
                 return false;
             }
@@ -173,6 +186,7 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.defeat = true;  // fall defeated half a second in
         } else if (std::strcmp(arg, "--time") == 0 && hasValue) {
             options.startHour = std::strtod(argv[++i], nullptr);  // the hour of day the game starts at (0..24)
+            options.startHourSet = true;
         } else if (std::strcmp(arg, "--day-minutes") == 0 && hasValue) {
             options.dayMinutes = std::strtod(argv[++i], nullptr);  // real minutes per game day (default 24)
         } else if (std::strcmp(arg, "--weather") == 0 && hasValue) {
@@ -195,6 +209,16 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.autoharvest = true;  // walk to the nearest thing the tool in hand can gather and work it
         } else if (std::strcmp(arg, "--seed") == 0 && hasValue) {
             options.seed = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        } else if (std::strcmp(arg, "--save-dir") == 0 && hasValue) {
+            options.saveDir = argv[++i];  // load and save the world's save in this directory
+        } else if (std::strcmp(arg, "--new-game") == 0) {
+            options.newGame = true;  // don't load the save; the next save replaces it
+        } else if (std::strcmp(arg, "--save-on-exit") == 0) {
+            options.saveOnExit = true;  // save when the run ends by itself too (--quit-after)
+        } else if (std::strcmp(arg, "--autosave") == 0 && hasValue) {
+            options.autosaveSeconds = std::max(0.0f, std::strtof(argv[++i], nullptr));  // seconds between autosaves, 0: off
+        } else if (std::strcmp(arg, "--reload-after") == 0 && hasValue) {
+            options.reloadAfter = std::strtof(argv[++i], nullptr);  // simulated seconds, then F9 (reload the save) once
         } else {
             engine::logError("unknown argument: %s", arg);
             return false;
@@ -203,20 +227,27 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
     if (config.screenshotPath && config.quitAfterFrames == 0) {
         config.quitAfterFrames = 60;
     }
+    if (options.view != View::World) options.testRun = true;
     return true;
 }
 
 // --- the setup they ask for (RpgApp's start-option functions) ----------------------------------
 
-// The player's look: race, class and hair from the command line.
+// The player's look: race, class and hair from the command line (what isn't given stays as
+// it is: a new game's human adventurer, or a loaded save's look).
+bool RpgApp::playerLookOptions() const {
+    return !options_.race.empty() || !options_.playerClass.empty() || !options_.hairStyle.empty() ||
+           !options_.hairColor.empty();
+}
+
 void RpgApp::applyPlayerLook() {
     const CharacterDb& db = characters_.db();
-    std::string race = options_.race.empty() ? std::string("human") : options_.race;
+    std::string race = options_.race.empty() ? playerAppearance_.race : options_.race;
     if (!db.race(race)) {
         engine::logError("--race: no race '%s' in data/characters.txt", race.c_str());
         race = db.races().front().id;
     }
-    std::string outfit = options_.playerClass.empty() ? std::string("adventurer") : options_.playerClass;
+    std::string outfit = options_.playerClass.empty() ? playerAppearance_.outfit : options_.playerClass;
     if (!db.outfit(outfit)) {
         engine::logError("--class: no class '%s' in data/characters.txt", outfit.c_str());
         outfit = db.classes().empty() ? db.outfits().front().id : db.classes().front()->id;
@@ -294,6 +325,7 @@ void RpgApp::placeStarterChest() {
             chest.yaw = std::atan2(-(player_.body().position.x - p.x), -(player_.body().position.z - p.z));
             chest.position = {p.x, chestBaseHeight(surface_, {p.x, p.z}, chest.yaw), p.z};
             chest.lootTable = "starter_chest";
+            chest.once = true;  // no chunk places it again: saves keep it
             chests_.place(chest);
             return;
         }
@@ -341,8 +373,9 @@ void RpgApp::applyStartOptions(engine::AppContext& ctx) {
             engine::logError("--spawn-near: no '%s' prop near the spawn", spawnNear.c_str());
         }
     }
-    // The starter chest would stand in the way next to creatures, ore and smithies, or under --drop's rows.
-    if (options_.spawnNearCreature.empty() && options_.spawnNearOre.empty() && !options_.spawnAtSmithy &&
+    // The starter chest comes with a new game. It would stand in the way next to creatures,
+    // ore and smithies, or under --drop's rows.
+    if (newGame_ && options_.spawnNearCreature.empty() && options_.spawnNearOre.empty() && !options_.spawnAtSmithy &&
         options_.drop.empty()) {
         placeStarterChest();
     }
@@ -424,7 +457,18 @@ void RpgApp::applyStartOptions(engine::AppContext& ctx) {
     } else if (options_.window == StartWindow::Chest) {
         const std::uint64_t id = chestId("starter", 0, 0, 0);
         openChest(ctx, id);
-        if (Chest* chest = chests_.find(id)) chest->lid = chest->prevLid = 1.0f;  // already open
+        if (Chest* chest = chests_.find(id)) {
+            chest->lid = chest->prevLid = 1.0f;  // already open
+            if (options_.chestTake) {  // chest:take: its first stack shift-clicked out, then closed
+                for (ItemStack& stack : chest->contents.slots()) {
+                    if (stack.empty()) continue;
+                    engine::logInfo("--ui chest:take: %d %s", stack.count, stack.item.c_str());
+                    quickMove(stack, inventory_.slots, items_.db());
+                    break;
+                }
+                closeWindow();
+            }
+        }
     }
     interactions_.update(player_.body().position, player_.body().facing);
 }

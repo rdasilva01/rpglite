@@ -157,6 +157,13 @@ public:
     // Every placed prop by id: the plain list a save needs.
     const std::unordered_map<std::uint64_t, PropInstance>& placedProps() const { return placed_; }
 
+    // --- saves ----------------------------------------------------------------------------
+    // Replaces the removed, harvested and placed props with a loaded save's, and drops every
+    // chunk, so they come back (next update or preload) as the save left them. Chunk
+    // listeners see them generate again.
+    void restore(std::unordered_set<std::uint64_t> removed, std::unordered_map<std::uint64_t, HarvestedProp> harvested,
+                 std::unordered_map<std::uint64_t, PropInstance> placed);
+
     std::uint32_t seed() const { return seed_; }
     int viewRadius() const { return viewRadius_; }
     void setViewRadius(int chunks) { viewRadius_ = chunks; }

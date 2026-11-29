@@ -118,6 +118,8 @@ public:
     PlayerLife::Event tickStatus(float dt);
     // Back on their feet at `position` with everything restored.
     void respawn(engine::Vec3 position, float facing);
+    // As a loaded save left them: there, alive, with these vitals, nothing under way.
+    void restore(engine::Vec3 position, float facing, const PlayerVitals& vitals);
     float flash() const { return flash_; }
 
     // --- drawing -----------------------------------------------------------------------

@@ -205,6 +205,23 @@ int Gathering::timesGathered(std::uint64_t id) const {
     return found == gathered_.end() ? 0 : found->second;
 }
 
+void Gathering::restore(std::unordered_map<std::uint64_t, int> gathered) {
+    reset();
+    falling_.clear();
+    gathered_ = std::move(gathered);
+}
+
+std::vector<GatherDrop> Gathering::pendingDrops() const {
+    std::vector<GatherDrop> out;
+    for (const FallingProp& f : falling_) {
+        if (f.landed) continue;  // it already dropped its loot
+        const Vec3 along = kUp * std::cos(f.endAngle) + f.direction * std::sin(f.endAngle);
+        const Vec3 at = f.prop.position + along * (0.5f * f.length) + kUp * 0.5f;
+        for (const ItemStack& stack : f.loot) out.push_back({stack.item, stack.count, at, {}});
+    }
+    return out;
+}
+
 int Gathering::skillLevel(const GatherWorld& w, const std::string& skill) const {
     return w.playerSkills && w.skills ? w.playerSkills->level(*w.skills, skill) : 1;
 }

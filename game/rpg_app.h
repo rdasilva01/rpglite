@@ -45,6 +45,8 @@
 #include "game/player/player.h"
 #include "game/player/player_controller.h"
 #include "game/render/world_renderer.h"
+#include "game/save/game_saves.h"
+#include "game/save/save_game.h"
 #include "game/skills/skills.h"
 #include "game/start_options.h"
 #include "game/ui/floating_text.h"
@@ -186,6 +188,13 @@ private:
     void tickCreatures(engine::AppContext& ctx, float dt);
     void tickPlayer(engine::AppContext& ctx, float dt, bool look);
     void tickEating(float dt, bool interrupt);
+    // Where a defeat brings the player back, and its name ("" without a settlement).
+    struct RespawnSpot {
+        engine::Vec3 position;
+        float facing = 0.0f;
+        std::string where;
+    };
+    RespawnSpot respawnSpot() const;
     void respawnPlayer();
     CombatWorld combatWorld();
     GatherWorld gatherWorld();
@@ -203,8 +212,20 @@ private:
     void syncCursor(engine::AppContext& ctx);
     InventoryScreen::Context screenContext(engine::AppContext& ctx);
 
+    // Saving and loading (game/save/game_state.cpp): the game to and from a SaveGame, the
+    // save file, F6 / F9, autosaves and saving on quit.
+    bool startSaves();  // init: where saves go, then this world's save loaded (true) or a new game
+    void applyOptionsOverSave(bool moved);  // --time, --camera and the look options over a loaded save
+    void captureGame(SaveGame& out) const;
+    void restoreGame(const SaveGame& game);
+    void saveGame();    // a snapshot now, written in the background ("Saved" when it's done)
+    void reloadGame();  // F9: back to the last save
+    void tickSaves(engine::AppContext& ctx);
+    void saveOnExit(const engine::AppContext& ctx);
+
     // Start options (game/start_options.cpp): the setup the command line asks for, and the
     // drivers that keep acting while the game runs.
+    bool playerLookOptions() const;
     void applyPlayerLook();
     void placeStarterChest();
     void applyStartOptions(engine::AppContext& ctx);
@@ -360,6 +381,12 @@ private:
     // The command line (start_options.h), and its drivers' counters.
     RpgOptions options_;
     StartTimers timers_;
+
+    // Saving (game/save).
+    GameSaves saves_;
+    bool newGame_ = true;     // no save was loaded: the starter chest and kit come
+    int autosaveTicks_ = 0;   // World-view ticks since the last save
+    double captureMs_ = 0.0;  // the last save's snapshot, on the main thread
 };
 
 }  // namespace rpg

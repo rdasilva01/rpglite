@@ -33,7 +33,7 @@ Settled design decisions:
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug     # configure (first run downloads and configures SDL3, ~1.5 min)
 cmake --build build                                       # build
-./build/rpglite.exe                                       # run the game (F10 quits)
+./build/rpglite.exe                                       # run the game (F10 saves and quits)
 ./build/rpglite.exe --quit-after 180                      # smoke run: exits by itself after 180 frames
 ./build/rpglite.exe --screenshot out.png                  # render 60 frames, save the last as PNG, exit
 ctest --test-dir build --output-on-failure                # run all tests
@@ -47,7 +47,7 @@ ctest --test-dir build --output-on-failure                # run all tests
   - F5 reloads `shaders/` and every `data/` file without a rebuild.
   - F2 toggles linear vs gamma lighting.
   - F4 (held, World view) fast-forwards the time of day 90x: an hour in under a second.
-  - F10 quits.
+  - F10 quits (saving first, like closing the window). In the World view F6 saves now and F9 goes back to the last save (see Saving).
   - World view (action-game controls):
     - The mouse is captured and always turns the camera; the wheel zooms.
     - Player: WASD moves relative to the camera, Shift sprints, Space jumps.
@@ -65,6 +65,13 @@ ctest --test-dir build --output-on-failure                # run all tests
   - `--spawn x,z` starts the player there instead of at `findSpawn`.
   - `--camera yaw,pitch,distance` sets the starting follow camera (radians, radians, meters). The distance isn't clamped, so far overviews work.
   - `--gamma-lighting` starts in gamma mode.
+  - Saving (see Saving):
+    - `--save-dir <dir>` loads and saves the world's save in that directory instead of the user data directory (`%APPDATA%\rpglite\saves\`).
+    - `--new-game` doesn't load the save; the next save replaces it (and the old one becomes the `.bak`).
+    - `--save-on-exit` also saves when the run ends by itself (`--quit-after`); F10 and closing the window always save.
+    - `--autosave <seconds>` sets the time between autosaves (default 180; 0: none). `--reload-after <seconds>` presses F9 once after that much simulated time.
+    - Test runs never touch the real save: a run with `--quit-after`, `--screenshot`, `--freeze-after`, a `--view` other than world, or any option that sets up a scene or drives the player (`--spawn*`, `--give*`, `--drop*`, `--place`, `--ui`, `--camera`, `--time`, the look, combat, gathering and creature options: `kTestOptions` in start_options.cpp) neither loads nor writes it. With `--save-dir` it loads and saves there, and the start options apply over the loaded save (those that move the player also set the camera and the respawn point). Use a scratch `--save-dir` for every check.
+    - End to end: `--save-dir <scratch> --save-on-exit --seed 1337 --spawn 154,-305 --hand stone_axe --autoharvest --give apple:5 --ui chest:take --quit-after 1600` fells a tree, takes from the starter chest and saves; then `--save-dir <scratch> --seed 1337 --quit-after 250 --screenshot out.png` shows it all back ("Loaded"). `--autosave 2` shows "Saved".
   - Gathering and skills:
     - `--skills woodcutting=10,mining=5.9` starts with those levels (a fraction: that far into the level, so `=4.95` levels up on the next XP).
     - `--spawn-near-ore <tier 1-5|ore item|deposit>` starts a step from the nearest ore deposit of that tier (searching chunk rings out to 3 km), facing it, the camera to the side; no starter chest then.
@@ -78,7 +85,7 @@ ctest --test-dir build --output-on-failure                # run all tests
   - Time and weather: `--time <hours>` starts at that hour of the day (default 10, mid-morning); `--day-minutes <m>` sets the real minutes per game day (default 24); `--weather rain|clear|auto` forces the weather (default auto: the seed's schedule, always dry on the first day).
   - The player's look: `--race <id>`, `--class <id>` (a class, or a villager role), `--hair <style>`, `--hair-color <material>` (ids from data/characters.txt; default human adventurer). `--seed 42 --spawn 30,10 --race elf --class mage --camera 3.14,-0.15,3.2` is a front view of the player.
   - For screenshots of the gameplay UI:
-    - `--ui inventory|chest|skills|released` opens a window at start (chest: the starter chest, lid open), or starts with the mouse released, which shows the controls; `--ui crafting...` see Crafting.
+    - `--ui inventory|chest|skills|released` opens a window at start (chest: the starter chest, lid open), or starts with the mouse released, which shows the controls; `--ui crafting...` see Crafting. `--ui chest:take` opens the starter chest, shift-clicks its first stack into the inventory and closes it again.
     - `--give-all` puts a stack of every item in the inventory (and shows pickup toasts).
     - `--drop-all` lays one of every item on the ground in front of the player, already settled.
     - `--spawn-near <item>` starts next to the nearest pickable prop giving that item (stick, stone, flower, mushroom), or a thing picked by hand that gives it (berries: a berry bush), with the camera to the side so it shows.
@@ -110,8 +117,8 @@ ctest --test-dir build --output-on-failure                # run all tests
 - `engine/` is a static library and knows nothing about the RPG. Modules:
   - `anim`: rigs, poses, skinning matrices, sockets and pose layering (`rig.h`)
   - `app`: the main loop
-  - `core`: logging, file reading, the fixed timestep and helpers for parsing the data files (`text.h`)
-  - `platform`: SDL3 window, input, time and screenshots
+  - `core`: logging, file reading and atomic writes (`file.h`), the fixed timestep and helpers for parsing the data files (`text.h`)
+  - `platform`: SDL3 window, input, time, screenshots and the user data directory (`paths.h`)
   - `gfx`: GL loader, shaders, meshes, texture arrays, colors, and effects: `FxBatch`/`FxRenderer` and particles (see Particles)
   - `ui`: the bitmap font, the 2D quad batch (`UiBatch`) and its renderer
   - `math`: vec/mat/frustum (header-only), hashing and noise (tileable or not). Add quaternions only when needed.
@@ -124,6 +131,7 @@ ctest --test-dir build --output-on-failure                # run all tests
   - Items, inventories and loot tables live in `game/items/`, the HUD and windows in `game/ui/`, and interaction in `game/play/`.
   - Skills (data, XP, levels) live in `game/skills/`; gathering (resources, tools, gates, felling) in `game/gathering/`; crafting (recipes, stations, placing them, the workshop) in `game/crafting/`; eating in `game/play/eating.*`.
   - The time of day, the sky's contents, the weather and ambient life live in `game/env/`; drawing the World view (`WorldRenderer`, `SkyRenderer`, the camera fade) in `game/render/`.
+  - Saving and loading lives in `game/save/` (the format, the save file and its thread, and RpgApp's capture and restore in `game_state.cpp`: RpgApp members, like start_options.cpp).
 - Dependencies point one way only: `game` → `engine`. If game code needs something generic, add it to the engine in a generic form.
 - Only `engine/platform` and `engine/app` include SDL headers. Engine headers forward-declare SDL types, and game code never sees SDL. Keys use `engine::Key`, whose values are USB HID codes and therefore equal SDL scancodes.
 - The game implements `engine::App` (`init` / `tick` / `render` / `shutdown`). `engine::run` owns the window, input and main loop.
@@ -228,6 +236,7 @@ ctest --test-dir build --output-on-failure                # run all tests
 - `World::groundAt(x, z)` is the material of the rendered triangle there; `World::propsNear(point, radius, kind, out)` copies the loaded props of one kind near a point (trees shedding leaves, lamps, fountains), or of every kind in a `PropKindSet` (a bitset).
 - Harvested props (gathering): `World::harvestProp(id, HarvestedProp{regrowAt, standIn, standInVariant, standInScale})` takes a prop away until the clock (`TimeOfDay::totalHours`) reaches `regrowAt`, with a stand-in of the same id in its place meanwhile (a felled tree's stump, a picked bush) or nothing. Like removals it survives streaming (generation applies the map; the chunk keeps the originals in `dormant`) and rebuilds the chunk's colliders and meshes. `regrow(now, focus, keepClear)` (RpgApp calls it every tick) puts back what's due, except loaded props within `keepClear` (24 m) of the player. `harvestedProps()` is the plain map to save; `isHarvested(id)`.
 - Placed props (the player's crafting stations): `World::placeProp(prop)` puts one in the chunk under it for good, with an id of a slot of `World::kPlacedLayer` (after every generation layer; the lowest free one); it joins the chunk's props after generation and its listeners, so it's drawn in the chunk's mesh, collides, casts its shadow and is found by `propsNear` like any prop, and comes back with its chunk. `takePlacedProp(id)` takes it away (the slot is free again), `isPlaced(id)`; `placedProps()` is the plain map to save.
+- Saves: `World::restore(removed, harvested, placed)` puts a loaded save's maps back and drops every chunk, so they regenerate with them (listeners see them again).
 - `World(false)` is CPU-only: chunks, props and colliders without meshes, for tests.
 - Terrain textures repeat every 2 m (16 px/m) and should use only pixel-sized detail. Large shapes inside a tile form a visible grid at a distance.
 
@@ -253,7 +262,7 @@ ctest --test-dir build --output-on-failure                # run all tests
   - `resolveCollisions` pushes a circle out of every collider its height span meets, so low things (logs, rocks) can be jumped over.
 - Pickables: `PropInfo::item` is set for sticks (`stick`), stones (`stone`), flowers (`flower`) and mushrooms (`mushroom`). Picking them goes through `Gathering::pick` (they're foraging resources that grow back); a pickable without resource data is removed for good.
   - `World::nearestPickable(point, radius)` returns the nearest one's id, kind, item id and position; `pickablesNear` returns all of them in range.
-  - `World::removeProp(id)` removes any prop for good. The id goes into a removed set that survives chunk unloading, generation skips it, and the chunk's colliders and meshes are rebuilt. `removedProps()` is the set to save with the game later.
+  - `World::removeProp(id)` removes any prop for good. The id goes into a removed set that survives chunk unloading, generation skips it, and the chunk's colliders and meshes are rebuilt. `removedProps()` is the set saves keep.
 
 ### Player
 - `stepPlayer` (`game/player/player.cpp`) is pure movement physics. It takes a `PlayerInput`, the camera yaw, a `GroundFn` (ground height at x, z: `World::surfaceHeight` in the game, so the feet sit on the drawn mesh) and an optional `ColliderQuery` (the world's, the chests', the villagers' and the solid creatures' colliders), and makes no GL or input calls. Tests run it on synthetic ground (flat, slope, cliff, shore) and fixed colliders.
@@ -469,7 +478,7 @@ ctest --test-dir build --output-on-failure                # run all tests
   - Contents are rolled on first open from the loot table, as a pure function of (world seed, chest id), and changes stay.
   - Chests block movement with a box collider (`chestCollider`), included in the player's collider query.
 - `treasureChestFor(ground, props)` is the procedural pass, run from a chunk listener: about 1 in 10 forest-land chunks gets a "Treasure Chest" on gentle grass or dirt, clear of trunks, rocks and bushes.
-- The starter chest (loot `starter_chest`: one of every test weapon) is placed a few steps in front of the spawn.
+- The starter chest (loot `starter_chest`: one of every test weapon) is placed a few steps in front of the spawn, in a new game only. It's `ChestPlacement::once` (nothing places it again), so saves keep it even unopened.
 - `settlementChestsFor(ground)` gives the settlements' chests standing in a chunk (`Settlement::chests`, beside huts, behind village houses, by town houses and the tavern). Ids are `chestId("hut" | "village" | "town", cell x, cell z, index)`, loot `hut_chest`, `village_chest`, `town_chest`.
 - `ChestModel`: a plank box with dark trim, a lock and a black inside, and a beveled lid hinged at the back. The lid opens (eased, 4 per second) while the chest window is open.
 
@@ -504,3 +513,22 @@ ctest --test-dir build --output-on-failure                # run all tests
   - `MarketStall`: position, yaw, the `vendor` spot behind the counter, the `customer` spot in front, its prop variant. Shops later: one per stall, plus the Shop and Tavern buildings.
   - `SettlementSpot`: Door (with the building's index), Plaza, Vendor, Well, Bench and Street spots, each with a facing. Villagers: live at Door spots, wander between Plaza, Well, Bench and Street spots inside `heart` / `radius`.
 - Tuning: `rpglite_tests -tc="settlements: dump" --no-skip` lists the settlements around the origin for a few seeds; `-tc="settlements: timing" --no-skip` times layouts, models and chunk passes (use a Release build).
+
+### Saving
+- One save per world: `world_<seed>.sav` in the user data directory (`engine::userDataDir("", "rpglite")` + `saves`, SDL's pref path: `%APPDATA%\rpglite\saves\` on Windows) or in `--save-dir`, so `--seed` picks the world. Test runs have no save at all unless `--save-dir` is given (see Commands), so screenshots and checks never touch the player's.
+- When: `init` loads it (after the data, before the first tick; else a new game: only a new game gets the starter chest and the starting kit), every 3 minutes of World-view play it autosaves (not while defeated), F6 saves, F9 reloads the last save (`restoreGame` over the running game, then the chunks around the player regenerate: about 140 ms in Release), and F10 or closing the window saves on the way out (`ctx.quitRequested` tells a quit from the end of a `--quit-after` run). Toasts: "Saved", "Loaded", "Save failed", "Save damaged: backup loaded" / "Save damaged: new game".
+- What (`SaveGame`, `game/save/save_game.h`, plain data, one section each):
+  - `[game]` the seed (a save of another world is refused), `[clock]` `TimeOfDay::totalHours` (the weather follows from it);
+  - `[player]` position, facing, the follow camera, health, stamina and mana, the look (race, class, hair, colors, variation, features), the respawn point and the last settlement entered (a point inside it). Saved while defeated, the player is saved where they'd wake up, restored;
+  - `[inventory]` all 32 slots and the hand slot (a stack held on the mouse in an open window goes back in, or at the player's feet), `[skills]` XP per skill id;
+  - `[world]` removed, harvested (regrow time, stand-in) and placed props; `[gathering]` how many times each prop was gathered (its loot seeds);
+  - `[chests]` every chest whose loot was rolled (opened once), with its placement and contents, and those placed once (`ChestPlacement::once`: the starter chest);
+  - `[ground_items]` every stack lying in the world (or still flying; the loot of a tree still falling is saved where it will land);
+  - `[creatures]` kill records: seconds until a killed creature may come back (ticks don't survive a restart) and kill counts (loot seeds).
+  - Not saved: villagers and creatures themselves (they come back from data), work in progress (a tree's damage, attacks, projectiles, particles), villagers' talk counts (they reset when villagers leave anyway), the free camera, the weather override.
+- Format (`game/save/save_format.h`): versioned text in the spirit of the data files: `rpglite-save 1`, `[section]`s of lines (a key, then words), then `end` (without it the file was cut short). Floats are written in their shortest exact form (round trips are bit for bit), ids in hex, empty words as `-`, a chest's name (spaces) last on its line; maps are written sorted, so equal games give equal files. Unknown sections and keys are skipped and missing ones keep their defaults, so older saves load in newer games and the other way round; `kSaveVersion` only goes up for changes old readers would misread. Unknown item and skill ids are kept; a prop kind the game doesn't know is left out. A bad line in a known section (or a non-finite number) makes the whole file damaged.
+- Files and threads (`GameSaves`, `game/save/game_saves.h`): `save(SaveGame)` hands the snapshot to a worker (`std::async`) that formats it and writes it with `engine::writeFileAtomic` (into `.tmp`, which replaces the save in one rename; the previous save is copied to `.bak` first); writes never overlap, `poll()` reports finished ones, `flush()` waits. A save that doesn't load (damaged, cut short, a newer format, another world's) is renamed aside (`.damaged`, `.damaged2`...: never deleted), then the `.bak` is tried; with no good backup a new game starts.
+- RpgApp's side is in `game/save/game_state.cpp` (RpgApp members, like start_options.cpp): `startSaves` (where saves go, then the load), `captureGame` (copies the state out: the only cost on the main thread), `restoreGame` (puts it back: what's under way stops, `World::restore` drops the chunks so they regenerate with the save's changes, chests and ground items are replaced, creatures respawn from data minus the kill records), `tickSaves` (F6, F9, autosaves, toasts) and `saveOnExit`. Start options that a save also holds (`--time`, `--camera`, the look) apply over a loaded save.
+- Systems' hooks: `World::restore`, `Chests::clear` / `restore`, `GroundItems::clear` / `restore`, `Gathering::gatheredCounts` / `restore` / `pendingDrops`, `Creatures::killRecords` / `restoreKills`, `PlayerSkills::all` / `restore`, `TimeOfDay::setTotalHours`, `PlayerController::restore`.
+- Adding a section (shops, the skill tree, pets): a field in `SaveGame` for the system's plain state (defaulting to "nothing yet"), a write and a read function and a row in `kSections` (save_game.cpp), and a line each in `captureGame` and `restoreGame`. Extend `sampleGame` / `checkSame` in `tests/save/save_test.cpp` so the round trip covers it.
+- Release costs: a fresh game's save is about 1.5 KB (0.03 ms to capture, 0.05 ms to format, about 2 ms to write off the main thread; loading 0.1 ms plus 0.5 ms to restore). A busy world (5000 removed and 3000 harvested props, 1000 opened chests, 1000 ground items, 500 kill records) is 543 KB: 1 ms to capture on the main thread, 2 ms to format and 1-9 ms to write on the save thread; loading it takes about 11 ms (the first read of a new file includes the virus scanner's 5 ms; the read itself is 0.25 ms, the parse 2.5 ms, the restore 2.5 ms). `rpglite_tests -tc="save: timing" --no-skip` times it (with `RPGLITE_SAVE_DUMP=<dir>` it leaves that busy save there, for `rpglite --seed 4242 --save-dir <dir>`).

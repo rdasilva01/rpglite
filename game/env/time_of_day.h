@@ -26,6 +26,8 @@ public:
     void tick(double seconds, double speed = 1.0);
     // Jumps to an hour of the current day.
     void setHour(double hour);
+    // Jumps to a moment (totalHours(): a loaded save's).
+    void setTotalHours(double hours) { total_ = hours; }
 
     double totalHours() const { return total_; }
     float hour() const;              // [0, 24)

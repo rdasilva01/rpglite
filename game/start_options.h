@@ -42,6 +42,7 @@ struct RpgOptions {
     FollowCamera camera;  // starting follow-camera yaw, pitch and distance
     std::optional<engine::Vec2> spawn;  // starting player (x, z); default: findSpawn
     StartWindow window = StartWindow::None;  // --ui inventory|chest|skills|crafting[:<station>[:<recipe>]]|released
+    bool chestTake = false;  // --ui chest:take: the starter chest's first stack taken out, the chest closed again
     std::string craftingStation;  // --ui crafting:<station> (empty: hand crafting)
     std::string craftingRecipe;   // --ui crafting:<station>:<recipe>: that recipe selected
     std::string spawnNear;  // --spawn-near <item>: start facing the nearest pickable prop (or berry bush) giving this item
@@ -105,6 +106,23 @@ struct RpgOptions {
     std::string skills;
     std::string spawnNearOre;
     bool autoharvest = false;
+    // Which of these the command line set (they then apply over a loaded save).
+    bool cameraSet = false;
+    bool startHourSet = false;
+
+    // Saving (game/save). --save-dir <dir>: load and save this world there, instead of the
+    // user data directory. --new-game: don't load the save (the next save replaces it).
+    // --save-on-exit: also save when the run ends by itself (--quit-after). --autosave
+    // <seconds>: between autosaves (0: none). --reload-after <seconds>: press F9 once then.
+    std::string saveDir;
+    bool newGame = false;
+    bool saveOnExit = false;
+    float autosaveSeconds = 180.0f;
+    float reloadAfter = 0.0f;
+    // A run for screenshots and checks (--quit-after, --screenshot, --freeze-after, or any
+    // option that sets up a scene or drives the player): it neither loads nor writes the
+    // user's real save; only --save-dir's.
+    bool testRun = false;
 };
 
 // The drivers' counters while the game runs.
@@ -115,6 +133,7 @@ struct StartTimers {
     int autofightTicks = 0;
     int autoharvestTicks = 0;
     int autoharvestStart = -1;  // props harvested when it began
+    bool reloaded = false;      // --reload-after has pressed F9
 };
 
 // Reads the command line into the engine's config (--quit-after, --screenshot,

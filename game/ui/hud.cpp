@@ -299,7 +299,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             "Tab / I inventory and crafting   K skills",
             "Station in hand: LMB place, RMB turn   Esc release mouse",
             "F1 views   F2 lighting   F3 free camera",
-            "F5 reload data   F10 quit",
+            "F5 reload data   F6 save   F9 load save   F10 quit",
         };
         float w = 0.0f;
         for (const char* line : lines) w = std::max(w, batch.textWidth(line, s));

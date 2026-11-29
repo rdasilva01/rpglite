@@ -67,6 +67,11 @@ public:
     std::span<const GroundItem> items() const { return items_; }
     std::size_t size() const { return items_.size(); }
 
+    // --- saves ------------------------------------------------------------------------
+    void clear() { items_.clear(); }
+    // Puts back a saved item as it was (where it lies, settled or still flying), with a new id.
+    std::uint32_t restore(GroundItem item);
+
 private:
     std::vector<GroundItem> items_;
     std::uint32_t nextId_ = 1;

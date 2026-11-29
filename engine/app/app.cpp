@@ -95,6 +95,7 @@ int run(const AppConfig& config, App& app) {
             input.handleEvent(event);
         }
         if (input.quitRequested()) {
+            ctx.quitRequested = true;  // the window was closed: shutdown() sees a quit
             break;
         }
 

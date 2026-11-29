@@ -179,6 +179,16 @@ void PlayerController::respawn(Vec3 position, float facing) {
     iframes_ = 1.5f;  // a moment to get bearings
 }
 
+void PlayerController::restore(Vec3 position, float facing, const PlayerVitals& vitals) {
+    life_ = {};
+    vitals_ = vitals;
+    vitals_.health = std::max(1.0f, std::min(vitals_.health, vitals_.maxHealth));
+    drive_ = {};
+    place(position, facing);
+    flash_ = stagger_ = recoil_ = prevRecoil_ = iframes_ = 0.0f;
+    sprinting_ = false;
+}
+
 // --- drawing -----------------------------------------------------------------------------------
 
 void PlayerController::layered(const PoseValues& attack, float weight, engine::Pose& pose, Vec3& grip) const {

@@ -39,6 +39,9 @@ struct ChestPlacement {
     std::string lootTable;  // data/loot.txt table rolled on first open; empty = starts empty
     std::string name = "Chest";
     int slots = 24;  // 8 per row in the chest window
+    // Placed once by the game rather than by chunk generation (the starter chest): saves
+    // keep it even unopened, since nothing would place it again.
+    bool once = false;
 };
 
 // A stable chest id from a kind ("treasure", "village"...), two coordinates (usually a
@@ -73,6 +76,12 @@ public:
 
     void setOpen(std::uint64_t id, bool open);
     void tick(float dt);  // animates the lids
+
+    // --- saves ------------------------------------------------------------------------
+    // Forgets every chest (before a save loads; chunk generation places its chests again).
+    void clear() { chests_.clear(); }
+    // A saved chest, as saved: placed, with its contents (also when its chunk placed it already).
+    Chest& restore(const ChestPlacement& placement, Container contents, bool filled);
     // Chests within `radius` of `point` (horizontal distance).
     void near(engine::Vec3 point, float radius, std::vector<const Chest*>& out) const;
     // Fits ColliderQuery, like World::collidersNear.

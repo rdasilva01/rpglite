@@ -141,6 +141,16 @@ Container& Chests::contents(Chest& chest, const ItemDb& db, const LootTables& lo
     return chest.contents;
 }
 
+Chest& Chests::restore(const ChestPlacement& placement, Container contents, bool filled) {
+    Chest& chest = chests_[placement.id];
+    chest.placement = placement;
+    chest.contents = std::move(contents);
+    chest.filled = filled;
+    chest.open = false;
+    chest.lid = chest.prevLid = 0.0f;
+    return chest;
+}
+
 void Chests::setOpen(std::uint64_t id, bool open) {
     if (Chest* chest = find(id)) chest->open = open;
 }

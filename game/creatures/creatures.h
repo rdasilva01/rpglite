@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -151,6 +152,15 @@ struct CreatureGroup {
     std::uint64_t attacker = 0;      // packs: whose turn it is to attack
 };
 
+// A creature's kill record as a save keeps it: how long until it may come back, in seconds
+// of simulation (ticks don't survive a restart), and how many times it was killed (that
+// seeds its loot rolls).
+struct KillRecord {
+    std::uint64_t id = 0;
+    double respawnSeconds = 0.0;  // 0: it may come back
+    std::uint32_t kills = 0;
+};
+
 // Every creature near the player. Groups (spawnGroupsInCell) spawn when their home comes
 // within kSpawnDistance and leave past kDespawnDistance; killed creatures stay dead for
 // kRespawnTicks. Behaviour runs in tick(). Pure: no GL (CreatureView draws them).
@@ -160,7 +170,8 @@ public:
     static constexpr float kDespawnDistance = 180.0f;
     static constexpr float kFreezeDistance = 95.0f;  // farther creatures stand still (unless fleeing or hunting)
     static constexpr std::size_t kMaxActive = 120;
-    static constexpr std::uint64_t kRespawnTicks = 60 * 60 * 5;  // five minutes of simulation
+    static constexpr std::uint64_t kTicksPerSecond = 60;  // the fixed tick
+    static constexpr std::uint64_t kRespawnTicks = kTicksPerSecond * 60 * 5;  // five minutes of simulation
     static constexpr float kCorpseSeconds = 6.0f;              // a body lies, then sinks away
 
     // Loot tables and where drops go. Without them, deaths drop nothing.
@@ -214,6 +225,10 @@ public:
     bool waitingToRespawn(std::uint64_t id) const;
     std::uint64_t respawnTick(std::uint64_t id) const;
     std::uint64_t ticks() const { return tick_; }
+    // Every kill record (sorted by id), for a save; restoreKills replaces them with a loaded
+    // save's, counting the waits from now.
+    std::vector<KillRecord> killRecords() const;
+    void restoreKills(std::span<const KillRecord> records);
     // Bumped whenever creatures come or go (views drop what they kept for those who left).
     int changes() const { return changes_; }
     const CreatureDb* db() const { return db_; }
