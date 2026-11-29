@@ -240,6 +240,51 @@ TEST_CASE("menu: options rebinds a key through capture, and a taken one asks fir
     CHECK(settings.bindings.conflicts().empty());
 }
 
+TEST_CASE("menu: the save question takes a typed name over the suggestion, Backspace clears it") {
+    SaveScreen screen;
+    screen.open(SaveScreen::Mode::Save);
+    std::vector<SlotSummary> slots(kManualSlots);
+    for (int i = 0; i < kManualSlots; ++i) slots[static_cast<std::size_t>(i)].ref = SlotRef::manual(i + 1);
+    SaveScreen::Context ctx{ui::Canvas::forWindow(1600, 900), {-1.0f, -1.0f}, 0.0f};
+    ctx.slots = &slots;
+    ctx.autoName = "Brindlemoor";
+    engine::Input input;
+    const auto enter = [&] {
+        input.setKey(engine::Key::Return, true);
+        const SaveScreen::Request r = screen.handleInput(input, ctx);
+        input.endTick();
+        input.setKey(engine::Key::Return, false);
+        input.endTick();
+        return r;
+    };
+    // Typed: replaces the suggestion.
+    screen.choose(ctx, 1);
+    CHECK(screen.typing());
+    ctx.typed = "My camp";
+    CHECK(screen.handleInput(input, ctx).kind == SaveScreen::Request::Kind::None);
+    ctx.typed = {};
+    SaveScreen::Request r = enter();
+    CHECK(r.kind == SaveScreen::Request::Kind::Save);
+    CHECK(r.slot == SlotRef::manual(2));
+    CHECK(r.name == "My camp");
+    // Nothing typed: the suggestion.
+    screen.choose(ctx, 0);
+    r = enter();
+    CHECK(r.name == "Brindlemoor");
+    // Cleared with Backspace: the suggestion again (a save always has a name).
+    screen.choose(ctx, 0);
+    input.setKey(engine::Key::Backspace, true);
+    screen.handleInput(input, ctx);
+    input.setKey(engine::Key::Backspace, false);
+    input.endTick();
+    r = enter();
+    CHECK(r.kind == SaveScreen::Request::Kind::Save);
+    CHECK(r.name == "Brindlemoor");
+    // Esc backs out of the screen.
+    input.setKey(engine::Key::Escape, true);
+    CHECK(screen.handleInput(input, ctx).kind == SaveScreen::Request::Kind::Back);
+}
+
 // --- save slots ----------------------------------------------------------------------------------------
 
 TEST_CASE("save slots: file names, tags and the texts the cards show") {

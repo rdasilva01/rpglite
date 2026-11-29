@@ -143,6 +143,7 @@ void SaveScreen::choose(const Context& ctx, int entry) {
     if (mode_ == Mode::Save) {
         dialog_ = Dialog::Save;
         field_ = ctx.autoName.substr(0, kNameLength);
+        fieldFresh_ = true;
     } else if (!s.exists) {
         message_ = slotTag(s.ref) + " is empty.";
     } else if (s.damaged) {
@@ -158,6 +159,7 @@ SaveScreen::Request SaveScreen::confirm(const Context& ctx) {
     if (d == Dialog::NewGame) {
         if (dialogChoice_ == 1) {  // Random: another seed, the question stays
             field_ = std::to_string(ctx.randomSeed);
+            fieldFresh_ = true;
             return r;
         }
         dialog_ = Dialog::None;
@@ -205,12 +207,26 @@ SaveScreen::Request SaveScreen::handleInput(const engine::Input& input, const Co
         const int buttons = shapeOf(kind).buttons;
         const menu::Nav nav = menu::readNav(input, typing());
         if (typing()) {
+            // The suggestion starts selected: typing replaces it, Backspace clears it. Held,
+            // Backspace repeats.
             const std::size_t limit = dialog_ == Dialog::Save ? kNameLength : kSeedLength;
             for (const char ch : ctx.typed) {
                 const bool ok = dialog_ == Dialog::Save ? printable(ch) : (ch >= '0' && ch <= '9');
-                if (ok && field_.size() < limit) field_ += ch;
+                if (!ok) continue;
+                if (fieldFresh_) field_.clear();
+                fieldFresh_ = false;
+                if (field_.size() < limit) field_ += ch;
             }
-            if (nav.clear && !field_.empty()) field_.pop_back();
+            const bool held = input.down(engine::Key::Backspace) && ctx.time >= repeatAt_;
+            if (nav.clear || held) {
+                if (fieldFresh_) {
+                    field_.clear();
+                } else if (!field_.empty()) {
+                    field_.pop_back();
+                }
+                fieldFresh_ = false;
+                repeatAt_ = ctx.time + (nav.clear ? 0.45f : 0.05f);
+            }
         }
         int hovered = -1;
         for (int i = 0; i < buttons; ++i) {
@@ -267,6 +283,7 @@ SaveScreen::Request SaveScreen::handleInput(const engine::Input& input, const Co
             dialog_ = Dialog::NewGame;
             dialogChoice_ = 0;
             field_ = std::to_string(ctx.randomSeed);
+            fieldFresh_ = true;
             return {};
         }
         choose(ctx, f);
@@ -414,6 +431,7 @@ void SaveScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
         ui::drawSlot(batch, c, f, ui::SlotLook::Normal);
         const std::string shown = menu::fitText(batch, c, field_, f.w - u * 10);
         const float tw = batch.textWidth(shown, c.scale);
+        if (fieldFresh_ && !shown.empty()) batch.rect({f.x + u * 3, f.y + u * 3, tw + u * 2, u * 10}, rgba(Pal::Lavender));  // selected
         batch.text(f.x + u * 4, f.y + u * 4, shown, c.scale, rgba(Pal::Black));
         if (std::fmod(ctx.time, 1.0f) < 0.6f) batch.rect({f.x + u * 5 + tw, f.y + u * 3, u, u * 9}, rgba(Pal::Black));  // the caret
     }

@@ -90,6 +90,8 @@ private:
     std::string message_;
     engine::Vec2 lastMouse_{-1.0f, -1.0f};
     std::optional<SlotRef> focusRef_;  // a slot to focus once the list is known
+    bool fieldFresh_ = false;  // the field holds the suggestion, selected: typing replaces it
+    float repeatAt_ = 0.0f;    // a held Backspace deletes again at this time
 };
 
 }  // namespace rpg

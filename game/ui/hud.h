@@ -74,6 +74,7 @@ public:
         bool largePrompt = false;
         bool showItemName = true;
         const std::vector<std::string>* controls = nullptr;
+        std::string interactKey = "E";  // the prompt's key (the Interact binding)
     };
     static constexpr float kFinisherSeconds = 1.4f;
     void draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& view) const;

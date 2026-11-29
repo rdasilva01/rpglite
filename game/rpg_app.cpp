@@ -207,7 +207,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     }
     prevFollow_ = follow_;
 
-    engine::logInfo("world seed %u | WASD: walk, Shift: run (Caps Lock: always run) | F1: next view | "
+    engine::logInfo("world seed %u | F1: next view | "
                     "F5: reload shaders + data | F2: lighting | F3: free camera | "
                     "F4 (hold): fast-forward time | Esc: pause menu (options, controls, save, load) | F10: quit | %s",
                     seed_, controlsSummary(bindings()).c_str());
@@ -838,6 +838,10 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
     view.showToasts = settings_.toasts;
     view.largePrompt = settings_.largePrompts;
     view.showItemName = settings_.itemNames;
+    view.interactKey = "?";
+    for (int slot = kBindingSlots - 1; slot >= 0; --slot) {  // the Interact key the prompt shows: its first
+        if (const Binding b = bindings().get(Action::Interact, slot); !b.empty()) view.interactKey = bindingName(b);
+    }
     view.coins = trading_.coins();
     view.holdProgress = holdTarget_ ? holdTime_ / kHoldSeconds : 0.0f;
     if (!freeCamera_ && player_.alive()) {
@@ -848,7 +852,8 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
         view.finisherAge = combo.finisherAge;
     }
     if (const std::optional<Placement>& preview = workshop_.preview(); preview && !freeCamera_) {
-        view.hint = preview->ok() ? std::string("LMB place   RMB turn") : std::string(placeBlockText(preview->block));
+        view.hint = preview->ok() ? bindings().label(Action::Attack) + " place   " + bindings().label(Action::HeavyAttack) + " turn"
+                                  : std::string(placeBlockText(preview->block));
         view.hintColor = preview->ok() ? Pal::Cream : Pal::Pink;
     }
     if (forgeScreen_.isOpen()) {

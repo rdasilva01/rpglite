@@ -483,7 +483,7 @@ void OptionsScreen::draw(engine::UiBatch& batch, const GameSettings& settings, c
     // The conflict question over everything.
     if (conflict_) {
         const Conflict& k = *conflict_;
-        const float w = std::min(l.panel.w - u * 16, u * 250);
+        const float w = std::min(l.panel.w - u * 16, u * 290);
         const UiRect box{menu::snap(c, l.panel.x + (l.panel.w - w) * 0.5f), menu::snap(c, l.panel.y + l.panel.h * 0.5f - u * 34), w,
                          u * 70};
         batch.rect({l.panel.x, l.panel.y, l.panel.w, l.panel.h}, rgba(Pal::Black, 0.25f));
@@ -491,11 +491,15 @@ void OptionsScreen::draw(engine::UiBatch& batch, const GameSettings& settings, c
         const std::string key = bindingName(k.binding);
         const std::string theirs(actionInfo(k.other.action).name);
         const std::string old = bindingName(settings.bindings.get(k.action, k.slot));
-        const std::string line1 = key + " is " + theirs + "'s " + slotWord(k.other.slot) + ".";
-        const std::string line2 = old.empty() ? "Swap or Replace: " + theirs + " loses it."
-                                              : "Swap: " + theirs + " gets " + old + ".  Replace: " + theirs + " loses it.";
-        batch.text(box.x + u * 6, box.y + u * 6, menu::fitText(batch, c, line1, box.w - u * 12), c.scale, rgba(Pal::Black));
-        batch.text(box.x + u * 6, box.y + u * 18, menu::fitText(batch, c, line2, box.w - u * 12), c.scale, rgba(Pal::Umber));
+        const std::string lines[] = {
+            key + " is already " + theirs + "'s " + slotWord(k.other.slot) + ".",
+            old.empty() ? "Swap: " + theirs + " is left without it." : "Swap: " + theirs + " gets " + old + " instead.",
+            "Replace: " + theirs + " loses " + key + ".",
+        };
+        for (int i = 0; i < 3; ++i) {
+            batch.text(box.x + u * 6, box.y + u * static_cast<float>(5 + 11 * i), menu::fitText(batch, c, lines[i], box.w - u * 12),
+                       c.scale, rgba(i == 0 ? Pal::Black : Pal::Umber));
+        }
         static constexpr std::string_view kChoices[] = {"Swap", "Replace", "Cancel"};
         for (int i = 0; i < 3; ++i) {
             const UiRect b = conflictButton(c, l, i);

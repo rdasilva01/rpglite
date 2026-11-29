@@ -302,9 +302,9 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         const float q = pc.px(1.0f);
         std::string text = t.verb + " " + t.name;
         if (t.count > 1) text += " x" + std::to_string(t.count);
-        const std::string holdText = t.hold.empty() ? std::string() : "Hold E: " + t.hold;
+        const std::string holdText = t.hold.empty() ? std::string() : "Hold " + view.interactKey + ": " + t.hold;
         const float textW = batch.textWidth(text, ps);
-        const float keyW = q * 11;  // the key's cell: 3 + the letter + 3
+        const float keyW = std::max(q * 11, batch.textWidth(view.interactKey, ps) + q * 6);  // the key: 3 + its name + 3
         const float holdW = holdText.empty() ? 0.0f : batch.textWidth(holdText, ps) + q * 6;
         const float w = std::max(q * 1 + keyW + q * 1 + q * 3 + textW + q * 4, holdW);
         const float h = q * (t.hold.empty() ? 14 : 27);
@@ -330,7 +330,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         batch.rect(key, rgba(Pal::Butter));
         batch.rect({key.x, key.bottom() - q, key.w, q}, rgba(Pal::Ochre));
         batch.rect({key.right(), y + q, q, q * 12}, rgba(Pal::Black));
-        small.push_back({key.x + std::round((keyW - batch.textWidth("E", ps)) / (2.0f * q)) * q, y + q * 3, "E",
+        small.push_back({key.x + std::round((keyW - batch.textWidth(view.interactKey, ps)) / (2.0f * q)) * q, y + q * 3, view.interactKey,
                          rgba(Pal::Black), false});
         small.push_back({key.right() + q * 4, y + q * 3, text, rgba(Pal::Black), false});
         // A small tail pointing down at the target.
