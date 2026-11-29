@@ -485,6 +485,7 @@ void Creatures::tick(float dt, const CreaturePlayer& player, const CreatureWorld
         if (c.body.walkPhase > engine::kTwoPi) {  // wrap both so the blend stays continuous
             c.body.walkPhase -= engine::kTwoPi;
             c.prevBody.walkPhase -= engine::kTwoPi;
+            c.prevMotion.walkPhase -= engine::kTwoPi;  // rendering blends the motions
         }
         c.motion.walkPhase = c.body.walkPhase;
         c.motion.walkAmount = c.body.walkAmount;

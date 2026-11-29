@@ -62,6 +62,8 @@ struct PlayerPoseLayers {
     PoseValues attack;        // the attack in progress (or the aim), already cross-faded
     float attackWeight = 0.0f;
     engine::Vec3 grip;        // the weapon's rest angle in the hand
+    engine::Vec3 carry;       // running, its angle in the character's frame (Moveset::carry)
+    bool hasCarry = false;
     bool leftHand = false;    // the weapon is held in the left hand (bows)
     float ready = 0.0f;       // 0..1 the combat stance (after attacks, with enemies near)
 };
@@ -75,12 +77,14 @@ public:
     static constexpr float kHurtIframes = 0.6f;     // seconds the player can't be hurt after a hit
     static constexpr float kStaggerSeconds = 0.35f; // control lost after a hit
     static constexpr float kSprintStamina = 14.0f;  // per second
-    static constexpr float kSprintStride = 2.5f;    // meters per walk cycle at sprint speed
 
     // --- the model ---------------------------------------------------------------------
     void build(const CharacterDb& db, const Appearance& appearance, const MaterialLookup& layerOf);
+    // The rig and shape of a built character without uploading it (tests pose the player
+    // without GL; nothing draws).
+    void assignModel(const CharacterBuild& build) { model_.assign(build); }
     const CharacterModel& model() const { return model_; }
-    float height() const { return model_.empty() ? 1.45f : model_.shape().height; }
+    float height() const { return model_.rigged() ? model_.shape().height : 1.45f; }
 
     // --- the body ----------------------------------------------------------------------
     PlayerState& body() { return body_; }
@@ -129,7 +133,8 @@ public:
     // recoil, the defeat fall) and adds it to `out`.
     void collect(float alpha, const PlayerPoseLayers& layers, const GroundFn& ground,
                  std::vector<CharacterInstance>& out);
-    // Bone transforms (model space) and the world matrix, as last collected.
+    // The pose, bone transforms (model space) and the world matrix, as last collected.
+    const engine::Pose& pose() const { return pose_; }
     const BoneMatrices& boneTransforms() const { return transforms_; }
     const engine::Mat4& world() const { return world_; }
     // The held weapon's frame in the world as last collected: the hand socket, turned by
@@ -141,8 +146,14 @@ public:
     engine::Mat4 weaponWorldWith(const PoseValues& attack, float weight) const;
 
 private:
-    void layered(const PoseValues& attack, float weight, engine::Pose& pose, engine::Vec3& grip) const;
+    // The combat layers over a base pose; `feet` keeps the unkeyed legs planted (not needed
+    // for the hand alone: weapon trails).
+    void layered(const PoseValues& attack, float weight, engine::Pose& pose, engine::Vec3& grip, bool feet = true) const;
     engine::Mat4 handWorld(const engine::Pose& pose, engine::Vec3 grip) const;
+    // The grip with the hand steadying the held item against the walk's arm swing (toward
+    // its carry: Moveset::carry when running), off while actions and the stance pose the
+    // hand.
+    engine::Vec3 steadied(const CharacterMotion& motion, const PlayerPoseLayers& layers, engine::Vec3 grip) const;
 
     CharacterModel model_;
     PlayerState body_, prevBody_;
@@ -156,10 +167,12 @@ private:
     float recoil_ = 0.0f, prevRecoil_ = 0.0f;  // 0..1 the hit recoil, fading
     bool sprinting_ = false;
     float lastSpeed_ = 0.0f;  // for the animation's acceleration
+    float accelEased_ = 0.0f, turnEased_ = 0.0f;  // the first stage of easing motion_.accel and .turn
 
     // The last collected frame.
     engine::Pose pose_;
     engine::Pose basePose_;  // before the combat layers, for weaponWorldWith
+    FeetPlacement baseFeet_;  // where the base pose put the feet (layers keep them there)
     PlayerPoseLayers layers_;
     BoneMatrices transforms_{};
     engine::Mat4 world_;

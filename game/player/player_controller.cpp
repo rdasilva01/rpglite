@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/anim/ik.h"
 #include "engine/math/scalar.h"
 #include "game/character/character_builder.h"
 
@@ -13,6 +14,12 @@ using engine::Mat4;
 using engine::Vec3;
 
 constexpr float kAnimationClockWrap = 3600.0f;  // character idle animation time wraps here
+constexpr Vec3 kStraightElbow{0.12f, 0.0f, 0.0f};  // an attack's elbow when it doesn't key one
+constexpr Vec3 kStraightKnee{-0.05f, 0.0f, 0.0f};
+// How much of the arm swing the hand takes out of a held item, walking and running.
+constexpr float kSteadyWalk = 0.85f, kSteadyRun = 0.7f;
+constexpr float kWalkTilt = 0.3f;  // walking, a held item tips forward-down from the rest arm's angle
+constexpr Vec3 kHeldRunArm{0.4f, 0.0f, 0.1f};  // running, the weapon arm sweeps back this much less, and out
 
 float wrapAngle(float a) {
     return angleDelta(0.0f, a);
@@ -99,7 +106,8 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
 
     PlayerTuning tuning;
     tuning.height = height();
-    tuning.sprintStride = kSprintStride;
+    tuning.strideLeg = model_.rigged() ? model_.shape().hipHeight : 0.36f;  // planted feet keep up with the ground
+    tuning.fullStrideSpeed = 1.0f;
     tuning.walkSpeed *= drive_.speedScale;
     tuning.sprintSpeed *= drive_.speedScale;
     PlayerInput input;
@@ -145,10 +153,14 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
     const float now = speed();
     ease(motion_.run, smoothstep((now - 2.2f) / 2.2f), 14.0f);
     ease(motion_.sprint, engine::clamp((now - 5.4f) / 3.2f, 0.0f, 1.0f), 10.0f);
+    // (These two step whenever the speed or the turn starts or stops changing: eased in two
+    // stages, the lean and the bank they drive start and settle smoothly.)
     const float accel = drive_.dash || !body_.onGround ? 0.0f : (now - lastSpeed_) / dt / 40.0f;
-    ease(motion_.accel, engine::clamp(accel, -1.0f, 1.0f), 12.0f);
+    ease(accelEased_, engine::clamp(accel, -1.0f, 1.0f), 24.0f);
+    ease(motion_.accel, accelEased_, 24.0f);
     lastSpeed_ = now;
-    ease(motion_.turn, engine::clamp(angleDelta(facingBefore, body_.facing) / dt / 12.0f, -1.0f, 1.0f), 10.0f);
+    ease(turnEased_, engine::clamp(angleDelta(facingBefore, body_.facing) / dt / 12.0f, -1.0f, 1.0f), 20.0f);
+    ease(motion_.turn, turnEased_, 20.0f);
     motion_.takeoff = input.jump && wasOnGround && !body_.onGround ? 1.0f : std::max(0.0f, motion_.takeoff - dt / 0.28f);
     if (!wasOnGround && body_.onGround && fallSpeed > 2.5f) {
         motion_.land = std::max(motion_.land, engine::clamp((fallSpeed - 2.0f) / 11.0f, 0.2f, 1.0f));
@@ -211,9 +223,29 @@ void PlayerController::restore(Vec3 position, float facing, const PlayerVitals& 
 
 // --- drawing -----------------------------------------------------------------------------------
 
-void PlayerController::layered(const PoseValues& attack, float weight, engine::Pose& pose, Vec3& grip) const {
+void PlayerController::layered(const PoseValues& keyed, float weight, engine::Pose& pose, Vec3& grip, bool feet) const {
     const HumanoidBones& b = model_.shape().bones;
-    const std::array<int, PoseValues::kCount> boneOf = {b.root, b.body, b.head, b.armL, b.armR, b.legL, b.legR, -1, -1, -1};
+    const std::array<int, PoseValues::kCount> boneOf = {
+        b.root, b.body, b.head, b.armL, b.armR, b.legL, b.legR, b.forearmL, b.forearmR, b.shinL, b.shinR, -1, -1, -1};
+    // An attack that keys an arm or a leg and not its elbow or knee holds that joint
+    // nearly straight (the walk's bend would swing the weapon off its arc).
+    PoseValues attack = keyed;
+    const auto joint = [&](PoseBone limb, PoseBone bend, Vec3 straight) {
+        const auto l = static_cast<std::size_t>(limb), j = static_cast<std::size_t>(bend);
+        if (!attack.set[l] || attack.set[j]) return;
+        attack.set[j] = true;
+        attack.value[j] = straight;
+        attack.weight[j] = attack.weight[l];
+    };
+    joint(PoseBone::ArmL, PoseBone::ElbowL, kStraightElbow);
+    joint(PoseBone::ArmR, PoseBone::ElbowR, kStraightElbow);
+    joint(PoseBone::LegL, PoseBone::KneeL, kStraightKnee);
+    joint(PoseBone::LegR, PoseBone::KneeR, kStraightKnee);
+    const auto legWeight = [&](PoseBone limb) {
+        const auto l = static_cast<std::size_t>(limb);
+        return attack.set[l] ? engine::clamp(weight * attack.weight[l], 0.0f, 1.0f) : 0.0f;
+    };
+    const float keyedL = legWeight(PoseBone::LegL), keyedR = legWeight(PoseBone::LegR);
     const float scale = model_.shape().scale;
     grip = layers_.grip;
     // The stance adds to the base pose (walking arms keep swinging, a little differently).
@@ -250,6 +282,60 @@ void PlayerController::layered(const PoseValues& attack, float weight, engine::P
             r += wrapAngles(attack.value[i] - r) * w;
         }
     }
+    // A keyed leg's foot follows its shin; the others stay planted where the base pose put
+    // them while the attack moves the hips (crouches bend the knees, spins carry the feet).
+    for (const auto& [foot, share] : {std::pair{b.footL, keyedL}, std::pair{b.footR, keyedR}}) {
+        if (foot >= 0 && foot < static_cast<int>(pose.rotation.size())) {
+            pose.rotation[static_cast<std::size_t>(foot)] *= 1.0f - share;
+        }
+    }
+    if (feet) keepFeet(model_.shape(), model_.rig(), basePose_, baseFeet_, pose, {1.0f - keyedL, 1.0f - keyedR});
+}
+
+Vec3 PlayerController::steadied(const CharacterMotion& motion, const PlayerPoseLayers& layers, Vec3 grip) const {
+    const HumanoidBones& b = model_.shape().bones;
+    const bool left = layers.leftHand;
+    const int arm = left ? b.armL : b.armR, fore = left ? b.forearmL : b.forearmR;
+    if (arm < 0 || fore < 0 || !alive()) return grip;
+    // Not while an attack, the aim or eating moves the hand, nor in the combat stance.
+    float action = 0.0f;
+    for (std::size_t i = 0; i < PoseValues::kCount; ++i) {
+        if (layers.attack.set[i]) action = std::max(action, layers.attack.weight[i] * layers.attackWeight);
+    }
+    const float strength = strideShare(motion) * (1.0f - engine::clamp(action, 0.0f, 1.0f)) *
+                           (1.0f - engine::clamp(layers.ready, 0.0f, 1.0f));
+    if (strength <= 1e-3f) return grip;
+    const Mat4 hand = engine::eulerRotation(pose_.rotation[static_cast<std::size_t>(arm)]) *
+                      engine::eulerRotation(pose_.rotation[static_cast<std::size_t>(fore)]);  // in the chest's frame
+    const Mat4 natural = hand * engine::eulerRotation(grip);
+    // How the hand holds it with the arm at rest (where it hangs on average, with the
+    // stance), and how the arm's swing turns it from there.
+    const auto stance = [&](PoseBone bone) {
+        const auto i = static_cast<std::size_t>(bone);
+        return layers.stance.set[i] ? layers.stance.value[i] * layers.stance.weight[i] : Vec3{};
+    };
+    const float trail = armTrail(motion);
+    const ArmRest rest = armRest(motion, left);
+    Vec3 restUpper = rest.upper + stance(left ? PoseBone::ArmL : PoseBone::ArmR);
+    if (layers.hasCarry) restUpper += left ? engine::mirrorRotation(kHeldRunArm * trail) : kHeldRunArm * trail;
+    const float restElbow = rest.elbow + stance(left ? PoseBone::ElbowL : PoseBone::ElbowR).x;
+    const Mat4 still = engine::eulerRotation(restUpper) * engine::eulerRotation({restElbow, 0.0f, 0.0f}) *
+                       engine::eulerRotation(grip);
+    const Mat4 swing = engine::transposedRotation(still) * natural;
+    // Walking it's carried as at rest, straight ahead (not turned in with the elbow) and
+    // tipped a little down; running, as the moveset's carry has it, in the character's
+    // frame (the chest leans and twists under it). The hand keeps a little of the swing: a
+    // bob.
+    const Mat4 walking = engine::rotationX(-kWalkTilt) * engine::eulerRotation({restUpper.x, 0.0f, restUpper.z}) *
+                         engine::eulerRotation({restElbow, 0.0f, 0.0f}) * engine::eulerRotation(grip);
+    Mat4 chest;
+    for (const int bone : {b.root, b.body, b.chest}) {
+        if (bone >= 0) chest = chest * engine::eulerRotation(pose_.rotation[static_cast<std::size_t>(bone)]);
+    }
+    const Mat4 carried = engine::transposedRotation(chest) * engine::eulerRotation(layers.carry);
+    const Mat4 target = layers.hasCarry ? engine::slerpRotation(walking, carried, trail) : walking;
+    const Mat4 steady = target * engine::slerpRotation(Mat4{}, swing, 1.0f - engine::lerp(kSteadyWalk, kSteadyRun, trail));
+    return engine::eulerFromRotation(engine::transposedRotation(hand) * engine::slerpRotation(natural, steady, strength));
 }
 
 Mat4 PlayerController::handWorld(const engine::Pose& pose, Vec3 grip) const {
@@ -263,32 +349,38 @@ Mat4 PlayerController::handWorld(const engine::Pose& pose, Vec3 grip) const {
 }
 
 Mat4 PlayerController::socketWorld(std::string_view socket) const {
-    if (model_.empty()) return world_;
+    if (!model_.rigged()) return world_;
     const engine::Rig& rig = model_.rig();
     const std::size_t n = std::min(rig.size(), transforms_.size());
     return world_ * engine::socketTransform(rig, std::span<const Mat4>(transforms_.data(), n), rig.socket(socket));
 }
 
 Mat4 PlayerController::weaponWorldWith(const PoseValues& attack, float weight) const {
-    if (model_.empty()) return weaponWorld_;
+    if (!model_.rigged()) return weaponWorld_;
     engine::Pose pose = basePose_;
     Vec3 grip;
-    layered(attack, weight, pose, grip);
+    layered(attack, weight, pose, grip, false);  // the hand doesn't hang on the legs
     return handWorld(pose, grip);
 }
 
 void PlayerController::collect(float alpha, const PlayerPoseLayers& layers, const GroundFn& ground,
                                std::vector<CharacterInstance>& out) {
-    if (model_.empty()) return;
+    if (!model_.rigged()) return;
     const PlayerState b = blendPlayer(prevBody_, body_, alpha);
     CharacterMotion motion = blendMotion(prevMotion_, motion_, alpha);
     motion.walkPhase = b.walkPhase;
     motion.walkAmount = b.walkAmount;
+    motion.stride = b.stride;
     motion.ready = layers.ready;
     const CharacterShape& shape = model_.shape();
     const engine::Rig& rig = model_.rig();
     const HumanoidBones& bones = shape.bones;
-    animateCharacter(shape, rig, motion, pose_);
+    animateCharacter(shape, rig, motion, pose_, footGround(ground, b.position, b.facing), &baseFeet_);
+    if (layers.hasCarry) {  // running with a weapon: its arm sweeps back less, so it can point ahead
+        const int arm = layers.leftHand ? bones.armL : bones.armR;
+        const Vec3 less = kHeldRunArm * armTrail(motion);
+        if (arm >= 0) pose_.rotation[static_cast<std::size_t>(arm)] += layers.leftHand ? engine::mirrorRotation(less) : less;
+    }
     basePose_ = pose_;
     layers_ = layers;
     Vec3 grip;
@@ -319,13 +411,22 @@ void PlayerController::collect(float alpha, const PlayerPoseLayers& layers, cons
         set(bones.armL, {0.3f, 0.0f, -1.25f});
         set(bones.armR, {-0.2f, 0.0f, 1.35f});
         set(bones.legL, {-0.25f, 0.0f, -0.15f});
-        set(bones.legR, {0.1f, 0.0f, 0.12f});
+        set(bones.legR, {0.35f, 0.0f, 0.12f});
+        set(bones.forearmL, {0.35f, 0.0f, 0.0f});
+        set(bones.forearmR, {0.5f, 0.0f, 0.0f});
+        set(bones.shinL, {-0.1f, 0.0f, 0.0f});
+        set(bones.shinR, {-0.7f, 0.0f, 0.0f});
+        set(bones.footL, {0.3f, 0.0f, 0.0f});
+        set(bones.footR, {0.4f, 0.0f, 0.0f});
         down.rootOffset = {0.0f, -(shape.hipHeight - 0.12f * shape.scale), 0.0f};
         // A quick fall with a little bounce at the end.
         const float t = deathFall_;
         const float fall = t < 0.8f ? smoothstep(t / 0.8f) : 1.0f - 0.06f * std::sin((t - 0.8f) / 0.2f * engine::kPi);
         engine::blendPose(pose_, down, fall);
     }
+
+    // Walking and running, the hand steadies what it holds against the arm's swing.
+    grip = steadied(motion, layers, grip);
 
     CharacterInstance c;
     c.model = &model_;

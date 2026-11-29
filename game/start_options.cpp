@@ -731,7 +731,9 @@ void RpgApp::spawnAtSmithy() {
 // --hand, --attack, --aim, --vitals: combat states for screenshots.
 void RpgApp::applyCombatOptions() {
     if (!options_.hand.empty()) {
-        if (items_.db().find(options_.hand)) {
+        if (options_.hand == "none") {
+            inventory_.slots[inventory_.selected] = {};  // empty hands (screenshots of the body)
+        } else if (items_.db().find(options_.hand)) {
             inventory_.slots[inventory_.selected] = {options_.hand, 1};
         } else {
             engine::logError("--hand: no item '%s' in data/items.txt", options_.hand.c_str());

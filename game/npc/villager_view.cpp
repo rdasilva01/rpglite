@@ -55,7 +55,8 @@ void VillagerView::collect(const Villagers& villagers, float alpha, const engine
         CharacterInstance c;
         c.model = &model;
         c.world = characterWorld(p, body.facing);
-        animateCharacter(shape, model.rig(), blendMotion(v.prevMotion, v.motion, alpha), pose_);
+        animateCharacter(shape, model.rig(), blendMotion(v.prevMotion, v.motion, alpha), pose_,
+                         footGround(ground, p, body.facing));
         poseMatrices(model.rig(), pose_, transforms_, c.skin);
         c.shadow = blobShadow(p, ground, shape.radius * 1.15f);
         out.push_back(c);

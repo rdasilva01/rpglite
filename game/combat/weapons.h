@@ -15,11 +15,16 @@ namespace rpg {
 // --- movesets as data: data/weapons.txt --------------------------------------------------
 
 // What an attack's pose keys may move. Arm and leg angles are the humanoid rig's bone
-// rotations (radians in memory, degrees in the file); Grip turns the held weapon in the
-// hand (the wrist); Offset moves the whole body (meters at human scale: crouches, rolls);
-// Squash scales the upper body (factors: x wide, y tall, z deep; 1 1 1 is none), for
-// squash and stretch.
-enum class PoseBone : std::uint8_t { Root, Body, Head, ArmL, ArmR, LegL, LegR, Grip, Offset, Squash, Count };
+// rotations (radians in memory, degrees in the file): arm_l/arm_r the upper arms, leg_l/
+// leg_r the thighs, elbow_l/elbow_r the forearms (x > 0 bends the elbow), knee_l/knee_r
+// the shins (x < 0 bends the knee). An attack that keys an arm or a leg but not its elbow
+// or knee holds that joint nearly straight. Grip turns the held weapon in the hand (the
+// wrist); Offset moves the whole body (meters at human scale: crouches, rolls); Squash
+// scales the upper body (factors: x wide, y tall, z deep; 1 1 1 is none), for squash and
+// stretch.
+enum class PoseBone : std::uint8_t {
+    Root, Body, Head, ArmL, ArmR, LegL, LegR, ElbowL, ElbowR, KneeL, KneeR, Grip, Offset, Squash, Count
+};
 std::string_view poseBoneName(PoseBone bone);  // "root", "body", "head", "arm_l", ...
 
 // One bone's keyframes over an attack's normalized time (0..1 over windup + active +
@@ -109,6 +114,11 @@ struct Moveset {
     Hand hand = Hand::Right;   // the hand the weapon is held in
     bool aim = false;          // the secondary button aims (bows) instead of attacking
     engine::Vec3 grip;         // the weapon's rest angle in the hand (radians, Euler like rig bones)
+    // Running, the weapon's angle in the character's frame (radians, Euler like grip, from
+    // pointing up): the hand steadies it there as the arms sweep back. Unset: the walk's
+    // (the grip at a hanging arm).
+    engine::Vec3 carry;
+    bool hasCarry = false;
     PoseTracks stance;         // held over the base pose while not attacking (one key each)
     engine::Vec3 trailColor{1.0f, 0.96f, 0.9f};  // sRGB 0..1 of the weapon trail
 

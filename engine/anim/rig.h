@@ -13,9 +13,9 @@ namespace engine {
 
 // --- skeletons ---------------------------------------------------------------------------
 //
-// A rig is a small list of bones, parents before children. Every mesh vertex is bound
-// rigidly to one bone (see SkinnedVertex), and is stored where it sits in the rest pose,
-// in model space. A bone's frame is its pivot (the joint it turns around); at rest every
+// A rig is a small list of bones, parents before children. Every mesh vertex follows one
+// bone, or a blend of two around a joint (see SkinnedVertex), and is stored where it sits
+// in the rest pose, in model space. A bone's frame is its pivot (the joint it turns around); at rest every
 // bone is unrotated, so the rest frame of a bone is just a translation to its pivot.
 // Humanoids and quadrupeds alike: only the bone list differs.
 

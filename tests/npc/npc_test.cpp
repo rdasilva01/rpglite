@@ -228,13 +228,16 @@ TEST_CASE("villagers: they live in their settlement, keep apart, and talk") {
     const ColliderQuery houses = [&](float, float, float, std::vector<Collider>& out) {
         for (const Building& b : s->buildings) out.push_back(Collider::box(b.center, b.halfSize, b.yaw));
     };
+    float phaseJump = 0.0f;  // rendering blends the walk phase between ticks: it never wraps in between
     for (int i = 0; i < 60 * 60; ++i) {
         villagers.tick(kDt, player, kFlat, houses);
         for (const auto& v : villagers.all()) {
             farthest = std::max(farthest, engine::length(Vec2{v->body.position.x, v->body.position.z} - s->center));
+            phaseJump = std::max(phaseJump, std::fabs(v->motion.walkPhase - v->prevMotion.walkPhase));
             REQUIRE_FALSE(v->frozen);
         }
     }
+    CHECK(phaseJump < 1.0f);
     for (std::size_t i = 0; i < villagers.size(); ++i) {
         walked += engine::length(villagers.all()[i]->body.position - start[i]) > 2.0f;
     }

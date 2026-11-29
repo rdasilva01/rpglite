@@ -312,6 +312,7 @@ private:
             v.position.x = -v.position.x;
             v.normal.x = -v.normal.x;
             if (boneR >= 0 && v.bone == static_cast<std::uint8_t>(boneR)) v.bone = static_cast<std::uint8_t>(boneL);
+            if (boneR >= 0 && v.bone2 == static_cast<std::uint8_t>(boneR)) v.bone2 = static_cast<std::uint8_t>(boneL);
             out_.mesh.vertices.push_back(v);
         }
         for (std::size_t i = firstIndex; i + 2 < lastIndex; i += 3) {  // a mirror flips the winding back

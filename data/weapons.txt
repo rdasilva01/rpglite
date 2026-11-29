@@ -24,6 +24,12 @@
 #                         axis is its local +Y: -90 0 0 points it forward from a hanging arm)
 #   stance <bone> <x> <y> <z> ...
 #                         added to the walk pose while holding the weapon (degrees)
+#   carry <x> <y> <z>     running, the weapon's angle in the character's frame (degrees,
+#                         Euler like grip, from pointing up: -100 0 0 points it ahead and a
+#                         little down). Walking and running, the hand steadies the weapon
+#                         against the arm swing: walking toward its grip at a hanging arm,
+#                         running toward this, the weapon hand kept a little less far back
+#                         than the free one (default: the walk's)
 #   trail <color>         the weapon trail's palette color (default Cream)
 #   aim                   the secondary button aims (bows) instead of attacking
 #
@@ -74,11 +80,16 @@
 #   shake <0..1>          camera shake when the active phase starts
 #   key <t> [linear] <bone> <x> <y> <z> [<bone> <x> <y> <z> ...]
 #                         a pose keyframe at t (0..1 of the whole attack). Bones: root
-#                         body head arm_l arm_r leg_l leg_r (degrees, Euler like the rig:
-#                         for an arm x swings it forward, then y turns it toward the
-#                         character's left, z raises it sideways; for a leg x swings it
-#                         forward, z splays it; for the body, head and root x leans back
-#                         and y turns left), grip (the weapon in the hand, degrees),
+#                         body head arm_l arm_r leg_l leg_r elbow_l elbow_r knee_l knee_r
+#                         (degrees, Euler like the rig: for an arm (the upper arm) x swings
+#                         it forward, then y turns it toward the character's left, z raises
+#                         it sideways; for a leg (the thigh) x swings it forward, z splays
+#                         it; an elbow's x bends it (the forearm forward), a knee's x < 0
+#                         bends it (the shin back); for the body, head and root x leans
+#                         back and y turns left; an attack that keys an arm or a leg but
+#                         not its elbow or knee holds that joint nearly straight, and the
+#                         legs it doesn't key keep their feet planted, so its crouches bend
+#                         the knees), grip (the weapon in the hand, degrees),
 #                         offset (the whole body, meters at human scale: -z is forward)
 #                         and squash (the upper body's scale: x wide, y tall, z deep;
 #                         1 1 1 is none: squash in anticipation, stretch into a strike).
@@ -111,6 +122,7 @@
 # LH rising slash (pops them up), LLH Cyclone Slash (a full spin), HL quick cut
 moveset sword
   grip -110 0 0
+  carry -100 0 0
   stance arm_r 8 0 4
   trail Cream
 
@@ -123,12 +135,12 @@ attack slash
   lunge 0.35
   move 0.25
   stamina 8
-  key 0.00 arm_r 55 -30 15 grip -120 0 0 body 0 -5 0
-  key 0.18 arm_r 82 -100 6 grip -160 0 0 body 0 -34 0 head 0 18 0 arm_l 20 0 -25 offset 0 -0.03 0.02 squash 1.04 0.95 1.04
-  key 0.26 arm_r 86 -110 0 grip -165 0 0 body 0 -38 0 head 0 20 0
-  key 0.40 linear arm_r 82 72 0 grip -165 0 0 body 0 36 0 head 0 -20 0 arm_l -25 0 -35 offset 0 -0.03 -0.05 squash 0.97 1.04 0.97
-  key 0.52 arm_r 70 62 6 grip -150 0 0 body 0 30 0 head 0 -14 0 squash 1 1 1
-  key 1.00 arm_r 30 10 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+  key 0.00 arm_r 55 -30 15 elbow_r 20 0 0 grip -120 0 0 body 0 -5 0
+  key 0.18 arm_r 82 -100 6 elbow_r 35 0 0 grip -160 0 0 body 0 -34 0 head 0 18 0 arm_l 20 0 -25 elbow_l 50 0 0 offset 0 -0.03 0.02 squash 1.04 0.95 1.04
+  key 0.26 arm_r 86 -110 0 elbow_r 40 0 0 grip -165 0 0 body 0 -38 0 head 0 20 0
+  key 0.40 linear arm_r 82 72 0 elbow_r 6 0 0 grip -165 0 0 body 0 36 0 head 0 -20 0 arm_l -25 0 -35 elbow_l 30 0 0 offset 0 -0.03 -0.05 squash 0.97 1.04 0.97
+  key 0.52 arm_r 70 62 6 elbow_r 12 0 0 grip -150 0 0 body 0 30 0 head 0 -14 0 squash 1 1 1
+  key 1.00 arm_r 30 10 8 elbow_r 22 0 0 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 elbow_l 20 0 0 offset 0 0 0
 
 attack backhand
   chain LL
@@ -292,8 +304,8 @@ attack guard
   guard 0.8 200
   move 0.45
   key 0.00 arm_r 20 0 10 grip -110 0 0
-  key 0.33 arm_r 75 45 0 grip -95 0 75 arm_l 55 -40 0 body 0 15 0 offset 0 -0.04 0 squash 1.03 0.97 1.03
-  key 1.00 arm_r 20 0 10 grip -110 0 0 arm_l 0 0 -10 body 0 0 0 offset 0 0 0 squash 1 1 1
+  key 0.33 arm_r 75 45 0 elbow_r 30 0 0 grip -95 0 75 arm_l 55 -40 0 elbow_l 60 0 0 body 0 15 0 offset 0 -0.04 0 squash 1.03 0.97 1.03
+  key 1.00 arm_r 20 0 10 elbow_r 15 0 0 grip -110 0 0 arm_l 0 0 -10 elbow_l 15 0 0 body 0 0 0 offset 0 0 0 squash 1 1 1
 
 # --- axes: slow, wide cleaves and charged chops that send things flying -------------------
 # L cleave, LL return cleave, LLL Reaping Spin (a full turn, all around)
@@ -302,6 +314,7 @@ attack guard
 # them reel), LLH Splitting Chop (a huge charged chop: fells trees faster too)
 moveset axe
   grip -60 0 0
+  carry -100 0 0
   stance arm_r 10 0 6
   trail StoneLight
 
@@ -502,6 +515,7 @@ attack guard
 # LH shaft sweep, LHH Whirling Sweep (the spear spun all around), HL quick jab
 moveset spear
   grip -40 0 0
+  carry -100 0 0
   stance arm_r 12 0 8
   trail StoneLight
 
@@ -695,6 +709,7 @@ attack guard
 # LLH Shadow Step (a backflip slash that pops them up, i-frames)
 moveset dagger
   grip -100 0 0
+  carry -100 0 0
   stance arm_r 15 0 8 arm_l 10 0 -5
   trail Cream
 
@@ -891,6 +906,7 @@ attack guard
 # sideways swing that sends them flying); LH uppercut smash, HL low knockback sweep
 moveset hammer
   grip -140 0 0
+  carry -100 0 0
   stance arm_r 18 0 10
   trail StoneLight
 
@@ -1084,6 +1100,7 @@ attack low_sweep
 moveset bow
   hand left
   grip -15 0 0
+  carry -100 0 0
   stance arm_l 12 0 -10
   aim
 
@@ -1096,10 +1113,10 @@ attack shot
   move 0.5
   stamina 4
   key 0.00 arm_l 20 0 -10 grip -15 0 0
-  key 0.30 arm_l 84 88 0 grip -90 0 25 arm_r 72 60 0 body 0 -30 0 head 0 25 0
-  key 0.51 arm_l 92 100 0 grip -90 0 30 arm_r 88 95 -10 body 0 -40 0 head 0 38 0
-  key 0.58 arm_l 92 100 0 grip -90 0 30 arm_r 60 -10 40 body 0 -40 0 head 0 38 0
-  key 1.00 arm_l 60 60 0 grip -70 0 15 arm_r 30 0 15 body 0 -20 0 head 0 15 0
+  key 0.30 arm_l 84 88 0 elbow_l 4 0 0 grip -90 0 25 arm_r 72 60 0 elbow_r 45 0 0 body 0 -30 0 head 0 25 0
+  key 0.51 arm_l 92 100 0 elbow_l 2 0 0 grip -90 0 30 arm_r 88 95 -10 elbow_r 40 0 0 body 0 -40 0 head 0 38 0
+  key 0.58 arm_l 92 100 0 elbow_l 2 0 0 grip -90 0 30 arm_r 60 -10 40 elbow_r 25 0 0 body 0 -40 0 head 0 38 0
+  key 1.00 arm_l 60 60 0 elbow_l 15 0 0 grip -70 0 15 arm_r 30 0 15 elbow_r 25 0 0 body 0 -20 0 head 0 15 0
 
 # --- staves: spells in chains. Light: a homing bolt; heavy: a frost nova (mana) ------------
 # L bolt, LL bolt from the other side, LLL Arcane Volley (three bolts at once)
@@ -1107,6 +1124,7 @@ attack shot
 # LH a small nova, HL bolt, LLH Frost Comet (a slow, big bolt that bursts and chills)
 moveset staff
   grip 0 0 0
+  carry -100 0 0
   stance arm_r 22 0 6
   trail Lavender
 
@@ -1281,6 +1299,7 @@ attack bolt3
 # LH heave, HL pick, LLH Deep Strike (the heaviest charged pick)
 moveset pickaxe
   grip -60 0 0
+  carry -100 0 0
   stance arm_r 10 0 6
   trail StoneLight
 
@@ -1483,12 +1502,12 @@ attack jab
   lunge 0.2
   move 0.4
   stamina 4
-  key 0.00 arm_r 30 -10 25
-  key 0.18 arm_r 25 -15 35 body 0 -20 0 head 0 12 0 arm_l 40 15 -15 offset 0 -0.02 0.01 squash 1.03 0.97 1.03
-  key 0.241 arm_r 24 -16 36 body 0 -21 0 head 0 12 0
-  key 0.38 linear arm_r 92 12 0 body 0 18 0 head 0 -10 0 offset 0 -0.02 -0.03 squash 0.97 1.03 0.97
-  key 0.55 arm_r 80 10 4 body 0 14 0 squash 1 1 1
-  key 1.00 arm_r 10 0 10 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+  key 0.00 arm_r 30 -10 25 elbow_r 60 0 0
+  key 0.18 arm_r 25 -15 35 elbow_r 105 0 0 body 0 -20 0 head 0 12 0 arm_l 40 15 -15 elbow_l 95 0 0 offset 0 -0.02 0.01 squash 1.03 0.97 1.03
+  key 0.241 arm_r 24 -16 36 elbow_r 110 0 0 body 0 -21 0 head 0 12 0
+  key 0.38 linear arm_r 92 12 0 elbow_r 4 0 0 body 0 18 0 head 0 -10 0 offset 0 -0.02 -0.03 squash 0.97 1.03 0.97
+  key 0.55 arm_r 80 10 4 elbow_r 12 0 0 body 0 14 0 squash 1 1 1
+  key 1.00 arm_r 10 0 10 elbow_r 25 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 elbow_l 25 0 0 offset 0 0 0
 
 attack cross
   chain LL
@@ -1500,12 +1519,12 @@ attack cross
   lunge 0.35
   move 0.3
   stamina 6
-  key 0.00 arm_l 30 10 -25 arm_r 80 10 4
-  key 0.18 arm_l 25 15 -35 body 0 22 0 head 0 -14 0 arm_r 40 -20 10 offset 0 -0.03 0.01 squash 1.04 0.96 1.04
-  key 0.23 arm_l 24 16 -36 body 0 24 0 head 0 -15 0
-  key 0.36 linear arm_l 92 -12 0 body 0 -22 0 head 0 12 0 arm_r 20 0 20 offset 0 -0.03 -0.05 squash 0.96 1.04 0.96
-  key 0.55 arm_l 80 -10 -4 body 0 -16 0 offset 0 -0.02 -0.03 squash 1 1 1
-  key 1.00 arm_l 10 0 -10 body 0 0 0 head 0 0 0 arm_r 10 0 10 offset 0 0 0
+  key 0.00 arm_l 30 10 -25 elbow_l 60 0 0 arm_r 80 10 4 elbow_r 12 0 0
+  key 0.18 arm_l 25 15 -35 elbow_l 105 0 0 body 0 22 0 head 0 -14 0 arm_r 40 -20 10 elbow_r 95 0 0 offset 0 -0.03 0.01 squash 1.04 0.96 1.04
+  key 0.23 arm_l 24 16 -36 elbow_l 110 0 0 body 0 24 0 head 0 -15 0
+  key 0.36 linear arm_l 92 -12 0 elbow_l 4 0 0 body 0 -22 0 head 0 12 0 arm_r 20 0 20 offset 0 -0.03 -0.05 squash 0.96 1.04 0.96
+  key 0.55 arm_l 80 -10 -4 elbow_l 12 0 0 body 0 -16 0 offset 0 -0.02 -0.03 squash 1 1 1
+  key 1.00 arm_l 10 0 -10 elbow_l 25 0 0 body 0 0 0 head 0 0 0 arm_r 10 0 10 elbow_r 25 0 0 offset 0 0 0
 
 attack rapid_fists
   chain LLL
@@ -1652,9 +1671,9 @@ attack guard
   hold
   guard 0.45 220
   move 0.5
-  key 0.00 arm_r 10 0 10 arm_l 10 0 -10
-  key 0.33 arm_r 100 45 10 arm_l 100 -45 -10 head 12 0 0 body -6 0 0 offset 0 -0.05 0 squash 1.04 0.96 1.04
-  key 1.00 arm_r 10 0 10 arm_l 10 0 -10 head 0 0 0 body 0 0 0 offset 0 0 0 squash 1 1 1
+  key 0.00 arm_r 10 0 10 elbow_r 20 0 0 arm_l 10 0 -10 elbow_l 20 0 0
+  key 0.33 arm_r 70 40 10 elbow_r 85 0 0 arm_l 70 -40 -10 elbow_l 85 0 0 head 12 0 0 body -6 0 0 offset 0 -0.05 0 squash 1.04 0.96 1.04
+  key 1.00 arm_r 10 0 10 elbow_r 20 0 0 arm_l 10 0 -10 elbow_l 20 0 0 head 0 0 0 body 0 0 0 offset 0 0 0 squash 1 1 1
 
 # --- the dodge roll, whatever is in hand (C or Left Alt) --------------------------------
 moveset dodge
@@ -1692,12 +1711,12 @@ attack eat
   input secondary
   timing 300 650 350
   move 0.5
-  key 0.00 arm_r 0 0 10 head 0 0 0
-  key 0.20 arm_r 118 38 4 head -6 0 0
-  key 0.33 arm_r 106 38 4 head 9 0 0
-  key 0.46 arm_r 118 38 4 head -4 0 0
-  key 0.59 arm_r 106 38 4 head 9 0 0
-  key 0.73 arm_r 114 38 4 head 0 0 0
+  key 0.00 arm_r 0 0 10 elbow_r 15 0 0 head 0 0 0
+  key 0.20 arm_r 70 38 4 elbow_r 95 0 0 head -6 0 0
+  key 0.33 arm_r 62 38 4 elbow_r 85 0 0 head 9 0 0
+  key 0.46 arm_r 70 38 4 elbow_r 95 0 0 head -4 0 0
+  key 0.59 arm_r 62 38 4 elbow_r 85 0 0 head 9 0 0
+  key 0.73 arm_r 68 38 4 elbow_r 92 0 0 head 0 0 0
   key 1.00 arm_r 0 0 10 head 0 0 0
 
 # --- projectiles ------------------------------------------------------------------------

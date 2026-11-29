@@ -17,8 +17,9 @@ namespace {
 using engine::Vec3;
 
 constexpr std::array<std::string_view, static_cast<std::size_t>(PoseBone::Count)> kBoneNames = {
-    "root", "body", "head", "arm_l", "arm_r", "leg_l", "leg_r", "grip", "offset", "squash"};
-constexpr const char* kBoneList = "root body head arm_l arm_r leg_l leg_r grip offset squash";
+    "root",    "body",    "head",   "arm_l",  "arm_r", "leg_l",  "leg_r",
+    "elbow_l", "elbow_r", "knee_l", "knee_r", "grip",  "offset", "squash"};
+constexpr const char* kBoneList = "root body head arm_l arm_r leg_l leg_r elbow_l elbow_r knee_l knee_r grip offset squash";
 
 std::optional<PoseBone> parseBone(std::string_view word) {
     for (std::size_t i = 0; i < kBoneNames.size(); ++i) {
@@ -225,6 +226,14 @@ private:
         if (key == "grip") {
             float v[3];
             if (numbers(words, 3, v)) set.grip = boneValue(PoseBone::Grip, {v[0], v[1], v[2]});
+            return true;
+        }
+        if (key == "carry") {
+            float v[3];
+            if (numbers(words, 3, v)) {
+                set.carry = boneValue(PoseBone::Grip, {v[0], v[1], v[2]});
+                set.hasCarry = true;
+            }
             return true;
         }
         if (key == "aim") {

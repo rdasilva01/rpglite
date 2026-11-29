@@ -831,6 +831,8 @@ PlayerPoseLayers PlayerCombat::poseLayers(float alpha) const {
     if (!set_) return layers;
     layers.stance = PoseValues::of(set_->stance, 0.0f);
     layers.grip = set_->grip;
+    layers.carry = set_->carry;
+    layers.hasCarry = set_->hasCarry;
     layers.leftHand = set_->hand == Hand::Left;
     const float t = poseSwing_ != 0 && poseSwing_ == prevPoseSwing_ ? engine::lerp(prevPoseT_, poseT_, alpha) : poseT_;
     PoseValues current;

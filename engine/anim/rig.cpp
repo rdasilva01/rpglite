@@ -10,6 +10,20 @@ float maskAt(std::span<const float> mask, std::size_t bone) {
     return mask.empty() ? 1.0f : (bone < mask.size() ? mask[bone] : 0.0f);
 }
 
+// a * b for affine matrices (bottom rows 0 0 0 1): the same as the full product, a third
+// cheaper. Bone frames are all affine.
+Mat4 affineProduct(const Mat4& a, const Mat4& b) {
+    Mat4 r;
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 3; ++row) {
+            float sum = a.at(row, 0) * b.at(0, col) + a.at(row, 1) * b.at(1, col) + a.at(row, 2) * b.at(2, col);
+            if (col == 3) sum += a.at(row, 3);
+            r.at(row, col) = sum;
+        }
+    }
+    return r;
+}
+
 }  // namespace
 
 int Rig::addBone(std::string name, int parent, Vec3 pivot) {
@@ -76,12 +90,21 @@ void boneTransforms(const Rig& rig, const Pose& pose, std::span<Mat4> out) {
     for (std::size_t i = 0; i < n; ++i) {
         const Bone& b = rig.bones[i];
         const Vec3 rotation = i < pose.rotation.size() ? pose.rotation[i] : Vec3{};
-        Mat4 local = translation(b.parent < 0 ? b.pivot + pose.rootOffset : b.pivot) * eulerRotation(rotation);
+        // translation(pivot) * eulerRotation(rotation) * scaling(scale), written out.
+        Mat4 local = eulerRotation(rotation);
+        const Vec3 at = b.parent < 0 ? b.pivot + pose.rootOffset : b.pivot;
+        local.at(0, 3) = at.x, local.at(1, 3) = at.y, local.at(2, 3) = at.z;
         if (i < pose.scale.size()) {
             const Vec3 s = pose.scale[i];
-            if (s.x != 1.0f || s.y != 1.0f || s.z != 1.0f) local = local * scaling(s);
+            if (s.x != 1.0f || s.y != 1.0f || s.z != 1.0f) {
+                for (int row = 0; row < 3; ++row) {
+                    local.at(row, 0) *= s.x;
+                    local.at(row, 1) *= s.y;
+                    local.at(row, 2) *= s.z;
+                }
+            }
         }
-        out[i] = b.parent < 0 ? local : out[static_cast<std::size_t>(b.parent)] * local;
+        out[i] = b.parent < 0 ? local : affineProduct(out[static_cast<std::size_t>(b.parent)], local);
     }
 }
 
@@ -94,8 +117,21 @@ Vec3 skinNormal(const Mat4& m, Vec3 n) {
 
 void skinMatrices(const Rig& rig, std::span<const Mat4> transforms, std::span<Mat4> out) {
     const std::size_t n = std::min({rig.bones.size(), transforms.size(), out.size()});
+    // Rest pivots in one pass (parents come first), then transforms[i] * translation(-rest).
+    constexpr std::size_t kSmall = 64;
+    Vec3 small[kSmall];
+    std::vector<Vec3> large(n > kSmall ? n : 0);
+    Vec3* rest = n > kSmall ? large.data() : small;
     for (std::size_t i = 0; i < n; ++i) {
-        out[i] = transforms[i] * translation(-rig.restPivot(static_cast<int>(i)));
+        const Bone& b = rig.bones[i];
+        rest[i] = b.parent >= 0 && static_cast<std::size_t>(b.parent) < i ? rest[b.parent] + b.pivot : b.pivot;
+        const Mat4& m = transforms[i];
+        const Vec3 p = rest[i];
+        Mat4 s = m;
+        for (int row = 0; row < 3; ++row) {
+            s.at(row, 3) = m.at(row, 3) - (m.at(row, 0) * p.x + m.at(row, 1) * p.y + m.at(row, 2) * p.z);
+        }
+        out[i] = s;
     }
 }
 

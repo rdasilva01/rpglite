@@ -26,7 +26,8 @@ struct VertexLayout {
 // LitVertex attribute locations: 0 = position, 1 = normal, 2 = color, 3 = uv,
 // 4 = texture layer. Shaders drawing MeshData must use these.
 const VertexLayout& litVertexLayout();
-// SkinnedVertex: the LitVertex locations, plus 5 = (bone, flags) as two unnormalized bytes.
+// SkinnedVertex: the LitVertex locations, plus 5 = (bone, flags, bone2, weight) as four
+// unnormalized bytes.
 const VertexLayout& skinnedVertexLayout();
 
 // Indexed triangle mesh on the GPU (VAO + vertex buffer + index buffer), in any vertex

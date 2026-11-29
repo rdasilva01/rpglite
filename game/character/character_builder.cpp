@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <initializer_list>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "engine/math/mat4.h"
@@ -25,22 +28,51 @@ constexpr std::uint8_t kDetail = engine::kVertexNoOutline;
 // The figure is laid out in "human units" (the human figure is 1.45 m: big head, small
 // body, stubby limbs), shaped by the race's proportions, then scaled to its height.
 
+// The torso is one soft shape: a superellipse "egg" (fuller sides than an ellipse, a
+// little wider low than high) from the crotch to the neck, its depth a share of its width.
+constexpr float kTorsoPower = 2.3f;   // 2: an ellipse; higher: fuller, squarer sides
+constexpr float kTorsoPear = 0.06f;   // > 0: wider toward the hips
+constexpr float kTorsoDepth = 0.86f;  // depth / width
+
+float torsoCurve(float t) {  // t: -1 bottom .. 1 top; unnormalized half width
+    const float a = std::clamp(std::fabs(t), 0.0f, 1.0f);
+    return std::pow(std::max(0.0f, 1.0f - std::pow(a, kTorsoPower)), 1.0f / kTorsoPower) * (1.0f - kTorsoPear * t);
+}
+
+float torsoCurveMax() {
+    static const float widest = [] {
+        float m = 0.0f;
+        for (int i = 0; i <= 200; ++i) m = std::max(m, torsoCurve(-1.0f + 2.0f * static_cast<float>(i) / 200.0f));
+        return m;
+    }();
+    return widest;
+}
+
 struct Body {
     float hs = 1, tw = 1, th = 1, lg = 1, ar = 1, lt = 1;
     float hipY = 0.36f, hipX = 0.1f;
-    Vec3 torsoC, torsoR;
-    float torsoTop = 0.8f;
-    float shoulderY = 0.69f, shoulderX = 0.19f;
-    float armLen = 0.27f;  // shoulder pivot to the middle of the hand
+    Vec3 torsoC, torsoR;  // the torso's middle, and its widest half width, half height and deepest half depth
+    float torsoBottom = 0.285f, torsoTop = 0.8f, torsoCap = 0.82f;  // the crotch, the shoulder line, the closed top
+    float shoulderY = 0.69f, shoulderX = 0.17f;
+    float armLen = 0.27f;     // shoulder pivot to the middle of the hand
+    float upperArm = 0.125f;  // shoulder pivot to the elbow
+    float elbowY = 0.565f, wristY = 0.47f, armR = 0.06f;
+    float ankleY = 0.085f, kneeY = 0.22f, thighR = 0.082f;
     Vec3 headC;
     float headR = 0.35f;
     Vec3 faceC, faceR;
     float top = 1.45f;
 
-    // The torso's half width at height y.
+    // The torso's half width (x) at height y, 0 above or below it; its half depth is
+    // kTorsoDepth of that.
     float torsoHalfWidth(float y) const {
-        const float d = (y - torsoC.y) / torsoR.y;
-        return torsoR.x * std::sqrt(std::max(0.0f, 1.0f - d * d));
+        const float t = (y - torsoC.y) / torsoR.y;
+        return std::fabs(t) >= 1.0f ? 0.0f : torsoR.x * torsoCurve(t) / torsoCurveMax();
+    }
+    // Roughly how far p is outside the torso's surface (negative: inside), in meters.
+    float torsoDistance(Vec3 p) const {
+        const float w = torsoHalfWidth(p.y);
+        return w <= 0.0f ? 1.0f : std::hypot(p.x, p.z / kTorsoDepth) - w;
     }
     // Where the face's surface is at (x, y), pushed `sink` meters inside.
     Vec3 onFace(float x, float y, float sink) const {
@@ -60,13 +92,22 @@ Body makeBody(const RaceDef& r) {
     b.lt = r.limbs;
     b.hipY = 0.36f * b.lg;
     b.hipX = 0.1f * std::max(0.85f, b.tw);
-    b.torsoR = {0.22f * b.tw, 0.25f * b.th, 0.19f * b.tw};
-    b.torsoC = {0.0f, b.hipY + 0.19f * b.th, 0.0f};
-    b.torsoTop = b.torsoC.y + b.torsoR.y;
-    b.shoulderY = b.torsoC.y + 0.14f * b.th;
-    // On the torso's edge, so the shoulder ball always overlaps it.
-    b.shoulderX = b.torsoHalfWidth(b.shoulderY) + 0.008f;
+    b.torsoTop = b.hipY + 0.44f * b.th;
+    b.torsoBottom = b.hipY - 0.075f;
+    b.torsoCap = b.torsoTop + 0.02f;
+    b.torsoC = {0.0f, (b.torsoBottom + b.torsoCap) * 0.5f, 0.0f};
+    b.torsoR = {0.2f * b.tw, (b.torsoCap - b.torsoBottom) * 0.5f, 0.2f * b.tw * kTorsoDepth};
+    b.shoulderY = b.hipY + 0.33f * b.th;
+    b.armR = 0.06f * b.lt;
+    // Just inside the torso's edge: the top of the arm rounds the shoulder off.
+    b.shoulderX = b.torsoHalfWidth(b.shoulderY) - 0.2f * b.armR;
     b.armLen = 0.27f * b.ar;
+    b.upperArm = 0.125f * b.ar;
+    b.elbowY = b.shoulderY - b.upperArm;
+    b.wristY = b.shoulderY - b.armLen + 0.048f * b.lt;
+    b.ankleY = 0.085f;
+    b.kneeY = (b.hipY + b.ankleY) * 0.5f;
+    b.thighR = 0.082f * b.lt;
     b.headR = 0.35f * b.hs;
     b.headC = {0.0f, b.torsoTop + 0.30f * b.hs, 0.0f};
     b.faceC = b.headC + Vec3{0.0f, -0.06f, -0.09f} * b.hs;
@@ -213,28 +254,45 @@ private:
         m.addLathe(profile, s, segmentsFor(r0) - 2);
         add(bone, m, orient(base, dir, facing) * engine::scaling({1.0f, 1.0f, flatten}), flags);
     }
-    // The same pair on both sides: built for the right (+x) with `right`, mirrored on the left.
+    // The same pair on both sides: built for the right (+x) with `right`, mirrored on the
+    // left, every bone moved to its mirror (arm_r -> arm_l, forearm_r -> forearm_l...).
     template <typename Fn>
-    void bothSides(int boneR, int boneL, Fn build) {
+    void bothSides(int boneR, Fn build) {
         const std::size_t first = out_.mesh.vertices.size();
         const std::size_t firstIndex = out_.mesh.indices.size();
         build(boneR);
-        // Copy what was just added, mirrored, onto the left bone.
-        engine::SkinnedMeshData right;
-        right.vertices.assign(out_.mesh.vertices.begin() + static_cast<std::ptrdiff_t>(first), out_.mesh.vertices.end());
-        right.indices.assign(out_.mesh.indices.begin() + static_cast<std::ptrdiff_t>(firstIndex), out_.mesh.indices.end());
-        const auto base = static_cast<std::uint32_t>(out_.mesh.vertices.size());
-        for (engine::SkinnedVertex v : right.vertices) {
+        const std::size_t last = out_.mesh.vertices.size(), lastIndex = out_.mesh.indices.size();
+        const auto offset = static_cast<std::uint32_t>(last - first);
+        const auto mirrored = [&](std::uint8_t b) {
+            return b < mirror_.size() ? static_cast<std::uint8_t>(mirror_[b]) : b;
+        };
+        for (std::size_t i = first; i < last; ++i) {
+            engine::SkinnedVertex v = out_.mesh.vertices[i];
             v.position.x = -v.position.x;
             v.normal.x = -v.normal.x;
-            if (v.bone == static_cast<std::uint8_t>(boneR)) v.bone = static_cast<std::uint8_t>(boneL);
+            v.bone = mirrored(v.bone);
+            v.bone2 = mirrored(v.bone2);
             out_.mesh.vertices.push_back(v);
         }
-        const auto offset = static_cast<std::uint32_t>(base - first);
-        for (std::size_t i = 0; i + 2 < right.indices.size(); i += 3) {  // a mirror flips the winding back
-            out_.mesh.indices.push_back(right.indices[i] + offset);
-            out_.mesh.indices.push_back(right.indices[i + 2] + offset);
-            out_.mesh.indices.push_back(right.indices[i + 1] + offset);
+        for (std::size_t i = firstIndex; i + 2 < lastIndex; i += 3) {  // a mirror flips the winding back
+            out_.mesh.indices.push_back(out_.mesh.indices[i] + offset);
+            out_.mesh.indices.push_back(out_.mesh.indices[i + 2] + offset);
+            out_.mesh.indices.push_back(out_.mesh.indices[i + 1] + offset);
+        }
+    }
+    // Each bone's mirror image by name (x_r <-> x_l; others are their own).
+    void mirrorTable() {
+        const engine::Rig& rig = out_.rig;
+        mirror_.resize(rig.size());
+        for (std::size_t i = 0; i < rig.size(); ++i) {
+            mirror_[i] = static_cast<int>(i);
+            const std::string& name = rig.bones[i].name;
+            if (name.size() > 2 && name[name.size() - 2] == '_' && (name.back() == 'r' || name.back() == 'l')) {
+                std::string other = name;
+                other.back() = name.back() == 'r' ? 'l' : 'r';
+                const int found = rig.bone(other);
+                if (found >= 0) mirror_[i] = found;
+            }
         }
     }
 
@@ -265,11 +323,18 @@ private:
         HumanoidBones& bones = out_.shape.bones;
         bones.root = bone("root", -1, {0.0f, b_.hipY, 0.0f});
         bones.body = bone("body", bones.root, {0.0f, b_.hipY + 0.06f * b_.th, 0.0f});
-        bones.head = bone("head", bones.body, {0.0f, b_.torsoTop - 0.03f, 0.0f});
-        bones.armL = bone("arm_l", bones.body, {-b_.shoulderX, b_.shoulderY, 0.0f});
-        bones.armR = bone("arm_r", bones.body, {b_.shoulderX, b_.shoulderY, 0.0f});
+        bones.chest = bone("chest", bones.body, {0.0f, b_.hipY + 0.24f * b_.th, 0.0f});
+        bones.head = bone("head", bones.chest, {0.0f, b_.torsoTop - 0.03f, 0.0f});
+        bones.armL = bone("arm_l", bones.chest, {-b_.shoulderX, b_.shoulderY, 0.0f});
+        bones.armR = bone("arm_r", bones.chest, {b_.shoulderX, b_.shoulderY, 0.0f});
+        bones.forearmL = bone("forearm_l", bones.armL, {-b_.shoulderX, b_.shoulderY - b_.upperArm, 0.0f});
+        bones.forearmR = bone("forearm_r", bones.armR, {b_.shoulderX, b_.shoulderY - b_.upperArm, 0.0f});
         bones.legL = bone("leg_l", bones.root, {-b_.hipX, b_.hipY, 0.0f});
         bones.legR = bone("leg_r", bones.root, {b_.hipX, b_.hipY, 0.0f});
+        bones.shinL = bone("shin_l", bones.legL, {-b_.hipX, b_.kneeY, 0.0f});
+        bones.shinR = bone("shin_r", bones.legR, {b_.hipX, b_.kneeY, 0.0f});
+        bones.footL = bone("foot_l", bones.shinL, {-b_.hipX, b_.ankleY, 0.0f});
+        bones.footR = bone("foot_r", bones.shinR, {b_.hipX, b_.ankleY, 0.0f});
 
         const Feature* f = nullptr;
         if (hasFeature(FeatureKind::Ears, &f) && static_cast<EarShape>(f->shape) != EarShape::Round) {
@@ -283,12 +348,12 @@ private:
         }
         const PieceKind back = wornKind(Slot::Back);
         if (back == PieceKind::Cape || back == PieceKind::Cloak) {
-            bones.cape = bone("cape", bones.body, {0.0f, b_.torsoTop - 0.06f, b_.torsoR.z * 0.75f});
+            bones.cape = bone("cape", bones.chest, {0.0f, b_.torsoTop - 0.06f, b_.torsoR.z * 0.75f});
         }
         if (hasFeature(FeatureKind::Wings, &f)) {
             const Vec3 pivot{0.06f * b_.tw, b_.shoulderY - 0.03f, b_.torsoR.z * 0.75f};
-            bones.wingL = bone("wing_l", bones.body, mirrorX(pivot));
-            bones.wingR = bone("wing_r", bones.body, pivot);
+            bones.wingL = bone("wing_l", bones.chest, mirrorX(pivot));
+            bones.wingR = bone("wing_r", bones.chest, pivot);
         }
         if (hasFeature(FeatureKind::Tail, &f)) {
             const std::array<Vec3, 4> points = tailPoints(static_cast<TailShape>(f->shape), f->size);
@@ -302,13 +367,15 @@ private:
         }
 
         // Sockets.
-        out_.rig.addSocket(std::string(kSocketRightHand), bones.armR, {0.0f, -b_.armLen, 0.0f});
-        out_.rig.addSocket(std::string(kSocketLeftHand), bones.armL, {0.0f, -b_.armLen, 0.0f});
-        const Vec3 bodyPivot = out_.rig.restPivot(bones.body);
-        out_.rig.addSocket(std::string(kSocketBack), bones.body,
-                           Vec3{0.0f, b_.shoulderY - 0.05f, b_.torsoR.z + 0.04f} - bodyPivot);
+        const float forearm = b_.armLen - b_.upperArm;
+        out_.rig.addSocket(std::string(kSocketRightHand), bones.forearmR, {0.0f, -forearm, 0.0f});
+        out_.rig.addSocket(std::string(kSocketLeftHand), bones.forearmL, {0.0f, -forearm, 0.0f});
+        const Vec3 chestPivot = out_.rig.restPivot(bones.chest);
+        out_.rig.addSocket(std::string(kSocketBack), bones.chest,
+                           Vec3{0.0f, b_.shoulderY - 0.05f, b_.torsoR.z + 0.04f} - chestPivot);
         out_.rig.addSocket(std::string(kSocketHeadTop), bones.head, b_.headC + Vec3{0.0f, b_.headR, 0.0f} -
                                                                          out_.rig.restPivot(bones.head));
+        mirrorTable();
     }
 
     Vec3 earPivot(EarShape shape) const {
@@ -342,88 +409,295 @@ private:
     }
 
     // --- body ---
+    //
+    // The body is a few soft shapes that run into each other: the torso (one loft from the
+    // crotch to the neck), arms and legs (continuous tapered tubes from the shoulder to the
+    // wrist and the hip to the ankle), mitten hands and round shoes. Clothes are the same
+    // shapes, thickened and painted where they cover them, with a step at their edges, so
+    // sleeves and trouser legs bend with the elbows and knees. Where a limb runs into the
+    // torso it blends into the torso's bone and its outline fades, so joints show no seam.
     Surface chestSurface() const {
         const WornPiece& c = worn(Slot::Chest);
         return c.kind == PieceKind::None ? flat(Pal::Cream) : paint(c.main);
     }
+    static float smooth01(float x) {
+        x = engine::clamp(x, 0.0f, 1.0f);
+        return x * x * (3.0f - 2.0f * x);
+    }
+
+    // Skin weights of the torso at rest: the hips follow the pelvis (root) and, low on each
+    // side, a share of that thigh; the belly blends into the waist (body), the chest into
+    // the chest bone.
+    engine::SkinWeights torsoWeights(Vec3 p) const {
+        const HumanoidBones& bn = out_.shape.bones;
+        const float yA0 = b_.hipY + 0.03f * b_.th, yA1 = b_.hipY + 0.12f * b_.th;
+        const float yB0 = b_.hipY + 0.17f * b_.th, yB1 = b_.hipY + 0.28f * b_.th;
+        if (p.y < b_.hipY) {
+            const float down = smooth01((b_.hipY - p.y) / (b_.hipY - b_.torsoBottom));
+            const float side = smooth01(std::fabs(p.x) / (1.2f * b_.hipX));
+            return {bn.root, p.x > 0.0f ? bn.legR : bn.legL, 0.3f * down * side, 1.0f};
+        }
+        if (p.y < yA1) return {bn.root, bn.body, smooth01((p.y - yA0) / (yA1 - yA0)), 1.0f};
+        if (p.y < yB0) return {bn.body, -1, 0.0f, 1.0f};
+        return {bn.body, bn.chest, smooth01((p.y - yB0) / (yB1 - yB0)), 1.0f};
+    }
+    // A band lying on the torso (collars, belts): skinned like it, without an outline of
+    // its own: it stands out less than the torso's ink reaches, so its silhouette is inked
+    // anyway, and its edges draw no dashed seam where they tuck into the body.
+    engine::SkinWeights tuckedWeights(Vec3 p) const {
+        engine::SkinWeights w = torsoWeights(p);
+        w.outline = 0.0f;
+        return w;
+    }
+    // The ink outline near a limb's root fades where the limb is inside the torso, so the
+    // joint draws no seam; the limb's own silhouette keeps it.
+    float jointOutline(Vec3 p, Vec3 pivot, float reach) const {
+        const float far = smooth01((engine::length(p - pivot) - 0.75f * reach) / (0.25f * reach));
+        return std::max(far, smooth01((b_.torsoDistance(p) + 0.008f) / 0.024f));
+    }
+    // A right arm vertex: the shoulder blends from the chest into the arm, the elbow from
+    // the upper arm into the forearm.
+    engine::SkinWeights armWeights(Vec3 p) const {
+        const HumanoidBones& bn = out_.shape.bones;
+        const float zone = 0.045f * b_.ar;
+        const float outline = jointOutline(p, {b_.shoulderX, b_.shoulderY, 0.0f}, 2.2f * b_.armR);
+        if (p.y > b_.elbowY + zone) {
+            return {bn.chest, bn.armR, smooth01((b_.shoulderY + 0.035f - p.y) / 0.09f), outline};
+        }
+        return {bn.armR, bn.forearmR, smooth01((b_.elbowY + zone - p.y) / (2.0f * zone)), outline};
+    }
+    // A right leg vertex: the top of the thigh blends from the pelvis, the knee from the
+    // thigh into the shin.
+    engine::SkinWeights legWeights(Vec3 p) const {
+        const HumanoidBones& bn = out_.shape.bones;
+        const float zone = 0.042f * b_.lg;
+        const float outline = jointOutline(p, {b_.hipX, b_.hipY, 0.0f}, 2.2f * b_.thighR);
+        if (p.y > b_.kneeY + zone) return {bn.root, bn.legR, smooth01((b_.hipY + 0.03f - p.y) / 0.08f), outline};
+        return {bn.legR, bn.shinR, smooth01((b_.kneeY + zone - p.y) / (2.0f * zone)), outline};
+    }
+
+    // What covers a stretch of a limb: from `top` down to `bottom`, painted with
+    // surfaces[surface] and `thick` proud of the bare limb.
+    struct Cover {
+        float top, bottom;
+        int surface;
+        float thick;
+    };
+    // Loft rings down a limb whose bare profile is `knots` ((y, radius), top to bottom,
+    // the ends radius 0): each height takes the last cover over it, or the bare surface 0,
+    // with a step at every cover's edge.
+    static std::vector<engine::LoftRing> limbRings(std::span<const Vec2> knots, std::span<const Cover> covers) {
+        std::vector<float> ys;
+        for (const Vec2& k : knots) ys.push_back(k.x);
+        const float yTop = knots.front().x, yBottom = knots.back().x;
+        for (const Cover& c : covers) {
+            for (const float y : {c.top, c.bottom}) {
+                if (y < yTop && y > yBottom) ys.push_back(y);
+            }
+        }
+        std::sort(ys.begin(), ys.end(), std::greater<>());
+        ys.erase(std::unique(ys.begin(), ys.end(), [](float a, float b) { return std::fabs(a - b) < 1e-5f; }), ys.end());
+        const auto radius = [&](float y) {
+            for (std::size_t i = 0; i + 1 < knots.size(); ++i) {
+                const Vec2 a = knots[i], b = knots[i + 1];
+                if (y <= a.x && y >= b.x) return a.x - b.x > 1e-6f ? engine::lerp(b.y, a.y, (y - b.x) / (a.x - b.x)) : a.y;
+            }
+            return 0.0f;
+        };
+        const auto coverAt = [&](float y) {
+            const Cover* found = nullptr;
+            for (const Cover& c : covers) {
+                if (y < c.top && y > c.bottom) found = &c;
+            }
+            return found;
+        };
+        std::vector<engine::LoftRing> rings;
+        for (const float y : ys) {
+            const float r = radius(y);
+            const auto ring = [&](const Cover* c) {
+                const float rr = r > 0.0f ? r + (c ? c->thick : 0.0f) : 0.0f;
+                rings.push_back({y, rr, rr, c ? c->surface : 0});
+            };
+            const Cover* above = coverAt(y + 1e-4f);
+            const Cover* below = coverAt(y - 1e-4f);
+            ring(above);
+            if (above != below && r > 0.0f) ring(below);
+        }
+        return rings;
+    }
+    // Knots of a tube's round end: a half sphere of radius r around y, from the pole down
+    // to the equator (top) or from the equator down to the pole (bottom).
+    static void capKnots(std::vector<Vec2>& knots, float y, float r, bool top) {
+        static constexpr float kAngles[] = {0.0f, 0.45f, 0.85f, 1.2f};
+        if (top) {
+            for (const float a : kAngles) knots.push_back({y + r * std::cos(a), r * std::sin(a)});
+        } else {
+            for (int i = 3; i >= 0; --i) knots.push_back({y - r * std::cos(kAngles[i]), r * std::sin(kAngles[i])});
+        }
+    }
+
+    // The torso: one loft from the neck down to the crotch, painted `upper` above `splitY`
+    // and `lower` below.
+    void torsoShape(const Surface& upper, const Surface& lower, float splitY) {
+        std::vector<engine::LoftRing> rings;
+        constexpr int kRings = 22;
+        float lastY = 1e9f;
+        for (int k = 0; k <= kRings; ++k) {
+            const float t = std::cos(engine::kPi * static_cast<float>(k) / kRings);  // 1 top .. -1 bottom
+            const float y = b_.torsoC.y + t * b_.torsoR.y;
+            if (lastY > splitY && y <= splitY) {  // the color edge
+                const float w = b_.torsoHalfWidth(splitY);
+                rings.push_back({splitY, w, w * kTorsoDepth, 0});
+                rings.push_back({splitY, w, w * kTorsoDepth, 1});
+            }
+            const float w = (k == 0 || k == kRings) ? 0.0f : b_.torsoHalfWidth(y);
+            rings.push_back({y, w, w * kTorsoDepth, y > splitY ? 0 : 1});
+            lastY = y;
+        }
+        MeshData m;
+        const Surface surfaces[] = {upper, lower};
+        m.addLoft(rings, surfaces, 22);
+        out_.mesh.append(m, {}, [this](Vec3 p) { return torsoWeights(p); });
+    }
+    // A band around the torso from y0 up to y1, `out` meters proud of it (collars, belts),
+    // its edges tucked back into the body.
+    void torsoBand(float y0, float y1, float out, const Surface& s, std::uint8_t flags = 0) {
+        std::vector<engine::LoftRing> rings;
+        const auto ring = [&](float y, float extra) {
+            const float w = b_.torsoHalfWidth(y);
+            rings.push_back({y, std::max(0.0f, w + extra), std::max(0.0f, w * kTorsoDepth + extra), 0});
+        };
+        ring(y1 + 0.004f, -0.012f);
+        for (int i = 0; i <= 4; ++i) ring(engine::lerp(y1, y0, static_cast<float>(i) / 4.0f), out);
+        ring(y0 - 0.004f, -0.012f);
+        MeshData m;
+        m.addLoft(rings, std::span(&s, 1), 22);
+        out_.mesh.append(m, {}, [this](Vec3 p) { return tuckedWeights(p); }, flags);
+    }
+    // A bell hanging from the torso (robes, dresses, skirts, a tunic's hem): tucked in at
+    // `topY`, flaring to `r1` at `bottomY` with a `hem` band, closed underneath. Its sides
+    // follow the thighs by up to `follow`, so the legs stay under it as they swing.
+    void bell(float topY, float bottomY, float r1, const Surface& s, const Surface& hem, float follow) {
+        std::vector<engine::LoftRing> rings;
+        const float w0 = b_.torsoHalfWidth(topY) + 0.012f;
+        const auto ring = [&](float y, float r, int surface) {
+            const float body = b_.torsoHalfWidth(y);
+            const float rx = std::max(r, body > 0.0f ? body + 0.012f : 0.0f);
+            const float rz = std::max(r * kTorsoDepth, body > 0.0f ? body * kTorsoDepth + 0.012f : 0.0f);
+            rings.push_back({y, rx, rz, surface});
+        };
+        rings.push_back({topY + 0.006f, w0 - 0.02f, (w0 - 0.02f) * kTorsoDepth, 0});
+        for (int i = 0; i <= 5; ++i) {
+            const float f = static_cast<float>(i) / 5.0f;
+            ring(engine::lerp(topY, bottomY + 0.03f, f), engine::lerp(w0, r1, std::sqrt(f)), 0);
+        }
+        ring(bottomY + 0.03f, r1, 1);
+        ring(bottomY + 0.004f, r1 + 0.003f, 1);
+        rings.push_back({bottomY, r1 * 0.9f, r1 * 0.9f * kTorsoDepth, 1});
+        rings.push_back({bottomY - 0.002f, 0.0f, 0.0f, 1});
+        MeshData m;
+        const Surface surfaces[] = {s, hem};
+        m.addLoft(rings, surfaces, 22);
+        const HumanoidBones& bn = out_.shape.bones;
+        out_.mesh.append(m, {}, [&](Vec3 p) {
+            const float down = smooth01((topY - p.y) / std::max(0.05f, topY - bottomY));
+            const float side = smooth01(std::fabs(p.x) / (1.6f * b_.hipX));
+            const float outline = p.y > topY - 0.03f ? smooth01((b_.torsoDistance(p) - 0.002f) / 0.01f) : 1.0f;
+            return engine::SkinWeights{bn.root, p.x > 0.0f ? bn.legR : bn.legL, follow * down * side, outline};
+        });
+    }
 
     void torso() {
-        const int body = out_.shape.bones.body;
-        const int root = out_.shape.bones.root;
         const WornPiece& c = worn(Slot::Chest);
-        ellipsoid(body, b_.torsoC, b_.torsoR, chestSurface());
+        const WornPiece& l = worn(Slot::Legs);
+        const float waistY = b_.hipY + 0.07f * b_.th;  // where trousers meet a shirt
+        const float beltY = b_.hipY + 0.085f * b_.th;
+        const float collarY = b_.torsoTop - 0.06f * b_.th;
+        const bool longTop = c.kind == PieceKind::Tunic || c.kind == PieceKind::Padded || c.kind == PieceKind::Robe ||
+                             c.kind == PieceKind::Dress;
+        const bool trousers = l.kind == PieceKind::Pants || l.kind == PieceKind::Shorts;
+        const Surface upper = chestSurface();
+        torsoShape(upper, !longTop && trousers ? paint(l.main) : upper, waistY);
         if (c.kind == PieceKind::None) return;
 
-        const Vec3 collarC{0.0f, b_.torsoTop - 0.07f * b_.th, 0.0f};
-        const Vec3 collarR = Vec3{0.17f, 0.045f, 0.15f} * b_.tw;
-        const float beltY = b_.hipY + 0.06f * b_.th;
-        const float beltW = b_.torsoHalfWidth(beltY);
-        const Vec3 beltR{beltW + 0.035f, 0.05f, beltW * 0.86f + 0.035f};
-        const Vec3 hemR{b_.torsoR.x * 0.92f, 0.075f, b_.torsoR.z * 0.95f};
-        const auto bell = [&](float bottomY, float flare, const Surface& s, const Surface& hem) {
-            const float topY = b_.hipY + 0.1f * b_.th;
-            const float r0 = b_.torsoHalfWidth(topY);
-            const float r1 = std::max(r0 + 0.04f, flare);
-            const float h = topY - bottomY;
-            const std::vector<Vec2> profile = {
-                {0.0f, topY + 0.03f}, {r0 * 0.8f, topY + 0.02f}, {r0, topY},
-                {engine::lerp(r0, r1, 0.45f), topY - h * 0.3f}, {engine::lerp(r0, r1, 0.8f), topY - h * 0.65f},
-                {r1, bottomY + 0.025f}, {r1 * 0.94f, bottomY}, {0.0f, bottomY - 0.005f}};
-            MeshData m;
-            m.addLathe(profile, s, 20);
-            add(root, m, engine::scaling({1.0f, 1.0f, 0.86f}));
-            ellipsoid(root, {0.0f, bottomY + 0.035f, 0.0f}, {r1 + 0.012f, 0.032f, r1 * 0.86f + 0.012f}, hem);
+        const auto collar = [&](float scale, const Surface& s) {
+            torsoBand(collarY - 0.03f * scale, collarY + 0.025f * scale, 0.016f * scale, s);
         };
-
+        const auto belt = [&](float y, const Surface& s) { torsoBand(y - 0.024f, y + 0.024f, 0.014f, s); };
+        const auto buckle = [&](float y, const Surface& s) {
+            const float z = -b_.torsoHalfWidth(y) * kTorsoDepth - 0.016f;
+            ellipsoid(out_.shape.bones.body, {0.0f, y, z}, {0.035f, 0.03f, 0.014f}, s, kDetail);
+        };
+        // A short skirt below the belt: a tunic's or a jacket's hem over the hips.
+        const auto hem = [&](float flare, const Surface& s, const Surface& edge) {
+            bell(beltY - 0.01f, b_.torsoBottom + 0.005f, b_.torsoR.x + flare, s, edge, 0.25f);
+        };
         switch (c.kind) {
             case PieceKind::Shirt:
-                ellipsoid(body, collarC, collarR, paint(c.trim));
+                collar(1.0f, paint(c.trim));
                 break;
             case PieceKind::Tunic:
-                ellipsoid(body, collarC, collarR, paint(c.trim));
-                ellipsoid(body, {0.0f, b_.hipY - 0.01f, 0.0f}, hemR, paint(c.main));
-                ellipsoid(body, {0.0f, beltY, 0.0f}, beltR, paint(c.accent));
+                collar(1.0f, paint(c.trim));
+                hem(0.03f, paint(c.main), paint(c.main));
+                belt(beltY, paint(c.accent));
                 break;
             case PieceKind::Padded:
-                ellipsoid(body, collarC, collarR * 1.08f, paint(c.trim));
-                ellipsoid(body, {0.0f, b_.hipY - 0.01f, 0.0f}, hemR * 1.04f, paint(c.main));
-                ellipsoid(body, {0.0f, beltY, 0.0f}, beltR, paint(c.trim));
-                ellipsoid(body, {0.0f, beltY, -beltR.z + 0.01f}, {0.035f, 0.035f, 0.02f}, paint(c.accent), kDetail);
+                collar(1.25f, paint(c.trim));
+                hem(0.04f, paint(c.main), paint(c.trim));
+                belt(beltY, paint(c.trim));
+                buckle(beltY, paint(c.accent));
                 break;
             case PieceKind::Vest: {
                 // The shirt shows down the front, between the vest's sides.
-                const Vec3 panelC{0.0f, b_.torsoC.y + 0.04f * b_.th, -b_.torsoR.z * 0.78f};
-                ellipsoid(body, panelC, Vec3{0.075f * b_.tw, 0.19f * b_.th, 0.06f}, paint(c.trim));
-                ellipsoid(body, collarC + Vec3{0.0f, 0.0f, -0.02f}, collarR * 0.95f, paint(c.trim));
-                ellipsoid(body, {0.0f, b_.hipY - 0.01f, 0.0f}, hemR, paint(c.main));
+                const float top = b_.torsoC.y + 0.2f * b_.th, bottom = b_.hipY - 0.01f;
+                std::vector<engine::LoftRing> rings;
+                for (int i = 0; i <= 6; ++i) {
+                    const float y = engine::lerp(top, bottom, static_cast<float>(i) / 6.0f);
+                    const float w = b_.torsoHalfWidth(y);
+                    rings.push_back({y, w + 0.004f, w * kTorsoDepth + 0.004f, 0});
+                }
+                MeshData panel;
+                const Surface shirt = paint(c.trim);
+                panel.addLoft(rings, std::span(&shirt, 1), 6, 1.5f * engine::kPi - 0.42f, 1.5f * engine::kPi + 0.42f);
+                out_.mesh.append(panel, {}, [this](Vec3 p) { return torsoWeights(p); }, kDetail);
+                collar(0.95f, paint(c.trim));
+                hem(0.02f, paint(c.main), paint(c.main));
                 for (const float y : {0.08f, -0.02f}) {
-                    const Vec3 at = panelC + Vec3{0.0f, y * b_.th, -0.055f};
-                    ellipsoid(body, at, {0.018f, 0.018f, 0.012f}, paint(c.accent), kDetail);
+                    const float at = b_.torsoC.y + y * b_.th;
+                    const float z = -b_.torsoHalfWidth(at) * kTorsoDepth - 0.006f;
+                    ellipsoid(out_.shape.bones.chest, {0.0f, at, z}, {0.018f, 0.018f, 0.01f}, paint(c.accent), kDetail);
                 }
                 break;
             }
             case PieceKind::Robe:
-                ellipsoid(body, collarC, collarR, paint(c.trim));
-                bell(engine::lerp(b_.hipY, 0.05f, std::min(c.length, 1.0f)), 0.29f * b_.tw * std::max(1.0f, c.length),
-                     paint(c.main), paint(c.trim));
-                ellipsoid(body, {0.0f, beltY + 0.02f, 0.0f}, beltR, paint(c.accent));
+                collar(1.0f, paint(c.trim));
+                bell(beltY - 0.01f, engine::lerp(b_.hipY, 0.05f, std::min(c.length, 1.0f)),
+                     0.27f * b_.tw * std::max(1.0f, c.length), paint(c.main), paint(c.trim), 0.35f);
+                belt(beltY + 0.01f, paint(c.accent));
                 break;
             case PieceKind::Dress:
-                ellipsoid(body, collarC, collarR, paint(c.trim));
-                bell(engine::lerp(b_.hipY, 0.05f, std::min(0.62f * c.length, 1.0f)), 0.28f * b_.tw, paint(c.main),
-                     paint(c.trim));
-                ellipsoid(body, {0.0f, beltY + 0.03f, 0.0f}, beltR * 0.98f, paint(c.accent));
+                collar(1.0f, paint(c.trim));
+                bell(beltY - 0.01f, engine::lerp(b_.hipY, 0.05f, std::min(0.62f * c.length, 1.0f)), 0.27f * b_.tw,
+                     paint(c.main), paint(c.trim), 0.35f);
+                belt(beltY + 0.015f, paint(c.accent));
                 break;
             case PieceKind::Apron: {
-                ellipsoid(body, collarC, collarR, paint(c.trim));
-                ellipsoid(body, {0.0f, b_.hipY - 0.01f, 0.0f}, hemR, paint(c.main));
+                collar(1.0f, paint(c.trim));
                 // The apron: a panel down the front from the chest to the knees, tied at the waist.
-                const float topY = b_.torsoC.y + 0.06f * b_.th;
-                const float bottomY = b_.hipY * 0.45f;
-                const float z = -b_.torsoR.z * 0.86f;
-                ellipsoid(root, {0.0f, (topY + bottomY) * 0.5f, z - 0.02f},
-                          {0.15f * b_.tw, (topY - bottomY) * 0.5f, 0.045f}, paint(c.accent));
-                ellipsoid(body, {0.0f, beltY, 0.0f}, beltR * 0.97f, paint(c.accent));
+                const float top = b_.hipY + 0.27f * b_.th;
+                const float bottom = b_.kneeY - 0.01f;
+                std::vector<engine::LoftRing> rings;
+                for (int i = 0; i <= 8; ++i) {
+                    const float y = engine::lerp(top, bottom, static_cast<float>(i) / 8.0f);
+                    const float body = b_.torsoHalfWidth(std::max(y, b_.hipY - 0.02f));
+                    const float away = 0.03f * smooth01((b_.hipY - y) / 0.1f);  // hangs clear of the knees
+                    rings.push_back({y, body + 0.012f, body * kTorsoDepth + 0.012f + away, 0});
+                }
+                MeshData panel;
+                const Surface s = engine::doubleSided(paint(c.accent));
+                panel.addLoft(rings, std::span(&s, 1), 8, 1.5f * engine::kPi - 0.62f, 1.5f * engine::kPi + 0.62f);
+                out_.mesh.append(panel, {}, [this](Vec3 p) { return torsoWeights(p); }, kDetail);
+                belt(beltY, paint(c.accent));
                 break;
             }
             default:
@@ -431,82 +705,143 @@ private:
         }
     }
 
+    // A mitten hand around `c`: a soft ball a little flat across the palm, the thumb forward.
+    void hand(int bone, Vec3 c, const Surface& s) {
+        const float k = b_.lt;
+        ellipsoid(bone, c, Vec3{0.046f, 0.056f, 0.05f} * k, s);
+        ellipsoid(bone, c + Vec3{-0.024f, 0.008f, -0.034f} * k, Vec3{0.02f, 0.03f, 0.021f} * k,
+                  engine::rotationX(0.55f) * engine::rotationZ(0.35f), s);
+    }
+
     void arms() {
         const WornPiece& c = worn(Slot::Chest);
         const WornPiece& g = worn(Slot::Hands);
         // Sleeves: the vest's shirt, a dress's short puffs, plain undershirt with nothing on.
         Surface sleeve = chestSurface();
-        bool shortSleeves = false;
         if (c.kind == PieceKind::Vest) sleeve = paint(c.trim);
-        if (c.kind == PieceKind::Dress) shortSleeves = true;
-        const bool wide = c.kind == PieceKind::Robe;
-        const Surface hand = g.kind == PieceKind::Gloves ? paint(g.main) : skin();
-        const float lt = b_.lt, ar = b_.ar;
-        const float shoulderR = 0.075f * lt;
+        const float r = b_.armR;
+        const float top = b_.shoulderY, elbow = b_.elbowY, wrist = b_.wristY;
+        std::vector<Vec2> knots;
+        capKnots(knots, top, r, true);
+        knots.push_back({top - 0.04f * b_.ar, r * 0.96f});
+        knots.push_back({elbow + 0.03f, r * 0.88f});
+        knots.push_back({elbow, r * 0.84f});
+        knots.push_back({elbow - 0.03f, r * 0.86f});
+        knots.push_back({wrist + 0.025f, r * 0.76f});
+        knots.push_back({wrist, r * 0.72f});
+        knots.push_back({wrist - 0.02f, r * 0.55f});
+        knots.push_back({wrist - 0.032f, 0.0f});
 
-        bothSides(out_.shape.bones.armR, out_.shape.bones.armL, [&](int armBone) {
-            const Vec3 pivot{b_.shoulderX, b_.shoulderY, 0.0f};
-            // A ball centered on the pivot: it doesn't move when the arm swings, so the
-            // joint always looks attached.
-            ellipsoid(armBone, pivot, Vec3{1.0f, 1.0f, 1.0f} * (shortSleeves ? shoulderR * 1.25f : shoulderR), sleeve);
-            if (shortSleeves) {
-                ellipsoid(armBone, pivot + Vec3{0.0f, -0.12f * ar, 0.0f}, {0.06f * lt, 0.14f * ar, 0.06f * lt}, skin());
-            } else if (wide) {
-                ellipsoid(armBone, pivot + Vec3{0.0f, -0.12f * ar, 0.0f}, {0.08f * lt, 0.15f * ar, 0.08f * lt}, sleeve);
-                ellipsoid(armBone, pivot + Vec3{0.0f, -0.215f * ar, 0.0f}, {0.083f * lt, 0.03f, 0.083f * lt},
-                          paint(c.trim));
-            } else {
-                ellipsoid(armBone, pivot + Vec3{0.0f, -0.12f * ar, 0.0f}, {0.065f * lt, 0.14f * ar, 0.065f * lt}, sleeve);
+        // Surfaces: 0 skin, 1 sleeve, 2 sleeve trim, 3 glove, 4 glove cuff.
+        const bool gloves = g.kind == PieceKind::Gloves;
+        const Surface surfaces[] = {skin(), sleeve, paint(c.trim), gloves ? paint(g.main) : skin(),
+                                    gloves ? paint(g.trim) : skin()};
+        std::vector<Cover> covers;
+        switch (c.kind) {
+            case PieceKind::Dress:  // a short puffed sleeve
+                covers.push_back({top + r * 2.0f, top - 0.075f * b_.ar, 1, 0.022f});
+                break;
+            case PieceKind::Robe:  // under the wide sleeve (below)
+                covers.push_back({top + r * 2.0f, wrist + 0.02f, 1, 0.006f});
+                break;
+            default:
+                covers.push_back({top + r * 2.0f, wrist + 0.012f, 1, 0.008f});
+                break;
+        }
+        if (gloves) {
+            covers.push_back({wrist + 0.055f * b_.ar, wrist - 0.1f, 3, 0.009f});
+            covers.push_back({wrist + 0.07f * b_.ar, wrist + 0.045f * b_.ar, 4, 0.016f});
+        }
+        const std::vector<engine::LoftRing> rings = limbRings(knots, covers);
+        const Mat4 place = engine::translation({b_.shoulderX, 0.0f, 0.0f});
+        const auto weights = [this](Vec3 p) { return armWeights(p); };
+
+        bothSides(out_.shape.bones.armR, [&](int) {
+            MeshData m;
+            m.addLoft(rings, surfaces, 12);
+            out_.mesh.append(m, place, weights);
+            if (c.kind == PieceKind::Robe) {
+                // A wide sleeve: from the elbow it flares open toward the wrist.
+                std::vector<engine::LoftRing> wide;
+                const float y0 = elbow + 0.02f, y1 = wrist + 0.01f;
+                wide.push_back({y0 + 0.004f, r * 0.8f, r * 0.8f, 0});
+                for (int i = 0; i <= 4; ++i) {
+                    const float f = static_cast<float>(i) / 4.0f;
+                    const float rr = engine::lerp(r * 0.95f, r * 1.45f, f * f);
+                    wide.push_back({engine::lerp(y0, y1, f), rr, rr, 0});
+                }
+                wide.push_back({y1, r * 1.45f, r * 1.45f, 1});
+                wide.push_back({y1 - 0.022f, r * 1.5f, r * 1.5f, 1});
+                wide.push_back({y1 - 0.026f, r * 0.75f, r * 0.75f, 1});
+                MeshData w;
+                const Surface ws[] = {sleeve, paint(c.trim)};
+                w.addLoft(wide, ws, 12);
+                out_.mesh.append(w, place, weights);
             }
-            const Vec3 handC = pivot + Vec3{0.0f, -b_.armLen, 0.0f};
-            ellipsoid(armBone, handC, Vec3{1.0f, 1.0f, 1.0f} * (0.058f * lt), hand);
-            if (g.kind == PieceKind::Gloves) {
-                ellipsoid(armBone, pivot + Vec3{0.0f, -0.21f * ar, 0.0f}, {0.07f * lt, 0.028f, 0.07f * lt}, paint(g.trim));
-            }
+            hand(out_.shape.bones.forearmR, {b_.shoulderX, b_.shoulderY - b_.armLen, 0.0f}, gloves ? paint(g.main) : skin());
             if (c.kind == PieceKind::Padded) {  // shoulder pads
-                ellipsoid(armBone, pivot + Vec3{0.012f, 0.025f, 0.0f}, Vec3{0.105f, 0.075f, 0.1f} * lt, paint(c.accent));
+                ellipsoid(out_.shape.bones.armR, {b_.shoulderX + 0.012f, b_.shoulderY + 0.02f, 0.0f},
+                          Vec3{0.1f, 0.07f, 0.095f} * b_.lt, paint(c.accent));
             }
         });
+    }
+
+    // A round shoe (or a bare foot) on the foot bone: toes forward, the sole flat on the
+    // ground.
+    void shoe(int bone, bool bare, const Surface& s) {
+        const float k = b_.lt;
+        const Vec3 c{b_.hipX, bare ? 0.042f : 0.048f, bare ? -0.03f : -0.036f};
+        const Vec3 r = bare ? Vec3{0.064f * k, 0.064f, 0.1f * k} : Vec3{0.075f * k, 0.072f, 0.118f * k};
+        MeshData m;
+        m.addEllipsoid(c, r, s, 16, 12);
+        const float squash = c.y / r.y;  // the lower half flattened so the sole sits on y = 0
+        for (engine::LitVertex& v : m.vertices) {
+            if (v.position.y >= c.y) continue;
+            v.position.y = c.y + (v.position.y - c.y) * squash;
+            v.normal = engine::normalize(Vec3{v.normal.x, v.normal.y / squash, v.normal.z});
+        }
+        add(bone, m);
     }
 
     void legs() {
         const WornPiece& l = worn(Slot::Legs);
         const WornPiece& f = worn(Slot::Feet);
-        const float lt = b_.lt, lg = b_.lg;
-        const float footY = 0.07f;  // model height of the foot's center
-        const Surface legSurface = l.kind == PieceKind::Pants ? paint(l.main) : skin();
+        const float k = b_.lt;
+        const float hip = b_.hipY, knee = b_.kneeY, ankle = b_.ankleY;
+        std::vector<Vec2> knots;
+        capKnots(knots, hip, b_.thighR, true);
+        knots.push_back({engine::lerp(hip, knee, 0.4f), b_.thighR * 0.96f});
+        knots.push_back({knee + 0.04f, 0.07f * k});
+        knots.push_back({knee, 0.066f * k});
+        knots.push_back({knee - 0.035f, 0.067f * k});
+        knots.push_back({engine::lerp(knee, ankle, 0.6f), 0.06f * k});
+        knots.push_back({ankle + 0.02f, 0.054f * k});
+        knots.push_back({ankle - 0.01f, 0.05f * k});
+        knots.push_back({ankle - 0.03f, 0.035f * k});
+        knots.push_back({ankle - 0.042f, 0.0f});
 
-        bothSides(out_.shape.bones.legR, out_.shape.bones.legL, [&](int legBone) {
-            const Vec3 hip{b_.hipX, b_.hipY, 0.0f};
-            ellipsoid(legBone, hip + Vec3{0.0f, -0.14f * lg, 0.0f}, {0.075f * lt, 0.15f * lg, 0.075f * lt}, legSurface);
-            if (l.kind == PieceKind::Shorts) {
-                ellipsoid(legBone, hip + Vec3{0.0f, -0.08f * lg, 0.0f}, {0.083f * lt, 0.1f * lg, 0.083f * lt}, paint(l.main));
-            }
-            const Vec3 foot{b_.hipX, footY, -0.03f};
-            if (f.kind == PieceKind::None) {
-                ellipsoid(legBone, foot + Vec3{0.0f, -0.01f, 0.0f}, Vec3{0.08f, 0.06f, 0.105f} * lt, skin());
-            } else {
-                ellipsoid(legBone, foot, Vec3{0.09f * lt, 0.07f, 0.12f * lt}, paint(f.main));
-            }
-            if (f.kind == PieceKind::Boots) {
-                const float shaftTop = std::min(b_.hipY - 0.06f, 0.24f);
-                ellipsoid(legBone, {b_.hipX, (shaftTop + footY) * 0.5f + 0.01f, 0.0f},
-                          {0.086f * lt, (shaftTop - footY) * 0.5f + 0.02f, 0.086f * lt}, paint(f.main));
-                ellipsoid(legBone, {b_.hipX, shaftTop, 0.0f}, {0.093f * lt, 0.026f, 0.093f * lt}, paint(f.trim));
-            }
+        // Surfaces: 0 skin, 1 trousers, 2 boot, 3 boot cuff.
+        const Surface surfaces[] = {skin(), paint(l.main), paint(f.main), paint(f.trim)};
+        std::vector<Cover> covers;
+        if (l.kind == PieceKind::Pants) covers.push_back({hip + 1.0f, ankle + 0.04f, 1, 0.009f});
+        if (l.kind == PieceKind::Shorts) covers.push_back({hip + 1.0f, knee + 0.03f * b_.lg, 1, 0.012f});
+        if (f.kind == PieceKind::Boots) {
+            const float shaftTop = std::min(hip - 0.07f, ankle + 0.155f);
+            covers.push_back({shaftTop, ankle - 0.1f, 2, 0.014f});
+            covers.push_back({shaftTop + 0.004f, shaftTop - 0.024f, 3, 0.02f});
+        }
+        const std::vector<engine::LoftRing> rings = limbRings(knots, covers);
+        const bool bare = f.kind == PieceKind::None;
+        bothSides(out_.shape.bones.legR, [&](int) {
+            MeshData m;
+            m.addLoft(rings, surfaces, 12);
+            out_.mesh.append(m, engine::translation({b_.hipX, 0.0f, 0.0f}), [this](Vec3 p) { return legWeights(p); });
+            shoe(out_.shape.bones.footR, bare, bare ? skin() : paint(f.main));
         });
         if (l.kind == PieceKind::Skirt) {
-            const int root = out_.shape.bones.root;
             const float topY = b_.hipY + 0.1f * b_.th;
-            const float r0 = b_.torsoHalfWidth(topY);
             const float bottomY = b_.hipY * engine::lerp(1.0f, 0.42f, std::min(l.length, 1.5f));
-            const float r1 = 0.25f * b_.tw;
-            const std::vector<Vec2> profile = {{0.0f, topY + 0.03f}, {r0 * 0.8f, topY + 0.02f}, {r0, topY},
-                                               {engine::lerp(r0, r1, 0.6f), engine::lerp(topY, bottomY, 0.5f)},
-                                               {r1, bottomY + 0.02f}, {r1 * 0.94f, bottomY}, {0.0f, bottomY - 0.005f}};
-            MeshData m;
-            m.addLathe(profile, paint(l.main), 20);
-            add(root, m, engine::scaling({1.0f, 1.0f, 0.86f}));
+            bell(topY, bottomY, 0.25f * b_.tw, paint(l.main), paint(l.main), 0.4f);
         }
     }
 
@@ -529,7 +864,7 @@ private:
             }
             return race_->blush.front();
         }();
-        bothSides(head, head, [&](int bone) {
+        bothSides(head, [&](int bone) {
             const Vec3 eye = b.onFace(0.11f * s, b.headC.y - 0.05f * s, 0.006f * s);
             ellipsoid(bone, eye, Vec3{0.032f, 0.05f, 0.02f} * s, flat(Pal::Black), kDetail, 8);
             if (a_.eyes != Pal::Black) {
@@ -581,7 +916,7 @@ private:
                               engine::rotationX(0.25f), h);
                     break;
                 case HairPieceKind::Bob:
-                    bothSides(head, head, [&](int bone) {
+                    bothSides(head, [&](int bone) {
                         ellipsoid(bone, c + Vec3{0.25f, -0.1f * len, 0.05f} * s, Vec3{0.14f, 0.26f * len, 0.23f} * s * z,
                                   h);
                     });
@@ -619,7 +954,7 @@ private:
                     break;
                 }
                 case HairPieceKind::Braids:
-                    bothSides(hairBone, hairBone, [&](int bone) {
+                    bothSides(hairBone, [&](int bone) {
                         const Vec3 start = c + Vec3{0.22f, -0.12f, 0.2f} * s;
                         const float l = len * s;
                         const Vec3 steps[] = {{0.0f, 0.0f, 0.0f}, {0.01f, -0.1f, 0.01f}, {0.015f, -0.2f, 0.01f},
@@ -632,7 +967,7 @@ private:
                     });
                     break;
                 case HairPieceKind::Pigtails:
-                    bothSides(head, head, [&](int bone) {
+                    bothSides(head, [&](int bone) {
                         const Vec3 base = c + Vec3{0.3f, 0.12f, 0.08f} * s;
                         taper(bone, base, {0.75f, -0.6f, 0.15f}, 0.32f * s * len, 0.11f * s * z, 0.03f * s, h);
                         ellipsoid(bone, base + Vec3{0.02f, -0.01f, 0.0f}, Vec3{0.05f, 0.05f, 0.05f} * s, tie);
@@ -680,8 +1015,7 @@ private:
         const Vec3 pivot = earPivot(shape);
         const int head = out_.shape.bones.head;
         const int boneR = out_.shape.bones.earR >= 0 ? out_.shape.bones.earR : head;
-        const int boneL = out_.shape.bones.earL >= 0 ? out_.shape.bones.earL : head;
-        bothSides(boneR, boneL, [&](int bone) {
+        bothSides(boneR, [&](int bone) {
             // A flattened cone from the pivot, with a smaller inner ear in front of it.
             const auto cone = [&](Vec3 dir, float length, float radius, float flatten, Vec3 facing) {
                 taper(bone, pivot, dir, length * s, radius * s, 0.0f, outer, facing, flatten);
@@ -723,7 +1057,7 @@ private:
         const float k = b_.hs * f.size;
         const Vec3 c = b_.headC;
         const auto shape = static_cast<HornShape>(f.shape);
-        bothSides(head, head, [&](int bone) {
+        bothSides(head, [&](int bone) {
             // A chain of tapering segments, with a ball at each bend.
             const auto chain = [&](Vec3 base, std::initializer_list<Vec3> dirs, std::initializer_list<float> lengths, float r0) {
                 Vec3 p = base;
@@ -820,7 +1154,7 @@ private:
         out_.shape.wings = shape;
         const float k = f.size;
         const Vec3 pivot{0.06f * b_.tw, b_.shoulderY - 0.03f, b_.torsoR.z * 0.75f};
-        bothSides(out_.shape.bones.wingR, out_.shape.bones.wingL, [&](int bone) {
+        bothSides(out_.shape.bones.wingR, [&](int bone) {
             if (shape == WingShape::Fairy) {
                 const Surface s = paint(f.paint, 0.4f);
                 ellipsoid(bone, pivot + Vec3{0.2f, 0.15f, 0.07f} * k, Vec3{0.21f, 0.12f, 0.012f} * k,
@@ -852,7 +1186,7 @@ private:
         const int head = out_.shape.bones.head;
         const float s = b_.hs;
         const float length = (f.shape == static_cast<int>(TuskShape::Long) ? 0.1f : 0.065f) * f.size * s;
-        bothSides(head, head, [&](int bone) {
+        bothSides(head, [&](int bone) {
             const Vec3 base = b_.onFace(0.085f * s, b_.headC.y - 0.2f * s, 0.01f * s);
             taper(bone, base, {0.15f, 1.0f, -0.35f}, length, 0.026f * s * f.size, 0.0f, paint(f.paint), {0.0f, 0.0f, -1.0f},
                   1.0f, kDetail);
@@ -868,7 +1202,7 @@ private:
         const bool small = shape == BeardShape::Short;
         ellipsoid(head, c + Vec3{0.0f, small ? -0.24f : -0.27f, -0.17f} * b_.hs,
                   Vec3{small ? 0.21f : 0.24f, small ? 0.12f : 0.17f, small ? 0.13f : 0.16f} * s, h);
-        bothSides(head, head, [&](int bone) {  // mustache
+        bothSides(head, [&](int bone) {  // mustache
             ellipsoid(bone, b_.onFace(0.06f * b_.hs, c.y - 0.14f * b_.hs, -0.012f * b_.hs), Vec3{0.075f, 0.033f, 0.035f} * s,
                       engine::rotationZ(-0.3f), h);
         });
@@ -886,7 +1220,7 @@ private:
         const WornPiece& p = worn(Slot::Head);
         if (p.kind == PieceKind::None) return;
         const int head = out_.shape.bones.head;
-        const int body = out_.shape.bones.body;
+        const int body = out_.shape.bones.chest;
         const Vec3 c = b_.headC;
         const float s = b_.hs;
         const float r = b_.headR;
@@ -956,7 +1290,7 @@ private:
     void backPiece() {
         const WornPiece& p = worn(Slot::Back);
         if (p.kind == PieceKind::None) return;
-        const int body = out_.shape.bones.body;
+        const int body = out_.shape.bones.chest;
         const int cape = out_.shape.bones.cape >= 0 ? out_.shape.bones.cape : body;
         const Surface main = paint(p.main), trim = paint(p.trim), accent = paint(p.accent);
         const float backZ = b_.torsoR.z;
@@ -979,7 +1313,7 @@ private:
                                                    {r1, -length + 0.03f},
                                                    {r1 * 0.9f, -length},
                                                    {0.0f, -length - 0.005f}};
-                const float topZ = b_.torsoR.z * std::sqrt(std::max(0.0f, 1.0f - std::pow((topY - b_.torsoC.y) / b_.torsoR.y, 2.0f))) + 0.04f;
+                const float topZ = b_.torsoHalfWidth(topY) * kTorsoDepth + 0.04f;
                 const float tilt = std::atan2(std::max(0.0f, b_.torsoR.z + 0.045f - topZ), topY - b_.torsoC.y);
                 MeshData m;
                 m.addLathe(profile, main, 20);
@@ -1032,6 +1366,16 @@ private:
         shape.height = b_.top * scale;
         shape.hipHeight = b_.hipY * scale;
         shape.armLength = b_.armLen * scale;
+        LimbMeasures& m = shape.limbs;
+        m.upperArm = b_.upperArm * scale;
+        m.forearm = (b_.armLen - b_.upperArm) * scale;
+        m.thigh = (b_.hipY - b_.kneeY) * scale;
+        m.shin = (b_.kneeY - b_.ankleY) * scale;
+        m.ankle = b_.ankleY * scale;
+        m.heel = 0.05f * b_.lt * scale;
+        m.toe = 0.11f * b_.lt * scale;
+        m.hipX = b_.hipX * scale;
+        m.shoulderX = b_.shoulderX * scale;
         shape.radius = engine::clamp(0.3f * b_.tw * scale, 0.22f, 0.4f);
         out_.mesh.bounds(shape.boundsMin, shape.boundsMax);
     }
@@ -1043,6 +1387,7 @@ private:
     Outfit outfit_;
     Body b_;
     CharacterBuild out_;
+    std::vector<int> mirror_;  // each bone's mirror image (bothSides)
 };
 
 }  // namespace
@@ -1055,6 +1400,14 @@ float characterHeight(const CharacterDb& db, const Appearance& appearance) {
     const RaceDef* race = db.race(appearance.race);
     if (!race && !db.races().empty()) race = &db.races().front();
     return race ? race->height : kHumanHeight;
+}
+
+float characterLegLength(const CharacterDb& db, const Appearance& appearance) {
+    const RaceDef* race = db.race(appearance.race);
+    if (!race && !db.races().empty()) race = &db.races().front();
+    if (!race) return 0.36f;
+    const Body b = makeBody(*race);
+    return b.hipY * race->height / b.top;
 }
 
 }  // namespace rpg

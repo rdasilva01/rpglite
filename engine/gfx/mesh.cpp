@@ -26,7 +26,7 @@ constexpr VertexAttrib kSkinnedVertexAttribs[] = {
     {2, 4, gl::UNSIGNED_BYTE, true, offsetof(SkinnedVertex, color)},
     {3, 2, gl::FLOAT, false, offsetof(SkinnedVertex, uv)},
     {4, 1, gl::FLOAT, false, offsetof(SkinnedVertex, layer)},
-    {5, 2, gl::UNSIGNED_BYTE, false, offsetof(SkinnedVertex, bone)},
+    {5, 4, gl::UNSIGNED_BYTE, false, offsetof(SkinnedVertex, bone)},
 };
 
 const VertexLayout kSkinnedVertexLayout{static_cast<GLsizei>(sizeof(SkinnedVertex)), kSkinnedVertexAttribs};

@@ -159,7 +159,7 @@ int WalkGraph::nearest(Vec2 p) const {
 
 // --- moving -------------------------------------------------------------------------------------
 
-PlayerTuning villagerTuning(float height, float radius) {
+PlayerTuning villagerTuning(float height, float radius, float leg) {
     PlayerTuning t;
     t.walkSpeed = 1.5f;
     t.sprintSpeed = 2.4f;
@@ -167,6 +167,8 @@ PlayerTuning villagerTuning(float height, float radius) {
     t.turnSpeed = 6.0f;
     t.maxWadeDepth = 0.15f;
     t.strideLength = 1.1f;
+    t.strideLeg = leg > 0.0f ? leg : 0.36f;  // planted feet keep up with the ground
+    t.fullStrideSpeed = 1.0f;
     t.radius = radius;
     t.height = height;
     return t;
@@ -239,6 +241,7 @@ void Villagers::spawn(std::uint32_t seed, const SettlementPtr& settlement, const
         v->settlement = settlement;
         v->graph = graph;
         v->height = characterHeight(db, r.appearance);
+        v->leg = characterLegLength(db, r.appearance);
         const RaceDef* race = db.race(r.appearance.race);
         v->radius = engine::clamp(0.27f * (race ? race->torsoWidth : 1.0f) * v->height / 1.45f, 0.2f, 0.36f);
         v->rolls = 1;
@@ -390,9 +393,11 @@ void Villagers::tick(float dt, Vec3 player, const GroundFn& ground, const Collid
         if (v.body.walkPhase > engine::kTwoPi) {  // wrap both so the blend stays continuous
             v.body.walkPhase -= engine::kTwoPi;
             v.prevBody.walkPhase -= engine::kTwoPi;
+            v.prevMotion.walkPhase -= engine::kTwoPi;  // rendering blends the motions
         }
         v.motion.walkPhase = v.body.walkPhase;
         v.motion.walkAmount = v.body.walkAmount;
+        v.motion.stride = v.body.stride;
         v.motion.speed = std::hypot(v.body.velocity.x, v.body.velocity.z);
         v.motion.verticalSpeed = v.body.velocity.y;
         // A stroll stays a stroll; hurrying home (danger) breaks into a run.
@@ -402,7 +407,7 @@ void Villagers::tick(float dt, Vec3 player, const GroundFn& ground, const Collid
 }
 
 void Villagers::behave(Villager& v, float dt, Vec3 player, const GroundFn& ground, const ColliderQuery& colliders) {
-    const PlayerTuning tuning = villagerTuning(v.height, v.radius);
+    const PlayerTuning tuning = villagerTuning(v.height, v.radius, v.leg);
     const Vec2 me = xz(v.body.position);
 
     // Keep a little apart from the others and the player.

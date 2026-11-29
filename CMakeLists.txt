@@ -42,6 +42,7 @@ endfunction()
 
 # --- Engine (static library, knows nothing about the game) --------------------
 add_library(engine STATIC
+  engine/anim/ik.cpp
   engine/anim/rig.cpp
   engine/app/app.cpp
   engine/core/file.cpp
@@ -183,8 +184,10 @@ if(RPGLITE_BUILD_TESTS)
   enable_testing()
   add_executable(rpglite_tests
     tests/test_main.cpp
+    tests/anim/ik_test.cpp
     tests/anim/rig_test.cpp
     tests/character/characters_test.cpp
+    tests/character/gait_test.cpp
     tests/combat/combat_test.cpp
     tests/core/fixed_timestep_test.cpp
     tests/crafting/crafting_test.cpp

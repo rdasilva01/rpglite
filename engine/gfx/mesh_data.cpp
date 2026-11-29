@@ -180,6 +180,67 @@ void MeshData::addLathe(std::span<const Vec2> profile, const Surface& surface, i
     }
 }
 
+void MeshData::addLoft(std::span<const LoftRing> rings, std::span<const Surface> surfaces, int segments, float arcFrom,
+                       float arcTo) {
+    const int n = static_cast<int>(rings.size());
+    if (n < 2 || surfaces.empty()) return;
+    segments = std::max(segments, 3);
+    const auto base = static_cast<std::uint32_t>(vertices.size());
+    const auto surfaceOf = [&](int i) -> const Surface& {
+        const int k = std::clamp(rings[static_cast<std::size_t>(i)].surface, 0, static_cast<int>(surfaces.size()) - 1);
+        return surfaces[static_cast<std::size_t>(k)];
+    };
+    float widest = 0.0f;
+    for (const LoftRing& r : rings) widest = std::max({widest, r.rx, r.rz});
+    const float arc = arcTo - arcFrom;
+
+    float along = 0.0f;  // distance down the profile, for v
+    for (int i = 0; i < n; ++i) {
+        const LoftRing& r = rings[static_cast<std::size_t>(i)];
+        if (i > 0) {
+            const LoftRing& p = rings[static_cast<std::size_t>(i - 1)];
+            along += std::hypot(std::max(r.rx, r.rz) - std::max(p.rx, p.rz), r.y - p.y);
+        }
+        // The slope of the widths along y, from the nearest rings above and below at other
+        // heights (rings sharing a height are one edge).
+        int up = i, down = i;
+        while (up > 0 && rings[static_cast<std::size_t>(up)].y <= r.y + 1e-6f) --up;
+        while (down < n - 1 && rings[static_cast<std::size_t>(down)].y >= r.y - 1e-6f) ++down;
+        const LoftRing& a = rings[static_cast<std::size_t>(up)];
+        const LoftRing& b = rings[static_cast<std::size_t>(down)];
+        const float dy = a.y - b.y;
+        const float dx = dy > 1e-6f ? (a.rx - b.rx) / dy : 0.0f;
+        const float dz = dy > 1e-6f ? (a.rz - b.rz) / dy : 0.0f;
+        const bool pole = r.rx <= 0.0f && r.rz <= 0.0f;
+        const Surface& surface = surfaceOf(i);
+        const auto layer = static_cast<float>(surface.layer);
+        const Rgba8 color = vertexColor(surface);
+        const float uSpan = arc * widest / surface.tileSize;
+        for (int j = 0; j <= segments; ++j) {
+            const float u = static_cast<float>(j) / static_cast<float>(segments);
+            const float phi = arcFrom + u * arc;
+            const float c = std::cos(phi), s = std::sin(phi);
+            Vec3 normal;
+            if (pole) {
+                normal = {0.0f, i == 0 ? 1.0f : (i == n - 1 ? -1.0f : 0.0f), 0.0f};
+                if (i != 0 && i != n - 1) normal = {c, 0.0f, s};
+            } else {
+                // Outward normal of (rx(y) cos phi, y, rz(y) sin phi).
+                const float rx = std::max(r.rx, 1e-5f), rz = std::max(r.rz, 1e-5f);
+                normal = normalize(Vec3{rz * c, -(rz * dx * c * c + rx * dz * s * s), rx * s});
+            }
+            vertices.push_back({{r.rx * c, r.y, r.rz * s}, normal, {u * uSpan, along / surface.tileSize}, layer, color});
+        }
+    }
+    const auto at = [&](int i, int j) { return base + static_cast<std::uint32_t>(i * (segments + 1) + j); };
+    for (int i = 0; i + 1 < n; ++i) {
+        for (int j = 0; j < segments; ++j) {
+            const std::uint32_t a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1);
+            indices.insert(indices.end(), {a, d, c, a, c, b});  // same winding as addLathe
+        }
+    }
+}
+
 void MeshData::addCylinder(Vec3 base, float bottomRadius, float topRadius, float height, int sides,
                            const Surface& surface, bool capped) {
     sides = std::max(sides, 3);

@@ -39,6 +39,12 @@ void CharacterModel::upload(const CharacterBuild& build) {
     shape_ = build.shape;
 }
 
+void CharacterModel::assign(const CharacterBuild& build) {
+    mesh_.destroy();
+    rig_ = build.rig;
+    shape_ = build.shape;
+}
+
 void CharacterModel::clear() {
     mesh_.destroy();
     rig_ = {};

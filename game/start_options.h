@@ -85,7 +85,7 @@ struct RpgOptions {
     // --hit-nearest N: a second in, deal N damage to the creature nearest the player (to
     // see deaths, loot and fights). 0: don't.
     float hitNearest = 0.0f;
-    // Combat screenshots. --hand <item>: that item in the hand slot. --attack
+    // Combat screenshots. --hand <item>: that item in the hand slot (none: empty). --attack
     // <class>:<step>[:<t>]: hold that class's weapon (or bare hands: unarmed; the roll:
     // dodge) and show its step-th attack (1 = the first) frozen at normalized time t, or
     // replayed over and over without t. --aim: aim the bow. --vitals h,s,m: start with that

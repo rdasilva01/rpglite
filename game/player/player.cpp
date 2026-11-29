@@ -132,14 +132,33 @@ void stepPlayer(PlayerState& s, const PlayerInput& input, float cameraYaw, float
     }
 
     // Walk cycle: phase advances with distance; amount eases toward how fast we're going.
-    const float targetAmount = s.onGround ? std::min(1.0f, speed / t.walkSpeed) : 0.0f;
+    const float full = t.fullStrideSpeed > 0.0f ? t.fullStrideSpeed : t.walkSpeed;
+    const float targetAmount = s.onGround ? std::min(1.0f, speed / full) : 0.0f;
     s.walkAmount += (targetAmount - s.walkAmount) * std::min(1.0f, 10.0f * dt);
     float stride = t.strideLength;
-    if (t.sprintStride > 0.0f && t.sprintSpeed > t.walkSpeed) {
+    if (t.strideLeg > 0.0f) {
+        // Eased: the feet are placed by the stride, and starts and stops change the speed a
+        // lot each tick. Lengthening quickly (a lagging stride would spin the steps up on
+        // starts), shortening over a few ticks (a stop takes the speed away at once).
+        const float want = strideFor(speed, t.strideLeg);
+        stride = s.stride + (want - s.stride) * std::min(1.0f, (want > s.stride ? 30.0f : 8.0f) * dt);
+    } else if (t.sprintStride > 0.0f && t.sprintSpeed > t.walkSpeed) {
         stride = engine::lerp(t.strideLength, t.sprintStride,
                               engine::clamp((speed - t.walkSpeed) / (t.sprintSpeed - t.walkSpeed), 0.0f, 1.0f));
     }
+    s.stride = stride;
     s.walkPhase += speed * dt * engine::kTwoPi / stride;
+}
+
+float strideFor(float speed, float legLength) {
+    const float leg = std::max(legLength, 0.05f);
+    // Strides in leg lengths grow with the speed in units of sqrt(g * leg) (dynamic
+    // similarity: Froude-number scaling), up to a run; faster than that the steps quicken
+    // more than they lengthen (short legs can't leap that far).
+    constexpr float kRun = 2.66f;  // the run's speed in those units (5 m/s for a 0.36 m leg)
+    float pace = std::max(speed, 0.0f) / std::sqrt(9.8f * leg);
+    if (pace > kRun) pace = kRun + 0.55f * (pace - kRun);
+    return leg * (0.556f + 1.564f * pace);
 }
 
 PlayerState blendPlayer(const PlayerState& from, const PlayerState& to, float t) {
@@ -148,6 +167,7 @@ PlayerState blendPlayer(const PlayerState& from, const PlayerState& to, float t)
     s.facing = from.facing + angleDelta(from.facing, to.facing) * t;
     s.walkPhase = engine::lerp(from.walkPhase, to.walkPhase, t);
     s.walkAmount = engine::lerp(from.walkAmount, to.walkAmount, t);
+    s.stride = engine::lerp(from.stride, to.stride, t);
     return s;
 }
 

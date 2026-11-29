@@ -2,11 +2,13 @@
 
 // The ink outline of skinned characters: outline.vert's inverted hull, skinned like
 // character.vert. Vertices flagged "no outline" (eyes, cheeks, small details) collapse to
-// one point, so their triangles vanish.
+// one point, so their triangles vanish; the color's alpha thins the hull where limbs run
+// into the body (0: full width, 1: none), so joints show no seam.
 
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
-layout(location = 5) in vec2 aBone;  // x: bone index, y: flags (1 = no outline)
+layout(location = 2) in vec4 aColor;  // a: outline thinning
+layout(location = 5) in vec4 aBone;   // x: bone, y: flags (1 = no outline), z: second bone, w: its share (0..255)
 
 const int kMaxBones = 32;
 
@@ -26,9 +28,10 @@ void main() {
         gl_Position = vec4(0.0, 0.0, 2.0, 1.0);  // degenerate and outside the depth range
         return;
     }
-    mat4 skin = uModel * uBones[int(aBone.x + 0.5)];
+    float w = aBone.w / 255.0;
+    mat4 skin = uModel * (uBones[int(aBone.x + 0.5)] * (1.0 - w) + uBones[int(aBone.z + 0.5)] * w);
     vec3 normal = normalize(skinNormal(skin, aNormal));
     vec4 world = skin * vec4(aPosition, 1.0);
-    world.xyz += normal * uWidth;
+    world.xyz += normal * (uWidth * (1.0 - aColor.a));
     gl_Position = uViewProj * world;
 }

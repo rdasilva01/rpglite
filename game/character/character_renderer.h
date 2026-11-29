@@ -19,8 +19,11 @@ namespace rpg {
 class CharacterModel {
 public:
     void upload(const CharacterBuild& build);
+    // The rig and the shape alone, without a mesh: CPU only, so tests can pose a character.
+    void assign(const CharacterBuild& build);
     void clear();
     bool empty() const { return mesh_.empty(); }
+    bool rigged() const { return rig_.size() > 0; }  // posable (uploaded or assigned)
     const engine::Mesh& mesh() const { return mesh_; }
     const engine::Rig& rig() const { return rig_; }
     const CharacterShape& shape() const { return shape_; }

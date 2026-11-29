@@ -42,8 +42,9 @@ bool walkClear(const Settlement& settlement, engine::Vec2 a, engine::Vec2 b, flo
 
 // --- moving -------------------------------------------------------------------------------
 
-// An unhurried walk that doesn't wade: stepPlayer's tuning for villagers.
-PlayerTuning villagerTuning(float height, float radius);
+// An unhurried walk that doesn't wade: stepPlayer's tuning for villagers, with strides
+// for legs `leg` long (hip to sole; 0: a human's).
+PlayerTuning villagerTuning(float height, float radius, float leg = 0.0f);
 
 // One tick of walking `body` toward `target`: stepPlayer with a synthesized input (so
 // slopes, water and colliders work as they do for the player), slowing down at the end
@@ -63,6 +64,7 @@ struct Villager {
     std::shared_ptr<const WalkGraph> graph;
     float height = 1.45f;
     float radius = 0.28f;
+    float leg = 0.36f;  // hip to sole: their strides
     engine::Vec2 home;  // where they belong: their door, stall or the heart
 
     PlayerState body;      // feet, velocity, facing, walk cycle

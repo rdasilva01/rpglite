@@ -57,6 +57,18 @@ inline Surface doubleSided(Surface s) {
     return s;
 }
 
+inline constexpr float kLoftFullCircle = 6.28318530717958647692f;
+
+// One ring of MeshData::addLoft: a horizontal ellipse at height y around the Y axis, half
+// widths rx (along x) and rz (along z), painted with that loft's surfaces[surface].
+// rx = rz = 0 is a pole: it closes that end.
+struct LoftRing {
+    float y = 0.0f;
+    float rx = 0.0f;
+    float rz = 0.0f;
+    int surface = 0;
+};
+
 // CPU-side geometry, built with no GL calls and uploaded to the GPU later by Mesh.
 // Fronts face counter-clockwise (GL default), and back faces are culled.
 //
@@ -90,6 +102,14 @@ struct MeshData {
     // close it (cones, horns, bells with a bottom). u runs around and v down the profile,
     // in world units divided by surface.tileSize. Orient it with append(model, transform).
     void addLathe(std::span<const Vec2> profile, const Surface& surface, int segments = 12);
+    // Smooth surface through horizontal elliptical rings around +Y, listed from top to
+    // bottom (shared vertices, smooth normals, outline-able): addLathe with each ring's own
+    // width, depth and paint, for soft bodies and limbs. Two rings at the same height make a
+    // crisp edge (a hem, a cuff, a color change). u runs around and v down, in world units
+    // divided by each ring's surface's tileSize. Only the angles arcFrom..arcTo (radians
+    // from +X toward +Z; the front is 3pi/2) makes an open panel.
+    void addLoft(std::span<const LoftRing> rings, std::span<const Surface> surfaces, int segments = 12,
+                 float arcFrom = 0.0f, float arcTo = kLoftFullCircle);
 
     // Flat-shaded prism standing on `base` along +Y: `sides` flat side faces (3 = triangular,
     // 6 = hexagonal...), tapering from bottomRadius to topRadius. A topRadius of 0 makes a

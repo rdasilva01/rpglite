@@ -24,9 +24,20 @@ struct PlayerTuning {
     float turnSpeed = 12.0f;    // rad/s the body turns toward its movement
     float strideLength = 1.7f;  // meters per full walk cycle
     float sprintStride = 0.0f;  // ...at sprint speed, longer strides (0: always strideLength)
+    // > 0: the stride follows the speed for legs this long (strideFor) instead, so planted
+    // feet keep up with the ground (characters).
+    float strideLeg = 0.0f;
+    float fullStrideSpeed = 0.0f;  // > 0: walkAmount reaches 1 at this speed (0: walkSpeed)
     float radius = 0.3f;        // collision circle around the feet
     float height = 1.45f;       // collision height (the game passes the race's height)
 };
+
+// Meters per walk cycle (a step of each foot) for legs `legLength` long (hip joint to
+// sole) at `speed` m/s: longer strides as the pace rises and the cadence settles, scaled
+// like a pendulum (a short leg takes quicker steps). A 0.36 m chibi leg strolls at 1.5 m/s
+// with 0.65 m strides (4.6 steps a second), runs at 5 m/s with 1.7 m ones and sprints at
+// 9 m/s with 2.4 m ones (faster than a run, the steps quicken more than they lengthen).
+float strideFor(float speed, float legLength);
 
 // One tick of intent, already read from the keyboard.
 struct PlayerInput {
@@ -47,6 +58,7 @@ struct PlayerState {
     float facing = 0.0f;      // yaw in radians; 0 faces -Z, like the cameras
     float walkPhase = 0.0f;   // walk cycle angle, advances with ground speed
     float walkAmount = 0.0f;  // 0 standing .. 1 full stride, eased
+    float stride = 1.7f;      // meters the walk cycle covers right now (one step of each foot)
     bool onGround = true;
 };
 

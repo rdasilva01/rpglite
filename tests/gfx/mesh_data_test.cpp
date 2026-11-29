@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <map>
+#include <span>
 #include <string>
 
 #include "engine/gfx/mesh_data.h"
@@ -263,4 +264,44 @@ TEST_CASE("MeshData: sway lives in the vertex alpha, and plain surfaces are rigi
 
     grass.blendNormals({0, 1, 0}, 1.0f);
     CHECK(grass.vertices[0].normal.y == doctest::Approx(1.0f));
+}
+
+TEST_CASE("MeshData: addLoft makes a closed, smooth, outward body with each ring's paint") {
+    // An egg-ish body: poles at both ends, an elliptical middle, a color edge at y = 0.4.
+    const Surface top = flatSurface({255, 0, 0, 255}), bottom = flatSurface({0, 0, 255, 255});
+    const Surface surfaces[] = {top, bottom};
+    const LoftRing rings[] = {{1.0f, 0.0f, 0.0f, 0}, {0.9f, 0.3f, 0.25f, 0}, {0.6f, 0.45f, 0.35f, 0},
+                              {0.4f, 0.5f, 0.4f, 0}, {0.4f, 0.5f, 0.4f, 1},   {0.2f, 0.45f, 0.35f, 1},
+                              {0.05f, 0.25f, 0.2f, 1}, {0.0f, 0.0f, 0.0f, 1}};
+    MeshData mesh;
+    mesh.addLoft(rings, surfaces, 16);
+    REQUIRE(mesh.vertices.size() == 8u * 17u);
+    REQUIRE(mesh.indices.size() == 7u * 16u * 6u);
+    const Vec3 center{0.0f, 0.5f, 0.0f};
+    for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
+        const LitVertex& v = mesh.vertices[i];
+        CHECK(length(v.normal) == doctest::Approx(1.0f));
+        CHECK(dot(v.normal, v.position - center) > 0.0f);  // outward
+        const std::size_t ring = i / 17;
+        CHECK(v.color.r == (ring <= 3 ? 255 : 0));  // each ring's own paint
+    }
+    // The ring at the color edge is doubled; both share the smooth normal.
+    for (std::size_t j = 0; j <= 16; ++j) {
+        CHECK(dot(mesh.vertices[3 * 17 + j].normal, mesh.vertices[4 * 17 + j].normal) == doctest::Approx(1.0f));
+    }
+    int checked = 0;
+    for (std::size_t t = 0; t < mesh.indices.size(); t += 3) {
+        const Vec3 a = mesh.vertices[mesh.indices[t]].position;
+        const Vec3 b = mesh.vertices[mesh.indices[t + 1]].position;
+        const Vec3 c = mesh.vertices[mesh.indices[t + 2]].position;
+        const Vec3 n = cross(b - a, c - a);
+        if (length(n) < 1e-7f) continue;  // poles and the doubled ring
+        CHECK(dot(n, (a + b + c) / 3.0f - center) > 0.0f);  // counter-clockwise from outside
+        ++checked;
+    }
+    CHECK(checked > 150);
+    // An open panel spans only its arc.
+    MeshData panel;
+    panel.addLoft(std::span(rings + 2, 3), std::span(surfaces, 1), 4, 1.5f * kPi - 0.4f, 1.5f * kPi + 0.4f);
+    for (const LitVertex& v : panel.vertices) CHECK(v.position.z < 0.0f);  // on the front
 }
