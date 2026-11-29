@@ -27,6 +27,9 @@
 #include "game/env/time_of_day.h"
 #include "game/env/weather.h"
 #include "game/gallery.h"
+#include "game/gathering/gathering.h"
+#include "game/gathering/gathering_view.h"
+#include "game/gathering/resources.h"
 #include "game/items/inventory.h"
 #include "game/items/items.h"
 #include "game/lighting.h"
@@ -39,8 +42,11 @@
 #include "game/player/player.h"
 #include "game/player/player_controller.h"
 #include "game/render/world_renderer.h"
+#include "game/skills/skills.h"
+#include "game/ui/floating_text.h"
 #include "game/ui/hud.h"
 #include "game/ui/inventory_screen.h"
+#include "game/ui/skills_screen.h"
 #include "game/world/chests.h"
 #include "game/world/fly_camera.h"
 #include "game/world/ground_items.h"
@@ -59,7 +65,7 @@ enum class View {
 
 // A UI state to start in (--ui), mostly for screenshots. Released: the mouse starts
 // released, which shows the controls.
-enum class StartWindow { None, Inventory, Chest, Released };
+enum class StartWindow { None, Inventory, Chest, Skills, Released };
 
 struct RpgOptions {
     bool linearLighting = true;
@@ -68,7 +74,7 @@ struct RpgOptions {
     FollowCamera camera;  // starting follow-camera yaw, pitch and distance
     std::optional<engine::Vec2> spawn;  // starting player (x, z); default: findSpawn
     StartWindow window = StartWindow::None;  // --ui inventory|chest|released (chest: the starter chest)
-    std::string spawnNear;  // --spawn-near <item>: start facing the nearest pickable prop giving this item
+    std::string spawnNear;  // --spawn-near <item>: start facing the nearest pickable prop (or berry bush) giving this item
     bool dropAll = false;   // --drop-all: one of every item lying on the ground in front of the player
     bool giveAll = false;   // --give-all: a stack of every item in the inventory
     // --spawn-at hut|village|town: start at the nearest one, looking in (the --camera yaw
@@ -114,6 +120,14 @@ struct RpgOptions {
     double startHour = kStartHour;
     double dayMinutes = kDefaultDayMinutes;
     WeatherMode weather = WeatherMode::Auto;
+    // Gathering and skills. --skills id=level,...: start with those levels (4.9: 90% into
+    // level 4, so the next XP levels it up). --spawn-near-ore
+    // <tier 1-5|ore item|resource>: start a few steps from the nearest deposit of it, facing
+    // it. --autoharvest: walk to the nearest thing the tool in hand can gather and work it
+    // until it's gathered.
+    std::string skills;
+    std::string spawnNearOre;
+    bool autoharvest = false;
 };
 
 class RpgApp final : public engine::App {
@@ -146,6 +160,9 @@ public:
           freezeAfterTicks_(static_cast<int>(options.freezeAfter * 60.0f + 0.5f)),
           crowdSpecies_(options.crowdSpecies),
           crowdCount_(options.crowdCount),
+          skillsOption_(options.skills),
+          spawnNearOre_(options.spawnNearOre),
+          autoharvest_(options.autoharvest),
           clock_(options.startHour, options.dayMinutes),
           prevClockHours_(clock_.totalHours()),
           weather_(options.weather) {}
@@ -205,12 +222,24 @@ public:
     // the hour, daylight and night amounts, rain. Systems that change with the day read these.
     const TimeOfDay& clock() const { return clock_; }
     const SkyState& sky() const { return sky_; }
+    // Skills (data/skills.txt) and the player's levels. addSkillXp shows the XP, and a
+    // level-up with a toast, words over the player's head and sparkles.
+    const SkillDb& skillData() const { return skills_.db(); }
+    PlayerSkills& playerSkills() { return playerSkills_; }
+    void addSkillXp(std::string_view skill, float xp);
+    // Gathering: what can be gathered (data/resources.txt), the work in progress, felled trees.
+    const ResourceDb& resources() const { return resources_.db(); }
+    Gathering& gathering() { return gathering_; }
+    // Words floating up from a point in the world ("Needs Mining 12").
+    FloatingTexts& floatingTexts() { return floating_; }
     // The settlement the player is in (null outside), as the welcome toast saw it.
     const SettlementPtr& currentSettlement() const { return currentSettlement_; }
     // True while the player controls the character: the mouse is captured and no window
     // is open. Read gameplay mouse buttons (attacks) only then: the click that captures
     // the mouse again happens while this is false.
-    bool playing() const { return cursorCaptured_ && !screen_.isOpen(); }
+    bool playing() const { return cursorCaptured_ && !windowOpen(); }
+    // A window is open (inventory, chest, skills): the cursor is free, camera and player stop.
+    bool windowOpen() const { return screen_.isOpen() || skillsScreen_.isOpen(); }
 
 private:
     bool loadShaders();
@@ -220,6 +249,8 @@ private:
     bool loadDialogue();
     bool loadCreatures();
     bool loadWeapons();
+    bool loadSkills();
+    bool loadResources();
     void buildPlayerModel();
     void rebuildAfterMaterialsChange();
     void buildShowcase();
@@ -255,9 +286,16 @@ private:
     void respawnPlayer();
     void applyCombatOptions();
     CombatWorld combatWorld();
+    GatherWorld gatherWorld();
+    void tickGathering(float dt);
+    void applyGatherEvents(const GatherEvents& events);
+    bool autoharvest(PlayerIntent& intent, CombatInput& in);
+    void spawnNearOre();
+    void applySkillOptions();
     const ItemDef* handItem() const;
     void updateSettlement();
     void openInventory(engine::AppContext& ctx);
+    void openSkills(engine::AppContext& ctx);
     void openChest(engine::AppContext& ctx, std::uint64_t id);
     void closeWindow();
     void dropInFront(const ItemStack& stack);
@@ -343,7 +381,19 @@ private:
     Interactions interactions_;
     Hud hud_;
     InventoryScreen screen_;
+    SkillsScreen skillsScreen_;
+    FloatingTexts floating_;
+    // Skills and gathering.
+    Skills skills_;
+    PlayerSkills playerSkills_;
+    Resources resources_;
+    Gathering gathering_;
+    GatheringView gatheringView_;
+    GatherEvents gatherEvents_;
+    std::uint32_t levelUps_ = 0;  // seeds the level-up sparkles
+    double gatherTickNs_ = 0.0;
     std::vector<Pickable> pickables_;  // scratch for the props interaction source
+    std::vector<PropInstance> handProps_;  // scratch: by-hand resources (berry bushes)
     std::uint64_t pendingChest_ = 0;   // a chest E was pressed on, opened after the interaction
     bool cursorWanted_ = true;     // false after Esc released the mouse, until a click
     bool cursorCaptured_ = false;  // relative mouse mode is on
@@ -388,6 +438,11 @@ private:
     int worldTicks_ = 0;
     std::string crowdSpecies_;
     int crowdCount_ = 0;
+    std::string skillsOption_;
+    std::string spawnNearOre_;
+    bool autoharvest_ = false;
+    int autoharvestTicks_ = 0;
+    int autoharvestStart_ = -1;  // props harvested when it began
     int hitNearestTicks_ = 60;  // --hit-nearest waits this many world ticks
     int villagerSource_ = -1;  // the villagers' interaction source
     SettlementPtr currentSettlement_;

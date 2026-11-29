@@ -233,6 +233,33 @@ WeaponModelData staff(const Paints& paint) {
     return finish(m, out);
 }
 
+WeaponModelData pickaxe(const Paints& paint) {
+    MeshData m;
+    const Surface wood = paint("handle", Pal::Bark);
+    const Surface stone = paint("flint_head", Pal::Stone);
+    const Surface lash = paint("grip_wrap", Pal::Umber);
+    loft(m, {0, -0.12f, 0}, 0.026f, 0.026f, {0, 0.6f, 0}, 0.024f, 0.024f, 6, 0.0f, wood);
+    // The head across the top of the handle: a short blunt back (+Z) and a long point
+    // curving down a little toward the front (-Z), where it strikes.
+    const float y = 0.54f;
+    block(m, {0, y - 0.045f, 0.0f}, {0.038f, 0.05f}, {0, y + 0.045f, 0.0f}, {0.038f, 0.05f}, stone);
+    const auto bar = [&](Vec3 a, Vec3 b, float ha, float hb) {  // a tapering square bar from a to b (in the YZ plane)
+        const Vec3 d = b - a;
+        const float len = engine::length(d);
+        MeshData piece;
+        block(piece, {0, 0, 0}, {ha, ha}, {0, len, 0}, {hb, hb}, stone);
+        m.append(piece, engine::translation(a) * engine::rotationX(std::atan2(d.z, d.y)));  // +Y onto d
+    };
+    bar({0, y, -0.04f}, {0, y - 0.02f, -0.17f}, 0.036f, 0.026f);
+    bar({0, y - 0.02f, -0.17f}, {0, y - 0.07f, -0.27f}, 0.026f, 0.004f);
+    bar({0, y, 0.04f}, {0, y - 0.01f, 0.12f}, 0.034f, 0.02f);
+    loft(m, {0, y - 0.08f, 0}, 0.033f, 0.033f, {0, y - 0.045f, 0}, 0.033f, 0.033f, 6, 0.0f, lash);
+    WeaponModelData out;
+    out.trailBase = {0, y - 0.02f, -0.14f};
+    out.trailTip = {0, y - 0.07f, -0.27f};
+    return finish(m, out);
+}
+
 }  // namespace
 
 MeshData smoothShell(const MeshData& flat, float inset) {
@@ -288,6 +315,7 @@ WeaponModelData buildWeaponModel(const ItemDef& item, const MaterialLookup& laye
         case WeaponClass::Hammer: return hammer(paint);
         case WeaponClass::Bow: return bow(paint);
         case WeaponClass::Staff: return staff(paint);
+        case WeaponClass::Pickaxe: return pickaxe(paint);
         case WeaponClass::None: break;
     }
     return {};

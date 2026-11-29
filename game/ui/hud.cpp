@@ -80,6 +80,24 @@ void Hud::itemToast(std::string_view item, int count, const ItemDb& db) {
     toasts_.back().count = count;
 }
 
+void Hud::xpToast(std::string_view skill, std::string_view name, float xp, std::string icon) {
+    const std::string key = "xp:" + std::string(skill);
+    const auto text = [&](float total) {
+        return "+" + std::to_string(std::max(1, static_cast<int>(std::lround(total)))) + " " + std::string(name);
+    };
+    for (Toast& t : toasts_) {
+        if (t.item == key && t.age < kToastMergeSeconds) {
+            t.value += xp;
+            t.text = text(t.value);
+            t.age = 0.0f;
+            return;
+        }
+    }
+    toast(text(xp), std::move(icon), Pal::Violet);
+    toasts_.back().item = key;
+    toasts_.back().value = xp;
+}
+
 void Hud::tick(float dt, const PlayerInventory& inventory) {
     for (Toast& t : toasts_) t.age += dt;
     std::erase_if(toasts_, [](const Toast& t) { return t.age >= kToastSeconds; });
@@ -262,7 +280,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             "LMB attack   RMB guard / aim / skill",
             "C or Alt dodge   Mouse look   Wheel zoom",
             "E interact   Q drop   1-8 hotbar",
-            "Tab / I inventory   Esc release mouse",
+            "Tab / I inventory   K skills   Esc release mouse",
             "F1 views   F2 lighting   F3 free camera",
             "F5 reload data   F10 quit",
         };

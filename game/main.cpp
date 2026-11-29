@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
             }
             options.spawn = engine::Vec2{x, z};
         } else if (std::strcmp(arg, "--ui") == 0 && hasValue) {
-            // a UI state at start: inventory, chest (the starter chest), or released (mouse released, controls shown)
+            // a UI state at start: inventory, chest (the starter chest), skills, or released (mouse released, controls shown)
             const char* window = argv[++i];
             if (std::strcmp(window, "inventory") == 0) {
                 options.window = rpg::StartWindow::Inventory;
@@ -71,8 +71,10 @@ int main(int argc, char** argv) {
                 options.window = rpg::StartWindow::Chest;
             } else if (std::strcmp(window, "released") == 0) {
                 options.window = rpg::StartWindow::Released;
+            } else if (std::strcmp(window, "skills") == 0) {
+                options.window = rpg::StartWindow::Skills;
             } else {
-                engine::logError("unknown --ui state '%s' (inventory, chest, released)", window);
+                engine::logError("unknown --ui state '%s' (inventory, chest, skills, released)", window);
                 return 2;
             }
         } else if (std::strcmp(arg, "--spawn-at") == 0 && hasValue) {
@@ -148,6 +150,12 @@ int main(int argc, char** argv) {
                 engine::logError("unknown --weather '%s' (rain, clear, auto)", weather);
                 return 2;
             }
+        } else if (std::strcmp(arg, "--skills") == 0 && hasValue) {
+            options.skills = argv[++i];  // skill=level,...: start with those levels
+        } else if (std::strcmp(arg, "--spawn-near-ore") == 0 && hasValue) {
+            options.spawnNearOre = argv[++i];  // an ore tier (1-5), an ore item or a deposit: start next to the nearest one
+        } else if (std::strcmp(arg, "--autoharvest") == 0) {
+            options.autoharvest = true;  // walk to the nearest thing the tool in hand can gather and work it
         } else if (std::strcmp(arg, "--seed") == 0 && hasValue) {
             options.seed = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         } else {

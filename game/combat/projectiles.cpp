@@ -42,7 +42,8 @@ bool insideCollider(Vec3 p, const Collider& c, float grow) {
 }
 
 std::uint32_t Projectiles::spawn(const ProjectileDef& def, int defIndex, Vec3 position, Vec3 velocity, float damage,
-                                 float knockback, std::uint32_t swing, std::uint64_t target, float slow) {
+                                 float knockback, std::uint32_t swing, std::uint64_t target, float slow,
+                                 WeaponClass weapon) {
     Projectile p;
     p.id = nextId_++;
     p.def = defIndex;
@@ -54,6 +55,7 @@ std::uint32_t Projectiles::spawn(const ProjectileDef& def, int defIndex, Vec3 po
     p.slow = slow;
     p.swing = swing;
     p.target = target;
+    p.weapon = weapon;
     projectiles_.push_back(p);
     return p.id;
 }
@@ -103,6 +105,7 @@ void Projectiles::tick(float dt, const WeaponDb& db, const ProjectileWorld& worl
                 hit.knockback = p.knockback;
                 hit.slow = p.slow;
                 hit.swing = p.swing;
+                hit.weapon = p.weapon;
                 events.hits.push_back(hit);
                 p.age = 1e9f;  // gone
                 continue;

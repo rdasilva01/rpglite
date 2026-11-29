@@ -135,6 +135,17 @@ palette fur_boar      Umber      Bark       Dirt         Black
 palette fur_rabbit    Dirt       Bark       Sand         Black
 palette feathers      Cream      StoneLight PeachLight   Black
 palette feathers_brown Clay      Umber      Peach        Black
+# ore deposits (props): rock veined with the ore (slots 4, 5), and its crystals
+palette ore_rock_copper StoneLight Stone     Cream        Slate    Peach    Clay
+palette ore_rock_iron   StoneLight Stone     Cream        Slate    Blue     Denim
+palette ore_rock_silver StoneLight Stone     Cream        Slate    Sky      SkyLight
+palette ore_rock_gold   StoneLight Stone     Cream        Slate    Yellow   Ochre
+palette ore_rock_moon   Slate      Violet    Stone        Black    Lavender LavenderLight
+palette crystal_copper  Peach      Clay      PeachLight   Black    Mint
+palette crystal_iron    Blue       Denim     SkyLight     Black
+palette crystal_silver  SkyLight   Sky       Cream        Black
+palette crystal_gold    Yellow     Ochre     Butter       Black
+palette crystal_moon    Lavender   Violet    LavenderLight Black   Cream
 
 # --- ground -------------------------------------------------------------------
 # Terrain repeats these tiles thousands of times, so they use only pixel-sized detail
@@ -650,6 +661,77 @@ material gold_ore ore
   cells count=4 edge=1.5 | v<0.3:1 v>0.75:2 ink:3
   dots spacing=8 radius=1 jitter=1 | ink:4
   dots spacing=16 radius=1 jitter=1 seed=3 | ink:5
+
+# Ore deposits (see game/world/prop_models.cpp): faceted rock with little veins and
+# nuggets of its ore, and crystals in the ore's colors, from copper (tier 1) to
+# moonstone (tier 5). Pixel-sized detail, like the boulders.
+material ore_rock_copper ore_rock_copper
+  fill 0
+  speckle density=0.1 | ink:1
+  strokes count=10 len=3 dir=/ | ink:1
+  speckle density=0.03 seed=4 | ink:2
+  strokes count=10 len=4 dir=\ seed=9 | ink:5
+  dots spacing=8 radius=1 jitter=1 | ink:4
+
+material ore_rock_iron ore_rock_iron
+  fill 0
+  speckle density=0.1 | ink:1
+  strokes count=10 len=3 dir=/ | ink:1
+  speckle density=0.03 seed=4 | ink:2
+  strokes count=10 len=4 dir=\ seed=9 | ink:5
+  dots spacing=8 radius=1 jitter=1 | ink:4
+
+material ore_rock_silver ore_rock_silver
+  fill 0
+  speckle density=0.1 | ink:1
+  strokes count=10 len=3 dir=/ | ink:1
+  speckle density=0.03 seed=4 | ink:2
+  strokes count=10 len=4 dir=\ seed=9 | ink:5
+  dots spacing=8 radius=1 jitter=1 | ink:4
+
+material ore_rock_gold ore_rock_gold
+  fill 0
+  speckle density=0.1 | ink:1
+  strokes count=10 len=3 dir=/ | ink:1
+  speckle density=0.03 seed=4 | ink:2
+  strokes count=10 len=4 dir=\ seed=9 | ink:5
+  dots spacing=8 radius=1 jitter=1 | ink:4
+
+material ore_rock_moon ore_rock_moon
+  fill 0
+  speckle density=0.1 | ink:1
+  strokes count=10 len=3 dir=/ | ink:1
+  speckle density=0.03 seed=4 | ink:2
+  strokes count=10 len=4 dir=\ seed=9 | ink:5
+  dots spacing=8 radius=1 jitter=1 | ink:4
+
+material crystal_copper crystal_copper
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  stripes period=16 width=1 dir=\ | ink:1
+  speckle density=0.03 | ink:4
+
+material crystal_iron crystal_iron
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  stripes period=16 width=1 dir=\ | ink:1
+
+material crystal_silver crystal_silver
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  stripes period=16 width=1 dir=\ | ink:1
+
+material crystal_gold crystal_gold
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  stripes period=16 width=1 dir=\ | ink:1
+  speckle density=0.03 | ink:2
+
+material crystal_moon crystal_moon
+  fill 0
+  stripes period=8 width=3 dir=/ | ink:2
+  stripes period=16 width=1 dir=\ | ink:1
+  speckle density=0.02 | ink:4
 
 # Weapons (see game/combat/weapon_models.cpp): handles with a fine grain, a leather wrap,
 # light wood for the wooden sword, knapped stone heads, steel blades, the staff's gem.

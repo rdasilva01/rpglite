@@ -1,6 +1,7 @@
 #include "game/world/prop_models.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "engine/math/hash.h"
@@ -31,7 +32,22 @@ Surface paint(Pal entry) {
 
 struct Palette {
     Surface bark, birch, leaves, leavesLight, blossom, pine, rock, mushroom;
+    std::array<Surface, kOreTiers> oreRock, oreCrystal;  // per tier: veined rock, crystals
 };
+
+// Per ore tier: the materials and the flat colors they fall back to.
+struct OreLook {
+    const char* rock;
+    const char* crystal;
+    Pal fallback;
+};
+constexpr std::array<OreLook, kOreTiers> kOreLooks = {{
+    {"ore_rock_copper", "crystal_copper", Pal::Peach},
+    {"ore_rock_iron", "crystal_iron", Pal::Blue},
+    {"ore_rock_silver", "crystal_silver", Pal::SkyLight},
+    {"ore_rock_gold", "crystal_gold", Pal::Yellow},
+    {"ore_rock_moon", "crystal_moon", Pal::Lavender},
+}};
 
 Palette makePalette(const MaterialLookup& layerOf) {
     const auto material = [&](std::string_view name, float tileSize, Pal fallback) {
@@ -48,6 +64,10 @@ Palette makePalette(const MaterialLookup& layerOf) {
     p.pine = material("pine", 2.0f, Pal::Forest);
     p.rock = material("boulder", 1.5f, Pal::StoneLight);
     p.mushroom = material("mushroom", 0.25f, Pal::Rose);
+    for (std::size_t t = 0; t < kOreLooks.size(); ++t) {
+        p.oreRock[t] = material(kOreLooks[t].rock, 1.5f, Pal::Stone);
+        p.oreCrystal[t] = material(kOreLooks[t].crystal, 1.0f, kOreLooks[t].fallback);
+    }
     return p;
 }
 
@@ -180,6 +200,39 @@ MeshData rock(const Palette& p, int variant) {
     const Vec3 radii[] = {{0.45f, 0.35f, 0.4f}, {0.5f, 0.28f, 0.38f}, {0.38f, 0.4f, 0.36f}};
     MeshData m;
     m.addIcosphere({0.0f, 0.2f, 0.0f}, radii[variant], p.rock, 0, 0.2f, 71 + static_cast<std::uint32_t>(variant));
+    return m;
+}
+
+// A lumpy rock in the tier's veined stone, studded with faceted crystals leaning out of
+// it: a handful at copper, a crown of big ones at moonstone. About 1.6 m across.
+MeshData oreDeposit(const Palette& p, int variant) {
+    const auto tier = static_cast<std::size_t>(std::clamp(variant, 0, kOreTiers - 1));
+    MeshData m;
+    const Vec3 center{0.0f, 0.4f, 0.0f};
+    const Vec3 radii{0.8f, 0.58f, 0.7f};
+    m.addIcosphere(center, radii, p.oreRock[tier], 1, 0.15f, 121 + static_cast<std::uint32_t>(tier));
+    m.addIcosphere({0.52f, 0.16f, 0.36f}, {0.36f, 0.26f, 0.32f}, p.oreRock[tier], 0, 0.2f,
+                   141 + static_cast<std::uint32_t>(tier));
+
+    Shape shape{151 + static_cast<std::uint32_t>(tier)};
+    const Surface& crystal = p.oreCrystal[tier];
+    const int count = 5 + static_cast<int>(tier);
+    const float size = 1.0f + 0.1f * static_cast<float>(tier);
+    for (int i = 0; i < count; ++i) {
+        // Where it grows out of the rock: one from the top, the rest around the upper flanks.
+        const float a = engine::kTwoPi * (static_cast<float>(i) + shape.range(-0.3f, 0.3f)) / static_cast<float>(count);
+        const float e = i == 0 ? 0.12f : shape.range(0.45f, 1.05f);  // from straight up
+        const Vec3 dir{std::sin(e) * std::cos(a), std::cos(e), std::sin(e) * std::sin(a)};
+        const Vec3 root = center + dir * radii * 0.8f;
+        const float length = (i == 0 ? 0.85f : shape.range(0.42f, 0.7f)) * size;
+        const float radius = (i == 0 ? 0.16f : shape.range(0.09f, 0.13f)) * size;
+        MeshData shard;
+        shard.addCylinder({}, radius, radius * 0.85f, length * 0.62f, 5, crystal, false);
+        shard.addCone({0.0f, length * 0.62f, 0.0f}, radius * 0.85f, length * 0.38f, 5, crystal, false);
+        // Lean outward along dir: rotationZ tips +Y toward +X, rotationY turns +X toward (cos a, sin a).
+        m.append(shard, engine::translation(root) * engine::rotationY(-a) * engine::rotationZ(-0.8f * e) *
+                            engine::rotationY(shape.range(0.0f, engine::kTwoPi)));
+    }
     return m;
 }
 
@@ -346,6 +399,7 @@ void PropModels::build(const MaterialLookup& layerOf) {
                 case PropKind::Woodpile:
                 case PropKind::Haystack:
                 case PropKind::Planter: variants.push_back(settlementPropModel(kind, v, buildingLook_)); break;
+                case PropKind::OreDeposit: variants.push_back(oreDeposit(p, v)); break;
                 case PropKind::Count: break;
             }
         }

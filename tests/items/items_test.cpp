@@ -192,7 +192,7 @@ TEST_CASE("items: data/items.txt parses and has what the game and world need") {
         CHECK_MESSAGE(p.db.find(id) != nullptr, id);
     }
     // One test weapon per class.
-    for (int w = 1; w <= static_cast<int>(WeaponClass::Staff); ++w) {
+    for (int w = 1; w <= static_cast<int>(kLastWeaponClass); ++w) {
         bool found = false;
         for (const ItemDef& item : p.db.items()) found = found || item.weapon == static_cast<WeaponClass>(w);
         CHECK_MESSAGE(found, weaponClassName(static_cast<WeaponClass>(w)));

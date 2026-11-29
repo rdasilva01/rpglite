@@ -44,7 +44,7 @@ std::optional<ItemCategory> parseCategory(std::string_view word) {
 }
 
 std::optional<WeaponClass> parseWeapon(std::string_view word) {
-    for (int i = 1; i <= static_cast<int>(WeaponClass::Staff); ++i) {
+    for (int i = 1; i <= static_cast<int>(kLastWeaponClass); ++i) {
         if (weaponClassName(static_cast<WeaponClass>(i)) == word) return static_cast<WeaponClass>(i);
     }
     return std::nullopt;
@@ -86,7 +86,7 @@ public:
             current_->def.category = *category;
         } else if (key == "weapon") {
             const std::optional<WeaponClass> weapon = words.size() == 2 ? parseWeapon(words[1]) : std::nullopt;
-            if (!weapon) return error("expected 'weapon sword|axe|spear|dagger|hammer|bow|staff'");
+            if (!weapon) return error("expected 'weapon sword|axe|spear|dagger|hammer|bow|staff|pickaxe'");
             current_->def.weapon = *weapon;
         } else if (key == "stack") {
             const std::optional<int> stack = words.size() == 2 ? engine::parseInt(words[1]) : std::nullopt;
@@ -106,6 +106,8 @@ public:
             const std::optional<float> size = words.size() == 2 ? engine::parseFloat(words[1]) : std::nullopt;
             if (!size || *size <= 0.0f || *size > 4.0f) return error("expected 'size <meters, up to 4>'");
             current_->def.size = *size;
+        } else if (key == "tool") {
+            parseTool(words);
         } else if (key == "outline") {
             if (words.size() != 2 || (words[1] != "on" && words[1] != "off")) return error("expected 'outline on|off'");
             current_->outline = words[1] == "on";
@@ -115,7 +117,7 @@ public:
             rowsLeft_ = kIconSize;
         } else {
             error("unknown key '" + std::string(key) +
-                  "' (keys: item name category weapon stack damage speed reach tier size desc icon color outline)");
+                  "' (keys: item name category weapon stack damage speed reach tier tool size desc icon color outline)");
         }
     }
 
@@ -153,6 +155,7 @@ public:
             if (!ok) continue;
             if (item.outline) outlineIcon(item.def.icon);
             if (item.def.name.empty()) item.def.name = item.def.id;
+            if (!item.def.tool.empty() && item.def.toolTier <= 0) item.def.toolTier = std::max(1, item.def.tier);
             out_.add(std::move(item.def));
         }
     }
@@ -182,6 +185,31 @@ private:
         item.line = line_;
         pending_.push_back(std::move(item));
         current_ = &pending_.back();
+    }
+
+    // tool <kind> [tier=N] [power=N]
+    void parseTool(const std::vector<std::string_view>& words) {
+        if (words.size() < 2 || words[1].find('=') != std::string_view::npos) {
+            return error("expected 'tool <kind> [tier=N] [power=N]'");
+        }
+        current_->def.tool = std::string(words[1]);
+        current_->def.toolPower = 1.0f;
+        for (std::size_t i = 2; i < words.size(); ++i) {
+            const std::size_t eq = words[i].find('=');
+            const std::string_view name = words[i].substr(0, eq);
+            const std::string_view value = eq == std::string_view::npos ? std::string_view() : words[i].substr(eq + 1);
+            if (name == "tier") {
+                const std::optional<int> tier = engine::parseInt(value);
+                if (!tier || *tier < 1 || *tier > 99) return error("tool: expected 'tier=<1..99>'");
+                current_->def.toolTier = *tier;
+            } else if (name == "power") {
+                const std::optional<float> power = engine::parseFloat(value);
+                if (!power || *power <= 0.0f || *power > 1000.0f) return error("tool: expected 'power=<positive number>'");
+                current_->def.toolPower = *power;
+            } else {
+                return error("tool: unknown setting '" + std::string(words[i]) + "' (tier=N power=N)");
+            }
+        }
     }
 
     void parseColor(const std::vector<std::string_view>& words, Legend& legend) {
@@ -235,6 +263,7 @@ std::string_view weaponClassName(WeaponClass weapon) {
         case WeaponClass::Hammer: return "hammer";
         case WeaponClass::Bow: return "bow";
         case WeaponClass::Staff: return "staff";
+        case WeaponClass::Pickaxe: return "pickaxe";
     }
     return "";
 }

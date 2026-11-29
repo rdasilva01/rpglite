@@ -1,0 +1,249 @@
+# rpglite resources: what the world gives to whoever works it, and what it takes. Edit this
+# file while the game runs and press F5 to reload it (with the other data files).
+#
+# Swing a tool (an item with a `tool` line in data/items.txt) at a resource: every hit
+# takes its power (times the attack's damage and charge, times the skill's `gather`
+# bonus) off the resource's health; at 0 it's gathered. Resources gathered `by hand` are
+# picked up with E instead. Gathered things come back after a while (`regrow`), keyed by
+# their prop id, whatever the world streaming does.
+#
+# resource <id>
+#     Starts a resource. Keys follow, one per line:
+#   name <display name>            shown above it while it's being worked
+#   prop <kind>[:<variant>] ...    the props it covers (no variant: every variant). Kinds:
+#                                  round_tree (0 round, 1 birch, 2 wide, 3 blossom),
+#                                  pine_tree, bush (1: berries), boulder, rock, stump, log,
+#                                  flower, mushroom, stick, stone, reeds, ore_deposit (0
+#                                  copper, 1 iron, 2 silver, 3 gold, 4 moonstone)
+#   tool <kind> [<tier>]           gathered by swinging a tool of this kind (items.txt
+#                                  `tool`) of at least this tier (default 1); `tool hand`
+#                                  (the default): picked with E
+#   skill <id> [<level>]           the skill it trains (data/skills.txt) and the level it
+#                                  needs (default 1). Lacking the tool, the tier or the
+#                                  level, a swing just clanks: "Needs Mining 12"
+#   health <n>                     tool power it takes (default 10)
+#   xp <n>                         skill XP when it's gathered
+#   loot <table>                   what it gives (data/loot.txt), rolled from (world seed,
+#                                  prop id, times gathered); none: the prop's own item
+#   leaves <kind>[:<variant>] [<scale>]
+#                                  what stands in its place until it's back (a felled
+#                                  tree's stump, a picked bush), scaled (default 1)
+#   regrow <days>                  game days until it's back (default 2; 0: never)
+#   fall topple|shatter|vanish     trees topple and sink away, dropping their loot where
+#                                  they land; rocks shatter, throwing it out (default
+#                                  shatter); picked things vanish
+#   chips <color> ...              palette colors of the chips each hit knocks off
+#   top <meters>                   how high its progress bar floats (times the prop's size)
+
+# --- trees (axe, woodcutting) -------------------------------------------------------
+resource oak
+  name Oak
+  prop round_tree:0
+  tool axe 1
+  skill woodcutting 1
+  health 40
+  xp 20
+  loot round_tree
+  leaves stump 0.8
+  regrow 2.5
+  fall topple
+  chips Bark Umber Sand Moss
+  top 1.9
+
+resource birch
+  name Birch
+  prop round_tree:1
+  tool axe 1
+  skill woodcutting 1
+  health 30
+  xp 15
+  loot birch_tree
+  leaves stump 0.7
+  regrow 2.5
+  fall topple
+  chips Cream StoneLight Sand Grass
+  top 1.9
+
+resource old_oak
+  name Old Oak
+  prop round_tree:2
+  tool axe 1
+  skill woodcutting 4
+  health 60
+  xp 35
+  loot wide_tree
+  leaves stump 0.9
+  regrow 3
+  fall topple
+  chips Bark Umber Sand Moss
+  top 1.9
+
+resource blossom_tree
+  name Blossom Tree
+  prop round_tree:3
+  tool axe 1
+  skill woodcutting 8
+  health 45
+  xp 40
+  loot blossom_tree
+  leaves stump 0.8
+  regrow 3
+  fall topple
+  chips Bark Umber PinkLight Pink
+  top 1.9
+
+resource pine
+  name Pine
+  prop pine_tree
+  tool axe 1
+  skill woodcutting 3
+  health 45
+  xp 30
+  loot pine_tree
+  leaves stump 0.75
+  regrow 2.5
+  fall topple
+  chips Bark Umber Sand Forest
+  top 1.9
+
+resource fallen_log
+  name Fallen Log
+  prop log
+  tool axe 1
+  skill woodcutting 1
+  health 25
+  xp 10
+  loot fallen_log
+  regrow 3
+  fall shatter
+  chips Bark Umber Sand
+  top 0.9
+
+# --- rock and ore (pickaxe, mining) ------------------------------------------------
+resource rock
+  name Rock
+  prop rock
+  tool pickaxe 1
+  skill mining 1
+  health 25
+  xp 10
+  loot rock
+  regrow 2
+  chips StoneLight Stone Slate
+  top 0.9
+
+resource boulder
+  name Boulder
+  prop boulder
+  tool pickaxe 1
+  skill mining 3
+  health 70
+  xp 30
+  loot boulder
+  regrow 2
+  chips StoneLight Stone Slate Cream
+  top 1.6
+
+resource copper_deposit
+  name Copper Deposit
+  prop ore_deposit:0
+  tool pickaxe 1
+  skill mining 1
+  health 50
+  xp 25
+  loot copper_deposit
+  regrow 3
+  chips Stone Slate Peach Clay
+  top 1.4
+
+resource iron_deposit
+  name Iron Deposit
+  prop ore_deposit:1
+  tool pickaxe 2
+  skill mining 10
+  health 80
+  xp 50
+  loot iron_deposit
+  regrow 3
+  chips Stone Slate Blue Denim
+  top 1.45
+
+resource silver_deposit
+  name Silver Deposit
+  prop ore_deposit:2
+  tool pickaxe 3
+  skill mining 20
+  health 110
+  xp 80
+  loot silver_deposit
+  regrow 3
+  chips Stone Slate SkyLight Cream
+  top 1.5
+
+resource gold_deposit
+  name Gold Deposit
+  prop ore_deposit:3
+  tool pickaxe 4
+  skill mining 30
+  health 140
+  xp 120
+  loot gold_deposit
+  regrow 3
+  chips Stone Slate Yellow Butter
+  top 1.55
+
+resource moonstone_deposit
+  name Moonstone Deposit
+  prop ore_deposit:4
+  tool pickaxe 5
+  skill mining 40
+  health 180
+  xp 200
+  loot moonstone_deposit
+  regrow 4
+  chips Slate Violet Lavender LavenderLight
+  top 1.6
+
+# --- picked by hand (E, foraging) ---------------------------------------------------
+resource berry_bush
+  name Berry Bush
+  prop bush:1
+  skill foraging 1
+  xp 6
+  loot berry_bush
+  leaves bush:0
+  regrow 1
+  fall vanish
+  top 1.1
+
+resource stick
+  name Stick
+  prop stick
+  skill foraging
+  xp 2
+  regrow 3
+  fall vanish
+
+resource stone
+  name Stone
+  prop stone
+  skill foraging
+  xp 2
+  regrow 3
+  fall vanish
+
+resource flower
+  name Flower
+  prop flower
+  skill foraging
+  xp 3
+  regrow 3
+  fall vanish
+
+resource mushroom
+  name Mushroom
+  prop mushroom
+  skill foraging
+  xp 4
+  regrow 3
+  fall vanish

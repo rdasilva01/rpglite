@@ -1,0 +1,78 @@
+# rpglite skills: what the player gets better at by doing it. Edit this file while the game
+# runs and press F5 to reload it (with the other data files). The Skills window (K) lists
+# them. Adding a skill is a data-only change: define it here, then point resources
+# (data/resources.txt) or weapon classes at it.
+#
+# curve <base> <growth> [<max level>]
+#     How XP turns into levels: going from level L to L + 1 takes base * growth^(L-1) XP
+#     (rounded), up to the max level (default 50). At the top level it applies to every
+#     skill after it; inside a skill it overrides it for that skill.
+#
+# skill <id>
+#     Starts a skill. Resources, code and saved games refer to it by id, so keep ids
+#     stable. Keys for the skill follow, one per line:
+#   name <display name>
+#   group <heading>          the heading it's listed under in the Skills window
+#   icon <item id>           the item icon (data/items.txt) that stands for it
+#   desc <text>              one short line for the Skills window
+#   weapons <class> ...      damage dealt with these weapon classes trains it (sword axe
+#                            spear dagger hammer bow staff pickaxe; unarmed: bare hands or
+#                            anything that isn't a weapon). A class trains one skill at most.
+#   rate <xp>                XP per point of damage dealt with them (default 0.5)
+#   damage <share>           per level above 1, damage with those weapons grows by this
+#                            share (0.01: +1% a level)
+#   gather <share>           per level above 1, the gathering power of every hit on the
+#                            skill's resources grows by this share
+#
+# Gathering skills get their XP from data/resources.txt (`skill` and `xp` there).
+
+curve 50 1.1 50
+
+# --- gathering ----------------------------------------------------------------------
+skill woodcutting
+  name Woodcutting
+  group Gathering
+  icon log
+  desc Felling trees. Each level chops a little harder.
+  gather 0.03
+
+skill mining
+  name Mining
+  group Gathering
+  icon copper_ore
+  desc Breaking rock and finding ore. Deeper veins need more.
+  gather 0.03
+
+skill foraging
+  name Foraging
+  group Gathering
+  icon mushroom
+  desc Picking what grows wild: sticks, stones, flowers, berries.
+
+# --- combat -------------------------------------------------------------------------
+skill melee
+  name Melee
+  group Combat
+  icon wooden_sword
+  desc Swords, axes, spears, daggers, hammers and fists.
+  weapons sword axe spear dagger hammer pickaxe unarmed
+  rate 0.5
+  damage 0.01
+
+skill archery
+  name Archery
+  group Combat
+  icon bow
+  desc Arrows, and the patience to aim them.
+  weapons bow
+  rate 0.5
+  damage 0.01
+
+skill magic
+  name Magic
+  group Combat
+  icon staff
+  desc Bolts and frost from a staff, paid for in mana.
+  weapons staff
+  rate 0.6
+  damage 0.01

@@ -100,6 +100,9 @@ add_library(game STATIC
   game/env/time_of_day.cpp
   game/env/weather.cpp
   game/gallery.cpp
+  game/gathering/gathering.cpp
+  game/gathering/gathering_view.cpp
+  game/gathering/resources.cpp
   game/items/inventory.cpp
   game/items/items.cpp
   game/items/loot.cpp
@@ -117,8 +120,12 @@ add_library(game STATIC
   game/render/sky_renderer.cpp
   game/render/world_renderer.cpp
   game/rpg_app.cpp
+  game/skills/level_up.cpp
+  game/skills/skills.cpp
+  game/ui/floating_text.cpp
   game/ui/hud.cpp
   game/ui/inventory_screen.cpp
+  game/ui/skills_screen.cpp
   game/ui/speech_bubble.cpp
   game/ui/ui_style.cpp
   game/world/buildings.cpp
@@ -164,6 +171,7 @@ if(RPGLITE_BUILD_TESTS)
     tests/creatures/creatures_test.cpp
     tests/env/ambience_test.cpp
     tests/gfx/mesh_data_test.cpp
+    tests/gathering/gathering_test.cpp
     tests/gfx/particles_test.cpp
     tests/items/inventory_test.cpp
     tests/items/items_test.cpp
@@ -176,6 +184,7 @@ if(RPGLITE_BUILD_TESTS)
     tests/proc/material_library_test.cpp
     tests/proc/pattern_test.cpp
     tests/proc/texture_recipe_test.cpp
+    tests/skills/skills_test.cpp
     tests/ui/font_test.cpp
     tests/ui/ui_batch_test.cpp
     tests/world/chests_test.cpp

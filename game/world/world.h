@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -26,6 +27,19 @@ struct Pickable {
     PropKind kind = PropKind::Stick;
     std::string_view item;  // item id: "stick", "stone", "flower", "mushroom"...
     engine::Vec3 position;
+};
+
+// A set of prop kinds (queries for the kinds a system cares about).
+using PropKindSet = std::bitset<kPropKindCount>;
+
+// A prop gathered for a while (a felled tree, a mined rock, picked berries): it's gone, or
+// something stands in its place (a stump, a bare bush), until the game clock reaches
+// regrowAt. Plain data, so the harvested map can be saved as it is.
+struct HarvestedProp {
+    double regrowAt = 0.0;                // TimeOfDay::totalHours when it's back
+    PropKind standIn = PropKind::Count;   // what stands in its place meanwhile (Count: nothing)
+    std::uint8_t standInVariant = 0;
+    float standInScale = 1.0f;            // times the prop's own scale
 };
 
 // Streams terrain chunks in and out around a focus point (the player, or the fly camera).
@@ -63,8 +77,8 @@ public:
     void addChunkListener(ChunkListener listener) { listeners_.push_back(std::move(listener)); }
 
     // Drops every chunk; they regenerate with the new seed, material layers or prop models
-    // (null: no prop meshes, but props still collide and can be picked). Removed props stay
-    // removed, unless the seed changes.
+    // (null: no prop meshes, but props still collide and can be picked). Removed and
+    // harvested props stay so, unless the seed changes.
     void reset(std::uint32_t seed, const TerrainLayers& layers, const PropModels* models);
     void update(engine::Vec3 focus, std::uint64_t budgetNs);
     void preload(engine::Vec3 focus);  // loads every chunk in range right away
@@ -100,6 +114,8 @@ public:
     // --- props near a point (ambient effects: trees shedding leaves, lamps, fountains) ---
     // Appends copies of the loaded props of `kind` within `radius` (horizontally) of `point`.
     void propsNear(engine::Vec3 point, float radius, PropKind kind, std::vector<PropInstance>& out) const;
+    // The same for every kind in `kinds`.
+    void propsNear(engine::Vec3 point, float radius, const PropKindSet& kinds, std::vector<PropInstance>& out) const;
 
     // --- props and pickables ----------------------------------------------------------
     // The pickable prop nearest to `point` within `radius` (3D distance to its base).
@@ -114,6 +130,19 @@ public:
     bool removeProp(std::uint64_t id);
     bool isPropRemoved(std::uint64_t id) const { return removed_.contains(id); }
     const std::unordered_set<std::uint64_t>& removedProps() const { return removed_; }
+
+    // --- harvesting (gathering) -----------------------------------------------------------
+    // Takes a prop away for a while: it's replaced by its stand-in (or nothing) until
+    // regrow() brings it back. Like removals, this survives chunk unloading (generation
+    // applies the harvested map) and rebuilds the chunk's colliders and meshes. Returns
+    // false if it's already harvested (or removed).
+    bool harvestProp(std::uint64_t id, const HarvestedProp& state);
+    bool isHarvested(std::uint64_t id) const { return harvested_.contains(id); }
+    // Brings back every harvested prop whose time has come (TimeOfDay::totalHours), except
+    // loaded ones within `keepClear` of `focus` (nothing grows back under the player's
+    // feet; they wait until the player has gone). Returns how many came back.
+    int regrow(double nowHours, engine::Vec3 focus, float keepClear);
+    const std::unordered_map<std::uint64_t, HarvestedProp>& harvestedProps() const { return harvested_; }
 
     std::uint32_t seed() const { return seed_; }
     int viewRadius() const { return viewRadius_; }
@@ -136,6 +165,7 @@ private:
         engine::Vec3 boundsMin;
         engine::Vec3 boundsMax;
         std::vector<PropInstance> props;
+        std::vector<PropInstance> dormant;  // harvested props as generated (props holds their stand-ins)
         std::vector<Collider> colliders;
         engine::Mesh propMesh;
         engine::Vec3 propMin, propMax;
@@ -158,6 +188,10 @@ private:
     void buildPropMesh(Chunk& chunk);
     void buildDetailMesh(Chunk& chunk);
     void rebuildColliders(Chunk& chunk);
+    // Keeps a generated prop in `dormant` and turns it into its stand-in. Returns false
+    // if nothing stands in for it (drop it from `props`).
+    static bool applyHarvest(Chunk& chunk, PropInstance& prop, const HarvestedProp& state);
+    static void markDirty(Chunk& chunk, PropKind kind);
     void unloadFar(ChunkCoord center);
     bool wantsDetail(const Chunk& chunk, engine::Vec3 focus, float margin) const;
     template <typename Fn>
@@ -170,6 +204,8 @@ private:
     int viewRadius_ = 6;  // chunks
     std::unordered_map<std::uint64_t, Chunk> chunks_;
     std::unordered_set<std::uint64_t> removed_;
+    std::unordered_map<std::uint64_t, HarvestedProp> harvested_;
+    double nextRegrow_ = 1e300;  // no regrowAt in harvested_ is earlier: regrow() does nothing before it
     std::vector<ChunkListener> listeners_;
     int drawnChunks_ = 0;
     int drawnDetailChunks_ = 0;

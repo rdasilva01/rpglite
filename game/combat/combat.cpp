@@ -120,17 +120,18 @@ void PlayerCombat::reset() {
 
 void PlayerCombat::showAttack(int attack, bool dodge, float t) {
     if (!set_ || !db_) return;
-    runner_.start(attack, dodge, stats_.speed, *set_, db_->dodge());
-    if (t >= 0.0f) {
-        runner_.freezeAt(t);
-        poseT_ = prevPoseT_ = runner_.normalized();
-        poseSwing_ = prevPoseSwing_ = runner_.swing();
-        fade_ = 0.0f;
-        fadeFrom_ = {};
-    } else {
+    if (t < 0.0f) {  // replayed: the next tick starts it like any attack (facing, aim assist)
+        runner_.cancel();
         loopAttack_ = attack;
         loopDodge_ = dodge;
+        return;
     }
+    runner_.start(attack, dodge, stats_.speed, *set_, db_->dodge());
+    runner_.freezeAt(t);
+    poseT_ = prevPoseT_ = runner_.normalized();
+    poseSwing_ = prevPoseSwing_ = runner_.swing();
+    fade_ = 0.0f;
+    fadeFrom_ = {};
 }
 
 const AttackDef* PlayerCombat::attack() const {
@@ -140,6 +141,11 @@ const AttackDef* PlayerCombat::attack() const {
 bool PlayerCombat::guarding() const {
     const AttackDef* a = attack();
     return a && a->guard > 0.0f && runner_.holding();
+}
+
+void PlayerCombat::impact(float hitstop, float shake) {
+    hitStop_ = std::max(hitStop_, hitstop);
+    shake_ = std::min(1.0f, shake_ + shake);
 }
 
 void PlayerCombat::toast(CombatEvents& out, std::string text) {
@@ -171,6 +177,7 @@ bool PlayerCombat::gate(const AttackDef& a, bool dodge, PlayerController& player
 
 void PlayerCombat::tick(float dt, const CombatInput& in, PlayerController& player, const CombatWorld& world,
                         CombatEvents& out) {
+    dealt_.clear();
     toastWait_ = std::max(0.0f, toastWait_ - dt);
     prevPoseT_ = poseT_;
     prevPoseSwing_ = poseSwing_;
@@ -276,6 +283,12 @@ void PlayerCombat::started(const AttackDef& a, bool dodge, const CombatInput& in
             faceYaw_ = yawOf({t->position.x - body.position.x, t->position.z - body.position.z});
         }
     }
+    if (!target_ && world.fallbackTarget && a.dealsDamage() && !ranged && !aimed) {
+        if (const std::optional<Vec3> p = world.fallbackTarget(body.position, wanted, range, angle)) {
+            const Vec2 to{p->x - body.position.x, p->z - body.position.z};
+            if (engine::length(to) > 1e-3f) faceYaw_ = yawOf(to);
+        }
+    }
     if (a.dealsDamage()) out.alarms.push_back(body.position);
 }
 
@@ -372,9 +385,10 @@ void PlayerCombat::shoot(const AttackDef& a, float charge, const CombatInput& in
     Vec3 dir = aimPoint - from;
     dir = engine::length(dir) > 1e-4f ? engine::normalize(dir) : forward;
 
-    const float damage = stats_.damage * a.damage * engine::lerp(1.0f, a.chargeDamage, charge);
+    const float damage = stats_.damage * a.damage * engine::lerp(1.0f, a.chargeDamage, charge) * world.damageScale;
     const float knockback = a.knockback * engine::lerp(1.0f, a.chargeKnockback, charge);
-    projectiles_.spawn(*p, a.projectile, from, dir * speed, damage, knockback, runner_.swing(), target_, a.slow);
+    projectiles_.spawn(*p, a.projectile, from, dir * speed, damage, knockback, runner_.swing(), target_, a.slow,
+                       stats_.weapon);
     if (world.particles) {
         const bool bolt = p->look == ProjectileDef::Look::Bolt;
         engine::Particle puff = spark(from, bolt ? Pal::LavenderLight : Pal::Cream, bolt ? 0.08f : 0.05f, 0.3f);
@@ -388,7 +402,8 @@ void PlayerCombat::strikeActive(const AttackDef& a, PlayerController& player, co
     const PlayerState& body = player.body();
     scratch_.clear();
     attackTargets(*world.creatures, a.shape, stats_.reach, body.position, player.height() * kChest, body.facing, scratch_);
-    const float damage = stats_.damage * a.damage * engine::lerp(1.0f, a.chargeDamage, runner_.charge());
+    const float damage =
+        stats_.damage * a.damage * engine::lerp(1.0f, a.chargeDamage, runner_.charge()) * world.damageScale;
     const float knockback = a.knockback * engine::lerp(1.0f, a.chargeKnockback, runner_.charge());
     for (const CreatureTarget& t : scratch_) {
         if (a.shape.pierce > 0 && static_cast<int>(hitIds_.size()) >= a.shape.pierce) break;
@@ -396,12 +411,12 @@ void PlayerCombat::strikeActive(const AttackDef& a, PlayerController& player, co
         hitIds_.push_back(t.id);
         Vec3 dir{t.position.x - body.position.x, 0.0f, t.position.z - body.position.z};
         dir = engine::length(dir) > 1e-3f ? engine::normalize(dir) : forwardOf(body.facing);
-        strike(t, damage, knockback, a.slow, body.position, dir, runner_.swing(), true, a.hitstop, world);
+        strike(t, damage, knockback, a.slow, body.position, dir, runner_.swing(), true, a.hitstop, stats_.weapon, world);
     }
 }
 
 void PlayerCombat::strike(const CreatureTarget& t, float damage, float knockback, float slow, Vec3 from, Vec3 dir,
-                          std::uint32_t swing, bool melee, float hitstop, const CombatWorld& world) {
+                          std::uint32_t swing, bool melee, float hitstop, WeaponClass weapon, const CombatWorld& world) {
     const DamageRoll roll = rollDamage(damage, swing, t.id);
     CreatureHit hit;
     hit.damage = roll.amount;
@@ -409,6 +424,7 @@ void PlayerCombat::strike(const CreatureTarget& t, float damage, float knockback
     hit.source = from;
     const HitResult r = world.creatures->hit(t.id, hit);
     if (!r.hit) return;
+    dealt_.push_back({weapon, std::min(roll.amount, std::max(0.0f, t.health))});
     float stop = hitstop >= 0.0f ? hitstop : hitstopFor(roll.amount);
     if (roll.crit) stop *= 1.35f;
     if (melee) hitStop_ = std::max(hitStop_, stop);
@@ -457,7 +473,8 @@ void PlayerCombat::tickProjectiles(float dt, const CombatWorld& world) {
         const Creature* c = world.creatures->find(h.creature);
         if (!c) continue;
         const CreatureTarget t{c->id, c->species, c->body.position, c->radius, c->height, c->health, c->maxHealth, 0.0f};
-        strike(t, h.damage, h.knockback, h.slow, h.position - h.direction * 2.0f, h.direction, h.swing, false, -1.0f, world);
+        strike(t, h.damage, h.knockback, h.slow, h.position - h.direction * 2.0f, h.direction, h.swing, false, -1.0f,
+               h.weapon, world);
         const ProjectileDef* def = db_->projectile(h.def);
         if (def && def->burst > 0.0f) {  // the blast hurts the others close by, less
             scratch_.clear();
@@ -465,7 +482,7 @@ void PlayerCombat::tickProjectiles(float dt, const CombatWorld& world) {
             for (const CreatureTarget& o : scratch_) {
                 if (o.id == h.creature) continue;
                 strike(o, h.damage * 0.5f, h.knockback * 0.6f, h.slow, h.position, h.direction, h.swing + 7919u, false,
-                       -1.0f, world);
+                       -1.0f, h.weapon, world);
             }
         }
         if (world.particles && def && def->look == ProjectileDef::Look::Bolt) {

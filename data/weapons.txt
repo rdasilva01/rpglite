@@ -3,7 +3,7 @@
 # moveset of its `weapon` class and its own numbers (damage, speed, reach, tier); anything
 # else in hand fights "unarmed". "dodge" is the roll every class shares (C or Left Alt).
 #
-# moveset <name>          sword axe spear dagger hammer bow staff unarmed dodge
+# moveset <name>          sword axe spear dagger hammer bow staff pickaxe unarmed dodge
 #   hand right|left       the hand holding the weapon (default right)
 #   grip <x> <y> <z>      the weapon's rest angle in the hand, degrees (the model's long
 #                         axis is its local +Y: -90 0 0 points it forward from a hanging arm)
@@ -437,6 +437,48 @@ attack nova
   key 0.39 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -50 body -25 0 0 head -10 0 0 offset 0 -0.14 0
   key 0.75 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -45 body -20 0 0 head -8 0 0 offset 0 -0.1 0
   key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 offset 0 0 0
+
+# --- pickaxes: an overhead pick that bites into rock and ore (and, weakly, into foes);
+# clicks during a swing chain the next one; RMB charges a heavier blow -------------------
+moveset pickaxe
+  grip -60 0 0
+  stance arm_r 10 0 6
+  trail StoneLight
+
+attack pick
+  input primary
+  timing 260 90 330
+  next pick
+  combo 160 300
+  arc 40 1.8
+  knockback 5
+  lunge 0.2
+  move 0.15
+  stamina 9
+  hitstop 70
+  key 0.00 arm_r 40 0 15 grip -70 0 0
+  key 0.36 arm_r 168 8 0 grip -162 0 0 body 15 0 0 head 8 0 0 arm_l 150 -20 0 offset 0 0.02 0.03
+  key 0.44 arm_r 62 0 0 grip -138 0 0 body -24 0 0 head -10 0 0 arm_l 52 -10 0 offset 0 -0.07 -0.05
+  key 0.75 arm_r 56 0 5 grip -128 0 0 body -18 0 0 head -6 0 0 arm_l 42 -10 0 offset 0 -0.05 -0.03
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack heave
+  input secondary
+  timing 320 100 450
+  charge 800 2.0 1.6
+  arc 35 1.9
+  damage 1.5
+  knockback 9
+  lunge 0.4
+  move 0.1
+  stamina 20
+  armored
+  shake 0.3
+  key 0.00 arm_r 40 0 15 grip -70 0 0
+  key 0.35 arm_r 178 10 0 grip -172 0 0 body 20 0 0 head 10 0 0 arm_l 162 -20 0 offset 0 0.03 0.04
+  key 0.42 arm_r 55 0 0 grip -140 0 0 body -30 0 0 head -12 0 0 arm_l 50 -10 0 offset 0 -0.09 -0.06
+  key 0.75 arm_r 50 0 5 grip -130 0 0 body -22 0 0 head -8 0 0 arm_l 40 -10 0 offset 0 -0.06 -0.04
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
 # --- bare hands (or anything that isn't a weapon): a one-two punch ---------------------
 moveset unarmed

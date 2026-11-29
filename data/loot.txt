@@ -21,6 +21,7 @@ loot starter_chest
   always hammer
   always bow
   always staff
+  always stone_pickaxe
   always arrow 40
   always apple 3
   always coin 12
@@ -153,3 +154,81 @@ loot shroomling
   rolls 0-1
   coin 1 1-2
   fiber 1 1-2
+
+# Gathering (data/resources.txt names these): what trees, rocks and ore deposits give.
+# Rolls are a pure function of (world seed, prop id, how many times it was gathered).
+loot round_tree
+  always log 2-3
+  rolls 1
+  stick 3 1-3
+  apple 2 1-2
+  log 1
+
+loot birch_tree
+  always log 2
+  rolls 1
+  stick 3 1-2
+  fiber 1 1-2
+
+loot wide_tree
+  always log 3-4
+  rolls 1
+  stick 2 2-3
+  apple 1 1-3
+
+loot blossom_tree
+  always log 2
+  rolls 1-2
+  flower 2 1-3
+  apple 2 1-2
+
+loot pine_tree
+  always log 2-3
+  rolls 1
+  pine_cone 3 1-2
+  stick 2 1-2
+
+loot fallen_log
+  always log 1-2
+  rolls 0-1
+  stick 1 1-2
+  mushroom 1
+
+loot rock
+  always stone 1-2
+  rolls 0-1
+  flint 1
+
+loot boulder
+  always stone 3-5
+  rolls 1
+  flint 2 1-2
+  stone 1 1-2
+
+loot copper_deposit
+  always copper_ore 2-3
+  rolls 0-1
+  stone 1 1-2
+
+loot iron_deposit
+  always iron_ore 2-3
+  rolls 0-1
+  stone 1 1-2
+
+loot silver_deposit
+  always silver_ore 1-3
+  rolls 0-1
+  stone 1 1-2
+
+loot gold_deposit
+  always gold_ore 1-2
+  rolls 0-1
+  stone 1 1-2
+
+loot moonstone_deposit
+  always moonstone 1-2
+  rolls 0-1
+  stone 1
+
+loot berry_bush
+  always berries 2-4

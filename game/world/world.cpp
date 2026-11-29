@@ -71,7 +71,11 @@ void uploadWithBounds(engine::Mesh& mesh, const engine::MeshData& data, Vec3& lo
 }  // namespace
 
 void World::reset(std::uint32_t seed, const TerrainLayers& layers, const PropModels* models) {
-    if (seed != seed_) removed_.clear();
+    if (seed != seed_) {
+        removed_.clear();
+        harvested_.clear();
+        nextRegrow_ = 1e300;
+    }
     seed_ = seed;
     layers_ = layers;
     models_ = models;
@@ -90,6 +94,12 @@ void World::load(ChunkCoord coord) {
     for (const ChunkListener& listener : listeners_) listener(ground, chunk.props);
     if (!removed_.empty()) {
         std::erase_if(chunk.props, [&](const PropInstance& p) { return removed_.contains(p.id); });
+    }
+    if (!harvested_.empty()) {
+        std::erase_if(chunk.props, [&](PropInstance& p) {
+            const auto found = harvested_.find(p.id);
+            return found != harvested_.end() && !applyHarvest(chunk, p, found->second);
+        });
     }
     chunk.buildings = buildingsInChunk(seed_, coord);
     rebuildColliders(chunk);
@@ -124,6 +134,83 @@ void World::rebuildColliders(Chunk& chunk) {
         if (const std::optional<Collider> c = propCollider(prop)) chunk.colliders.push_back(*c);
     }
     for (const BuildingRef& ref : chunk.buildings) appendBuildingColliders(ref.building(), chunk.colliders);
+}
+
+bool World::applyHarvest(Chunk& chunk, PropInstance& prop, const HarvestedProp& state) {
+    chunk.dormant.push_back(prop);
+    if (state.standIn == PropKind::Count) return false;
+    prop.kind = state.standIn;
+    prop.variant = state.standInVariant;
+    prop.scale *= state.standInScale;
+    return true;
+}
+
+void World::markDirty(Chunk& chunk, PropKind kind) {
+    if (propInfo(kind).detail) {
+        chunk.detailDirty = true;
+    } else {
+        chunk.propsDirty = true;
+    }
+}
+
+bool World::harvestProp(std::uint64_t id, const HarvestedProp& state) {
+    if (removed_.contains(id) || !harvested_.emplace(id, state).second) return false;
+    nextRegrow_ = std::min(nextRegrow_, state.regrowAt);
+    const auto found = chunks_.find(key(propIdChunk(id)));
+    if (found == chunks_.end()) return true;  // not loaded: generation will apply it
+    Chunk& chunk = found->second;
+    const auto it = std::find_if(chunk.props.begin(), chunk.props.end(), [&](const PropInstance& p) { return p.id == id; });
+    if (it == chunk.props.end()) return true;
+    markDirty(chunk, it->kind);
+    if (applyHarvest(chunk, *it, state)) {
+        markDirty(chunk, it->kind);
+    } else {
+        chunk.props.erase(it);
+    }
+    rebuildColliders(chunk);
+    return true;
+}
+
+int World::regrow(double nowHours, Vec3 focus, float keepClear) {
+    if (nowHours < nextRegrow_) return 0;
+    int back = 0;
+    nextRegrow_ = 1e300;
+    for (auto entry = harvested_.begin(); entry != harvested_.end();) {
+        const std::uint64_t id = entry->first;
+        if (entry->second.regrowAt > nowHours) {
+            nextRegrow_ = std::min(nextRegrow_, entry->second.regrowAt);
+            ++entry;
+            continue;
+        }
+        const auto found = chunks_.find(key(propIdChunk(id)));
+        if (found != chunks_.end()) {
+            Chunk& chunk = found->second;
+            const auto original = std::find_if(chunk.dormant.begin(), chunk.dormant.end(),
+                                               [&](const PropInstance& p) { return p.id == id; });
+            if (original != chunk.dormant.end()) {
+                const float dx = original->position.x - focus.x, dz = original->position.z - focus.z;
+                if (dx * dx + dz * dz < keepClear * keepClear) {  // the player is right there: wait
+                    nextRegrow_ = std::min(nextRegrow_, nowHours + 0.05);
+                    ++entry;
+                    continue;
+                }
+                const auto standIn = std::find_if(chunk.props.begin(), chunk.props.end(),
+                                                  [&](const PropInstance& p) { return p.id == id; });
+                if (standIn != chunk.props.end()) {
+                    markDirty(chunk, standIn->kind);
+                    *standIn = *original;
+                } else {
+                    chunk.props.push_back(*original);
+                }
+                markDirty(chunk, original->kind);
+                chunk.dormant.erase(original);
+                rebuildColliders(chunk);
+            }
+        }
+        entry = harvested_.erase(entry);
+        ++back;
+    }
+    return back;
 }
 
 void World::buildPropMesh(Chunk& chunk) {
@@ -289,6 +376,16 @@ void World::propsNear(Vec3 point, float radius, PropKind kind, std::vector<PropI
     forChunksNear(point.x, point.z, radius, [&](const Chunk& chunk) {
         for (const PropInstance& prop : chunk.props) {
             if (prop.kind != kind) continue;
+            const float dx = prop.position.x - point.x, dz = prop.position.z - point.z;
+            if (dx * dx + dz * dz <= radius * radius) out.push_back(prop);
+        }
+    });
+}
+
+void World::propsNear(Vec3 point, float radius, const PropKindSet& kinds, std::vector<PropInstance>& out) const {
+    forChunksNear(point.x, point.z, radius, [&](const Chunk& chunk) {
+        for (const PropInstance& prop : chunk.props) {
+            if (!kinds.test(static_cast<std::size_t>(prop.kind))) continue;
             const float dx = prop.position.x - point.x, dz = prop.position.z - point.z;
             if (dx * dx + dz * dz <= radius * radius) out.push_back(prop);
         }

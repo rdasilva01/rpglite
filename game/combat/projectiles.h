@@ -25,6 +25,7 @@ struct Projectile {
     engine::Vec3 stuckDirection;     // its direction when it struck (stuck arrows keep it)
     std::uint64_t target = 0;        // homing target (a creature id), 0: none
     std::uint32_t swing = 0;         // the shot's id (damage rolls)
+    WeaponClass weapon = WeaponClass::None;  // what shot it (skills train by it)
 
     bool flying() const { return stuck < 0.0f; }
 };
@@ -37,6 +38,7 @@ struct ProjectileHit {
     engine::Vec3 direction;  // unit, its flight direction
     float damage = 0.0f, knockback = 0.0f, slow = 0.0f;
     std::uint32_t swing = 0;
+    WeaponClass weapon = WeaponClass::None;
 };
 
 // What happened this tick, for damage and effects.
@@ -62,7 +64,8 @@ class Projectiles {
 public:
     // Launches one. `target` (a creature id) is what a homing projectile turns toward.
     std::uint32_t spawn(const ProjectileDef& def, int defIndex, engine::Vec3 position, engine::Vec3 velocity,
-                        float damage, float knockback, std::uint32_t swing, std::uint64_t target = 0, float slow = 0.0f);
+                        float damage, float knockback, std::uint32_t swing, std::uint64_t target = 0, float slow = 0.0f,
+                        WeaponClass weapon = WeaponClass::None);
     // Flies everything one tick: homing, gravity, then the first creature its path passes
     // (a hit: it's gone), the ground or a solid prop (arrows stick for their `stick`
     // seconds, bolts fizzle), or running out of life.

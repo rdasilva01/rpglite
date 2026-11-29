@@ -46,9 +46,15 @@ enum class PropKind : std::uint8_t {
     Woodpile,     // along x
     Haystack,
     Planter,      // flower box
+    // Wild again (appended, so every kind above keeps its number and its props their looks):
+    OreDeposit,   // a rock studded with ore crystals; variant = ore tier - 1 (see kOreTiers)
     Count
 };
 inline constexpr std::size_t kPropKindCount = static_cast<std::size_t>(PropKind::Count);
+
+// Ore deposits: one variant per tier, from copper (1) to moonstone (5). Higher tiers grow
+// higher up, in colder and remoter places, and are rarer (placeProps' ore pass).
+inline constexpr int kOreTiers = 5;
 
 struct PropInfo {
     std::string_view name;
@@ -100,6 +106,12 @@ ChunkCoord propIdChunk(std::uint64_t id);
 // plazas, and add their own props (wells, fences, stalls...) in the last pass.
 std::vector<PropInstance> placeProps(const ChunkGround& ground);
 std::vector<PropInstance> placeProps(std::uint32_t seed, ChunkCoord coord);
+
+// The ore tier a deposit gets, as a pure function of where it is and a roll in [0, 1):
+// its height above the sea, the cold field (NatureFields::cold), and how far it is
+// outside the nearest settlement (meters). Every tier needs more height and remoteness
+// than the one below and is picked less often; copper grows anywhere rocky.
+int oreTierAt(float height, float cold, float settlementGap, float roll);
 
 // How much (x, z) lies in forest land, 0 open .. 1 deep forest: the low-frequency field
 // that places trees, without the clearings punched into it (a clearing in a forest

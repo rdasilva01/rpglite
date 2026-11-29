@@ -719,7 +719,7 @@ TEST_CASE("defeat: creatures stop hunting a defeated player") {
 
 TEST_CASE("weapon models: every class builds, flat-shaded with a smooth outline shell") {
     for (WeaponClass w : {WeaponClass::Sword, WeaponClass::Axe, WeaponClass::Spear, WeaponClass::Dagger,
-                          WeaponClass::Hammer, WeaponClass::Bow, WeaponClass::Staff}) {
+                          WeaponClass::Hammer, WeaponClass::Bow, WeaponClass::Staff, WeaponClass::Pickaxe}) {
         INFO(weaponClassName(w));
         const WeaponModelData m = buildWeaponModel(weaponItem(w, 1.0f), {});
         REQUIRE_FALSE(m.mesh.vertices.empty());

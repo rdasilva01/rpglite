@@ -56,6 +56,7 @@ constexpr std::array<PropInfo, kPropKindCount> kPropInfo = {{
     {"woodpile", 1, false, "", true, true},
     {"haystack", 1, false, "", true, true},
     {"planter", 2, false, "", false, true},
+    {"ore_deposit", kOreTiers, false, "", true, false},
 }};
 
 constexpr std::array<ColliderSize, kPropKindCount> kColliders = {{
@@ -80,6 +81,7 @@ constexpr std::array<ColliderSize, kPropKindCount> kColliders = {{
     {0.0f, 0.9f, 0.85f, 0.4f},    // woodpile
     {0.95f, 1.8f, 0.0f, 0.0f},    // haystack
     {0.0f, 0.5f, 0.5f, 0.22f},    // planter
+    {0.62f, 1.0f, 0.0f, 0.0f},    // ore deposit
 }};
 
 // Placement passes. A prop's slot is layer * 4096 + index (see makePropId).
@@ -94,6 +96,7 @@ enum Layer : std::uint32_t {
     kStoneLayer,     // children of rocks, then loose stones
     kReedLayer,
     kSettlementLayer,  // wells, fences, stalls... from the settlement layouts
+    kOreLayer,         // ore deposits (the last pass: it never shifts the others)
 };
 constexpr std::uint32_t kLayerSlots = 4096;
 
@@ -200,6 +203,7 @@ public:
         placeFlowers();
         placeReeds();
         placeSettlementProps();
+        placeOres();
         return std::move(out_);
     }
 
@@ -561,6 +565,69 @@ private:
         }
     }
 
+    // Ore deposits: sparse, on rocky and mountain ground, out of settlements and clear of
+    // trees, rocks and the rest. The tier depends on the height, the cold and how remote
+    // the spot is (oreTierAt). Runs last and only reads what the other passes placed, so
+    // it never changes them.
+    void placeOres() {
+        constexpr int kCells = 8;  // 8 m
+        constexpr float kCell = kChunkSize / kCells;
+        constexpr float kMaxChance = 0.07f;
+        if (ground_.maxHeight() < kSeaLevel + 3.0f) return;
+        float gap = -1.0f;  // meters outside the nearest settlement; found on the first candidate
+        for (int cj = 0; cj < kCells; ++cj) {
+            for (int ci = 0; ci < kCells; ++ci) {
+                Dice dice = cellDice(kOreLayer, ci, cj, kCells);
+                const Vec2 p = cellPoint(dice, ci, cj, kCell, 0.15f);
+                const float roll = dice.next();
+                if (roll >= kMaxChance) continue;  // most cells have none: skip the ground lookup
+                const ChunkGround::Sample s = ground_.sample(p.x, p.y);
+                if (s.height < kSeaLevel + 3.0f || s.normal.y < 0.6f) continue;
+                const float mountain = smoothstep(14.0f, 36.0f, s.height);
+                float chance = 0.0f;
+                switch (s.ground) {
+                    case Ground::Rock: chance = kMaxChance; break;
+                    case Ground::Snow: chance = 0.045f; break;
+                    case Ground::Dirt: chance = 0.012f + 0.02f * mountain; break;
+                    case Ground::Grass: chance = 0.02f * mountain; break;
+                    case Ground::Sand: chance = 0.0f; break;
+                }
+                if (roll >= chance) continue;
+                if (!mask_.empty() && mask_.at(p.x, p.y) != SettlementGround::Wild) continue;
+                if (crowded(p, 2.4f)) continue;
+                if (gap < 0.0f) gap = settlementGap();
+                const float coldness = fields_.cold(p.x, p.y);
+                const int tier = oreTierAt(s.height - kSeaLevel, coldness, gap, dice.next());
+                const float scale = dice.range(0.85f, 1.15f);
+                const float yaw = dice.range(0.0f, engine::kTwoPi);
+                const Vec3 base{p.x, s.height - 0.12f * scale - 0.3f * scale * slopeTangent(s.normal), p.y};
+                add(PropKind::OreDeposit, tier - 1, kOreLayer, static_cast<std::uint32_t>(cj * kCells + ci), base,
+                    tiltToward(s.normal, 0.5f), yaw, scale);
+            }
+        }
+    }
+
+    // Whether a big prop (or an ore deposit) already stands within `distance` of p.
+    bool crowded(Vec2 p, float distance) const {
+        for (const PropInstance& prop : out_) {
+            if (propInfo(prop.kind).detail) continue;
+            const float dx = prop.position.x - p.x, dz = prop.position.z - p.y;
+            if (dx * dx + dz * dz < distance * distance) return true;
+        }
+        return false;
+    }
+
+    // Meters outside the nearest settlement's settled area, from the chunk's center
+    // (deposits care about remoteness at the scale of hundreds of meters).
+    float settlementGap() const {
+        const Vec2 center{x0_ + 0.5f * kChunkSize, z0_ + 0.5f * kChunkSize};
+        float gap = 1e9f;
+        for (const SettlementPtr& s : settlementsNear(seed_, center.x, center.y, 520.0f)) {
+            gap = std::min(gap, engine::length(center - s->center) - s->radius);
+        }
+        return gap;
+    }
+
     // The rendered ground height, also just outside the chunk.
     float heightAt(Vec2 p) const {
         return inside(p) ? ground_.sample(p.x, p.y).height : terrainSurfaceHeight(seed_, p.x, p.y);
@@ -641,6 +708,24 @@ std::vector<PropInstance> placeProps(const ChunkGround& ground) {
 
 std::vector<PropInstance> placeProps(std::uint32_t seed, ChunkCoord coord) {
     return placeProps(ChunkGround(seed, coord));
+}
+
+int oreTierAt(float height, float cold, float settlementGap, float roll) {
+    // What the spot allows, and how often each allowed tier comes up there.
+    std::array<float, kOreTiers> weight{};
+    weight[0] = 1.0f - 0.3f * smoothstep(20.0f, 50.0f, height);
+    if (height > 14.0f || (height > 8.0f && cold > 0.55f)) weight[1] = settlementGap > 60.0f ? 0.55f : 0.0f;
+    if (height > 24.0f && settlementGap > 200.0f) weight[2] = 0.32f;
+    if (height > 34.0f && settlementGap > 320.0f) weight[3] = 0.2f;
+    if (height > 46.0f && cold > 0.5f && settlementGap > 420.0f) weight[4] = 0.14f;
+    float total = 0.0f;
+    for (const float w : weight) total += w;
+    float pick = engine::clamp(roll, 0.0f, 0.9999f) * total;
+    for (int tier = 0; tier < kOreTiers; ++tier) {
+        if (pick < weight[static_cast<std::size_t>(tier)]) return tier + 1;
+        pick -= weight[static_cast<std::size_t>(tier)];
+    }
+    return 1;
 }
 
 float forestRegion(std::uint32_t seed, float x, float z) {

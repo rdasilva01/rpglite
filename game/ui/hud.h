@@ -38,6 +38,9 @@ public:
     void toast(std::string text, std::string iconItem = {}, Pal textColor = Pal::Black);
     // "+3 Stick" with its icon. Pickups of the same item in quick succession add up.
     void itemToast(std::string_view item, int count, const ItemDb& db);
+    // "+25 Woodcutting" with the skill's icon, in Violet. XP for the same skill in quick
+    // succession adds up.
+    void xpToast(std::string_view skill, std::string_view name, float xp, std::string icon);
 
     void tick(float dt, const PlayerInventory& inventory);
 
@@ -60,8 +63,9 @@ private:
         std::string text;
         std::string icon;  // item id
         Pal color = Pal::Black;
-        std::string item;  // for merging item toasts
+        std::string item;  // for merging item toasts (XP toasts: "xp:" + the skill)
         int count = 0;
+        float value = 0.0f;  // XP so far (XP toasts)
         float age = 0.0f;
     };
 

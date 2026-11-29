@@ -182,6 +182,7 @@ TEST_CASE("prop models: every kind and variant has a model; foliage sways, rocks
                 if (vertex.position.y <= 0.0f) REQUIRE(vertex.color.a == 0);  // rooted
             }
             const bool rigid = kind == PropKind::Boulder || kind == PropKind::Rock || kind == PropKind::Stump ||
+                               kind == PropKind::OreDeposit ||
                                kind == PropKind::Log || kind == PropKind::Stick || kind == PropKind::Stone ||
                                kind == PropKind::Mushroom || (propInfo(kind).settlement && kind != PropKind::CropRow);
             if (rigid) {

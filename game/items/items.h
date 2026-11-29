@@ -18,7 +18,8 @@ namespace rpg {
 enum class ItemCategory : std::uint8_t { Material, Food, Tool, Weapon, Misc };
 
 // Weapon classes: each fights with its own moveset (data/weapons.txt).
-enum class WeaponClass : std::uint8_t { None, Sword, Axe, Spear, Dagger, Hammer, Bow, Staff };
+enum class WeaponClass : std::uint8_t { None, Sword, Axe, Spear, Dagger, Hammer, Bow, Staff, Pickaxe };
+inline constexpr WeaponClass kLastWeaponClass = WeaponClass::Pickaxe;
 
 std::string_view categoryName(ItemCategory category);  // "material", "food"...
 std::string_view weaponClassName(WeaponClass weapon);  // "" for None, else "sword", "axe"...
@@ -51,6 +52,12 @@ struct ItemDef {
     // Size on the ground, meters across, for items shown as their extruded icon. 0 = by
     // category (see groundSize()).
     float size = 0.0f;
+    // Gathering tools (`tool` in data/items.txt): the kind of tool it is ("axe", "pickaxe":
+    // data/resources.txt says which kind gathers what; empty: not a tool), its tier (what
+    // it can gather) and its power (how much each hit gathers).
+    std::string tool;
+    int toolTier = 0;
+    float toolPower = 0.0f;
     IconPixels icon = clearIcon();  // baked: palette colors, transparent background, ink outline
     int iconLayer = 0;  // layer in the icon texture (ItemDb::iconPixels)
 

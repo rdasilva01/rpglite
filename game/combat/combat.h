@@ -87,6 +87,17 @@ struct CombatWorld {
     engine::ParticleSystem* particles = nullptr;
     std::function<int(std::string_view item)> countItem;   // ammo in the inventory
     std::function<bool(std::string_view item)> takeItem;   // uses one up (false: none)
+    // Damage dealt with the weapon in hand is multiplied by this (skill levels).
+    float damageScale = 1.0f;
+    // Aim assist's fallback when no creature is near: something else worth turning toward
+    // (a tree for an axe, a rock for a pickaxe), within `range` and `halfAngle` of `yaw`.
+    std::function<std::optional<engine::Vec3>(engine::Vec3 from, float yaw, float range, float halfAngle)> fallbackTarget;
+};
+
+// Damage the player dealt, by the weapon class that dealt it (skills train by it).
+struct DamageDealt {
+    WeaponClass weapon = WeaponClass::None;
+    float amount = 0.0f;
 };
 
 // What the rest of the game hears about.
@@ -120,6 +131,10 @@ public:
     // A creature's blow reaching the player: dodged (i-frames), parried, blocked or taken.
     void defend(const CreatureAttack& attack, PlayerController& player, const CombatWorld& world);
 
+    // Something other than a creature took the blow (a tree, a rock): the swing stops for
+    // `hitstop` seconds and the camera shakes by `shake`.
+    void impact(float hitstop, float shake);
+
     // Screenshots: start an attack of the held moveset (or the dodge) now, and freeze it at
     // normalized time t (t < 0: replay it over and over instead).
     void showAttack(int attack, bool dodge, float t);
@@ -145,6 +160,10 @@ public:
     const std::vector<HealthBar>& bars() const { return bars_; }
     const std::vector<Shockwave>& shockwaves() const { return shockwaves_; }
     std::uint64_t target() const { return target_; }
+    // Whether the current swing has hit a creature yet.
+    bool swingHitCreature() const { return !hitIds_.empty(); }
+    // The damage dealt this tick (melee, arrows and bolts), for skills.
+    const std::vector<DamageDealt>& dealt() const { return dealt_; }
 
 private:
     bool gate(const AttackDef& attack, bool dodge, PlayerController& player, const CombatWorld& world,
@@ -158,7 +177,8 @@ private:
     void strikeActive(const AttackDef& attack, PlayerController& player, const CombatWorld& world);
     // A blow landing on a creature: damage roll, hit, hit-stop, effects, numbers.
     void strike(const CreatureTarget& target, float damage, float knockback, float slow, engine::Vec3 from,
-                engine::Vec3 direction, std::uint32_t swing, bool melee, float hitstop, const CombatWorld& world);
+                engine::Vec3 direction, std::uint32_t swing, bool melee, float hitstop, WeaponClass weapon,
+                const CombatWorld& world);
     void tickProjectiles(float dt, const CombatWorld& world);
     void tickFeedback(float dt, const PlayerController& player, const CombatWorld& world);
     PlayerDrive drive(const CombatInput& in, const PlayerController& player, bool aiming) const;
@@ -195,6 +215,7 @@ private:
     std::vector<DamageNumber> numbers_;
     std::vector<HealthBar> bars_;
     std::vector<Shockwave> shockwaves_;
+    std::vector<DamageDealt> dealt_;
     std::uint32_t effects_ = 0;  // seeds effect bursts
 };
 
