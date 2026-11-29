@@ -151,6 +151,7 @@ void RpgApp::captureGame(SaveGame& out) const {
         if (left > 0) out.groundItems.push_back(fallingItem(in.item, left, p.position + Vec3{0.0f, 0.5f, 0.0f}));
     }
     out.forgingKnown = forging_.known();
+    out.guide = journal_.guide.state();
     out.kills = creatures_.killRecords();
     out.trade = trading_.state(clock_.totalHours());
 }
@@ -186,6 +187,7 @@ void RpgApp::restoreGame(const SaveGame& game) {
     playerSkills_.restore(game.skills);
     trading_.restore(game.trade);
     forging_.restore(game.forgingKnown);
+    restoreGuide(game.guide);
     if (game.player) {
         const SavedPlayer& p = *game.player;
         PlayerVitals vitals;

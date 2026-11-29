@@ -118,6 +118,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     loadRecipes();
     loadShops();
     loadForging();
+    loadGuide();
     buildShowcase();
     renderer_.setSeed(seed_);
     updateRenderLayers();
@@ -414,6 +415,7 @@ void RpgApp::tick(engine::AppContext& ctx) {
 
     player_.beginTick();
     prevFollow_ = follow_;
+    if (view_ == View::World && tickJournal(ctx)) return;  // the Guide or the character editor: the world pauses
     if (freezeAfterTicks_ > 0 && worldTicks_ >= freezeAfterTicks_ && view_ == View::World) {
         prevTime_ = time_;  // --freeze-after: the world holds still
         prevClockHours_ = clock_.totalHours();
@@ -599,6 +601,11 @@ void RpgApp::render(engine::AppContext& ctx, float alpha) {
                         charactersOk ? "ok" : "FAILED", dialogueOk ? "ok" : "FAILED", creaturesOk ? "ok" : "FAILED",
                         weaponsOk ? "ok" : "FAILED", skillsOk ? "ok" : "FAILED", resourcesOk ? "ok" : "FAILED",
                         recipesOk ? "ok" : "FAILED", shopsOk ? "ok" : "FAILED", forgingOk ? "ok" : "FAILED");
+        engine::logInfo("reload: guide %s", loadGuide() ? "ok" : "FAILED");
+    }
+    if (view_ == View::World && journal_.open()) {  // paused: the world as of its last tick
+        journal_.alpha = alpha;
+        alpha = 1.0f;
     }
 
     switch (view_) {
@@ -835,7 +842,9 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
         view.hint = preview->ok() ? std::string("LMB place   RMB turn") : std::string(placeBlockText(preview->block));
         view.hintColor = preview->ok() ? Pal::Cream : Pal::Pink;
     }
-    if (forgeScreen_.isOpen()) {
+    if (journal_.open()) {
+        drawJournal(ctx, batch, canvas);  // the Guide or the character editor, over the paused world
+    } else if (forgeScreen_.isOpen()) {
         const float density = ctx.window.pixelDensity();
         hud_.draw(batch, canvas, view);  // toasts from the bottom, under the window
         const ForgeWorld w = forgeWorld();
@@ -863,6 +872,7 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
     }
     if (!windowOpen() && !freeCamera_) villagerView_.drawBubbles(villagers_, alpha, batch, canvas, viewProj);
     ui_.render(width, height);
+    if (journal_.editor.isOpen()) renderEditorPreview(ctx);  // the figure on the editor's stage
 }
 
 // --- gameplay ---------------------------------------------------------------------------
@@ -1195,6 +1205,7 @@ void RpgApp::closeWindow() {
         forgeScreen_.close();
     }
     skillsScreen_.close();
+    closeJournal();
     trading_.close();
     if (screen_.mode() == InventoryScreen::Mode::Chest) chests_.setOpen(screen_.chestId(), false);
     std::vector<ItemStack> drops;
@@ -1401,6 +1412,11 @@ void RpgApp::shutdown(engine::AppContext& ctx) {
                         static_cast<int>(ambient_.flocks().size()), static_cast<int>(ambient_.chimneys().size()),
                         static_cast<int>(ambient_.lamps().size()), static_cast<int>(particles_.size()));
     }
+    if (journal_.watchTicks > 0) {
+        engine::logInfo("guide: %.4f ms per tick watching the game for its unlocks; %d of %d entries found",
+                        journal_.watchNs * 1e-6 / journal_.watchTicks, journal_.guide.progress(journal_.data.db()).unlocked,
+                        journal_.guide.progress(journal_.data.db()).total);
+    }
 }
 
 void RpgApp::renderShowcase(engine::AppContext& ctx, float alpha) {
@@ -1511,6 +1527,7 @@ WorkshopWorld RpgApp::workshopWorld() {
     w.colliders = colliders_;
     w.give = [this](std::string_view item, int count) { giveItems(item, count); };
     w.made = [this](const ItemStack& made, int leftover) {
+        noteGuide({GuideEventKind::Craft, made.item, std::string(stationId(screen_.station()))});
         if (made.count > leftover) hud_.itemToast(made.item, made.count - leftover, items_.db(), made.quality);
         if (leftover > 0) {
             spawnGroundItem(made.item, leftover, player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, {}, made.quality);
@@ -1579,6 +1596,7 @@ void RpgApp::applyGatherEvents(const GatherEvents& events) {
     for (const ItemStack& stack : events.picked) giveItems(stack.item, stack.count);
     for (const GatherXp& xp : events.xp) addSkillXp(xp.skill, xp.xp);
     for (const GatherMessage& m : events.messages) floating_.add(m.position, m.text, m.color);
+    for (const GatherDone& g : events.gathered) noteGuide({GuideEventKind::Gather, g.resource, g.skill});
     if (events.hitstop > 0.0f || events.shake > 0.0f) combat_.impact(events.hitstop, events.shake);
 }
 

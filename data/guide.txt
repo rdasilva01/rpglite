@@ -1,0 +1,552 @@
+# rpglite guide: the journal that fills in as the player does things (the Guide window:
+# the pause menu's Guide button, or J for now). Edit this file while the game runs and press
+# F5 to reload it (with the other data files). Unlocks are saved by entry id, so keep ids
+# stable.
+#
+# chapter <id> <name>
+#     Starts a chapter; the entries after it belong to it, in this order.
+#
+# entry <id>
+#     Starts an entry. Keys for it follow, one per line:
+#   title <text>            its name (also on the toast when it unlocks: "Guide: <title>")
+#   icon <item id>          the item drawn beside its title and on the toast (optional)
+#   start                   unlocked from the start
+#   unlock <event> [<subject>] [<value>] [x<count>]
+#                           what unlocks it; several lines: any of them. The subject is an
+#                           id (or "any", or left out: anything); the value is a level, a
+#                           quality or coins the event must reach; x<count>: this many such
+#                           events (items: this many obtained). The events:
+#       obtain <item|category|class>  an item came into the inventory (picked up, taken
+#                                  from a chest, crafted, bought...); categories: material,
+#                                  food, tool, weapon, misc; weapon classes: sword, axe,
+#                                  spear, dagger, hammer, bow, staff, pickaxe; the value is
+#                                  its quality
+#       hold <item|category|class> an item taken in hand
+#       gather <resource|skill>    a resource gathered (data/resources.txt: oak, rock,
+#                                  copper_deposit, berry_bush...; or its skill: woodcutting,
+#                                  mining, foraging)
+#       skill <skill|group> <level>  a skill reached a level (groups: gathering, combat,
+#                                  crafting)
+#       craft <item|station>       something crafted (stations: hand, workbench, campfire,
+#                                  furnace, anvil)
+#       forge <item|class> [<quality>]  a piece forged at the anvil (quality -1 Flawed ..
+#                                  4 Legendary)
+#       learn <technique|trick|book>  a forging technique known (data/forging.txt): a trick
+#                                  discovered or a book read
+#       place <station>            a crafting station set down
+#       finisher <name|class>      a combo finisher struck (cyclone_slash...; or the weapon
+#                                  class, unarmed for bare hands)
+#       dodge, guard               a dodge roll, a guard raised
+#       kill <species|animal|monster>  a creature killed (data/creatures.txt)
+#       enter <hut|village|town>   a settlement entered
+#       talk <role>                a villager talked to (villager, farmer, vendor, guard...)
+#       trade <buy|sell>           a trade made
+#       eat <food>                 a bite of food
+#       open <window>              a window opened: inventory, skills, chest, crafting,
+#                                  trade, forge
+#       coins <value>              the wallet holds this much
+#       night, dawn, rain          21:00 came, 6:00 came, rain began
+#       defeat                     knocked out
+#   text <paragraph>        how it works; one line per paragraph (the window wraps them)
+#   tip <text>              a tip, after the text
+#   hint <text>             shown while it's still locked ("???"): a nudge toward it
+#
+# What the game already shows when a game starts or loads (items held, skill levels,
+# techniques known...) unlocks quietly: no toast, but unread in the Guide.
+
+# --- getting around --------------------------------------------------------------------
+chapter getting_around Getting around
+
+entry moving
+  title Moving around
+  icon feather
+  start
+  text W, A, S and D walk where the camera looks; the mouse turns the camera and the wheel zooms in and out.
+  text Hold Shift to run. Caps Lock toggles always run: then W runs and Shift walks. Space jumps over logs and low rocks.
+  tip Esc lets the mouse go; a click in the game takes it back.
+
+entry rolling
+  title Rolling and sprinting
+  icon wooden_sword
+  unlock dodge
+  hint Press C or Left Alt while moving to learn more.
+  text C or Left Alt rolls where you are moving. While rolling nothing can hurt you, but a roll costs stamina.
+  text Keep the key held after the roll to sprint. Sprinting pays stamina too; when it runs out you are back to a run.
+  tip Out of stamina, the bar blinks: no rolls, attacks or sprints until it is back to a third.
+
+entry pack
+  title Your pack
+  icon log
+  unlock open inventory
+  hint Press Tab or I to learn more.
+  text Tab or I opens the inventory. The bottom row is the hotbar: 1 to 8 picks the item in your hand.
+  text Left click picks a stack up and puts it down, right click takes half or puts one down, and Shift-click moves a stack between the hotbar and the backpack.
+  tip Q drops one of what is in your hand, Ctrl+Q the whole stack.
+
+entry picking_up
+  title Picking things up
+  icon flower
+  unlock gather foraging
+  unlock obtain stone
+  unlock obtain flower
+  unlock obtain mushroom
+  hint Walk up to a stone or a flower and press E to learn more.
+  text E does what the prompt over a thing says: pick up sticks, stones, flowers and mushrooms, pick berries, open chests, talk.
+  text What you pick grows back after a while, somewhere you aren't looking.
+
+entry chests
+  title Chests
+  icon coin
+  unlock open chest
+  hint Open a chest with E to learn more.
+  text Chests stand beside huts and houses, and now and then deep in a forest a treasure chest waits on its own.
+  text Click a stack to take it, or Shift-click to move it straight into your pack. What a chest holds is decided the first time it is opened.
+  tip Coins never take a slot: they go straight into your wallet.
+
+entry night
+  title Night falls
+  icon moonstone
+  unlock night
+  hint Stay up until dark to learn more.
+  text A day lasts about twenty-four minutes. At night the moon lights the land, windows, lanterns and campfires glow, and fireflies come out near water and woods.
+  text Villagers go home to sleep at their bedtime, and most traders close up until morning. Guards and innkeepers stay up.
+
+entry rain
+  title Rain
+  unlock rain
+  hint Wait for a rainy day to learn more.
+  text Some days bring rain, never the first one. It greys the sky, draws the fog in close and rings the water.
+
+entry defeat
+  title Knocked out
+  icon apple
+  unlock defeat
+  hint Let's hope you never learn this one.
+  text At no health you fall. You wake up where the road comes into the last settlement you entered (or at a hut's door), with your health back.
+  text Nothing is lost: your pack, your coins and the world stay as they were.
+  tip Eat something when your health runs low: food in hand, then the right mouse button.
+
+entry saving
+  title Saving
+  start
+  text The game saves itself every few minutes and when you quit. F6 saves now; F9 goes back to the last save.
+
+# --- gathering -------------------------------------------------------------------------
+chapter gathering Gathering
+
+entry felling
+  title Felling trees
+  icon log
+  unlock gather woodcutting
+  hint Hit a tree with an axe to learn more.
+  text Swing an axe at a trunk. Each hit wears its bar down; leave it alone for a while and the work is lost.
+  text The tree topples away from you and drops its logs along the trunk. A stump stays, and in a few days the tree grows back.
+  tip A heavy chop (right button, hold to charge) bites deeper, and the axe's Splitting Chop fells trees faster still.
+  tip Pines and old oaks need more Woodcutting.
+
+entry tools
+  title Tools of the trade
+  icon stone_axe
+  unlock obtain tool
+  hint Craft a stone axe or a stone pickaxe to learn more.
+  text An axe fells trees, a pickaxe breaks rock and ore. The first ones are made of stone: two sticks and three stones each, by hand.
+  text A tool's tier says what it can work. Better tools also hit harder, and forged ones of a high quality gather faster.
+
+entry mining
+  title Mining
+  icon stone_pickaxe
+  unlock gather mining
+  hint Hit a rock with a pickaxe to learn more.
+  text Swing a pickaxe at rocks and boulders for stone and flint. They shatter and come back after some days.
+  text Ore glitters in deposits of veined rock with crystals on top, mostly up in the mountains, away from settlements.
+
+entry ore
+  title Veins of ore
+  icon copper_ore
+  unlock gather copper_deposit
+  unlock obtain copper_ore
+  hint Mine a copper deposit to learn more.
+  text Copper, iron, silver, gold and moonstone: each lies higher and farther from people than the one before, and moonstone only where it is cold.
+  text Each needs a pickaxe of its tier and some Mining: copper 1, iron 10, silver 20, gold 30, moonstone 40. A stone pickaxe breaks copper, a copper pickaxe iron, and so on up.
+  tip When a hit can't do it, the rock tells you why: "Needs a tier 3 pickaxe", "Needs Mining 12".
+
+entry foraging
+  title Foraging
+  icon berries
+  unlock gather foraging
+  hint Pick something that grows wild to learn more.
+  text Berry bushes, sticks, stones, flowers and mushrooms are picked by hand with E. They train Foraging and grow back.
+  tip Berries and mushrooms are food, and better cooked.
+
+entry regrowth
+  title Everything grows back
+  icon pine_cone
+  unlock gather x25
+  hint Gather 25 things to learn more.
+  text Felled trees, picked bushes and broken rocks come back after a few days, though never while you stand right next to them.
+  text The land keeps no grudges: the same grove can feed your fire for as long as you play.
+
+# --- crafting --------------------------------------------------------------------------
+chapter crafting Crafting
+
+entry hand_crafting
+  title Crafting by hand
+  icon plank
+  unlock craft hand
+  hint Open the inventory (Tab) and use its crafting panel to learn more.
+  text The inventory's crafting panel lists what you can make with your own hands: planks, handles, arrows, stone tools, a workbench and a campfire.
+  text Click a recipe, then Craft; Shift-click makes up to five. The wheel scrolls the list.
+  tip Greyed recipes need a higher skill; ingredients you are short of show in red.
+
+entry workbench
+  title The workbench
+  icon workbench
+  unlock place workbench
+  unlock craft workbench
+  hint Set a workbench down to learn more.
+  text With a station in hand a see-through copy shows where it would go: green where it fits, red where it doesn't. The left button sets it down, the right one turns it.
+  text E uses a station; hold E to pick one you placed back up. At the workbench: the furnace, the anvil, wooden weapons, bows and staffs.
+  tip Villages keep a workbench too.
+
+entry campfire
+  title Campfires and cooking
+  icon campfire
+  unlock place campfire
+  unlock craft campfire
+  hint Set a campfire down to learn more.
+  text Raw meat, apples, eggs, mushrooms and berries cook at a campfire into food worth much more: a hearty stew restores health, stamina and mana.
+  text A campfire burns on its own and lights the ground around it at night.
+
+entry furnace
+  title The furnace
+  icon copper_ingot
+  unlock craft furnace
+  unlock obtain copper_ingot
+  hint Smelt some ore to learn more.
+  text Two ore and a log make an ingot at a furnace; moonsteel also takes a silver ingot.
+  text Towns have a smithy corner: a furnace and an anvil side by side, free to use.
+
+entry tiers
+  title The tier ladder
+  icon iron_sword
+  unlock craft anvil
+  unlock forge
+  unlock obtain copper_sword
+  unlock obtain copper_axe
+  unlock obtain copper_pickaxe
+  hint Make a metal weapon or tool to learn more.
+  text Stone and wood come first, then copper, iron, silver, gold and moonsteel. Each tier hits harder and gathers faster.
+  text Ingots and handles make swords, axes, pickaxes, spears, daggers and hammers at the anvil; bows and staffs come from the workbench.
+  tip Smithing 1, 10, 20, 30 and 40 opens copper through moonsteel, as Mining does for their ores.
+
+entry crafting_skills
+  title Crafting skills
+  icon handle
+  unlock skill crafting 2
+  hint Keep crafting to learn more.
+  text Woodworking, Smithing and Cooking grow with every craft. Higher tiers ask for more, and a recipe you can't make yet shows the level it needs.
+
+# --- forging ---------------------------------------------------------------------------
+chapter forging Forging
+
+entry anvil
+  title At the anvil
+  icon anvil
+  unlock open forge
+  unlock forge
+  hint Pick Forge instead of Quick at an anvil to learn more.
+  text A weapon or tool made at the anvil can be Quick (a plain, Common piece) or Forged: the ingots go into the fire and you shape the bar yourself.
+  text Pick a technique, click where on the bar the blow should land, then click again when the swinging needle is in the green zone.
+  text Follow the steps on the right (draw out, bevel, point...) and Quench to finish.
+  tip Esc, or walking away, quenches the piece as it is.
+
+entry heat
+  title Working hot
+  icon iron_ingot
+  unlock forge
+  hint Finish a forged piece to learn more.
+  text The bar cools as you work it: near white, yellow, orange, red, then dull grey. Blows on cold metal may crack it.
+  text Reheat puts it back in the fire. With a furnace beside the anvil that is quick; without one it takes a while.
+
+entry quality
+  title Quality
+  icon silver_sword
+  unlock forge any 1
+  hint Forge a Fine piece to learn more.
+  text Flawed, Common, Fine, Superior, Masterwork and Legendary: better pieces hit harder, gather faster and sell for far more.
+  text The shape counts most, then following the steps, then your timing. Each crack costs a grade.
+
+entry tricks
+  title Secret techniques
+  icon book_folding
+  unlock learn trick
+  hint Some smiths say folding the bar while it is bright, before drawing it out, makes it stronger.
+  text Some techniques nobody teaches: you find them by doing them, and the anvil tells you when you have. Folding and Normalizing are two of them.
+  text Pieces worked with them reach Superior.
+
+entry books
+  title Smithing books
+  icon book_clay_temper
+  unlock learn book
+  unlock obtain book_clay_temper
+  unlock obtain book_planishing
+  hint Town smiths are said to sell rare books.
+  text The master smith of a town sells books now and then. With a book in hand, the right button reads it.
+  text Some techniques are only learned this way, and they lead to Masterwork and Legendary pieces.
+
+entry legendary
+  title A Legendary piece
+  icon moonsteel_sword
+  unlock forge any 4
+  hint Only the finest smiths learn this one.
+  text You have forged a Legendary piece: few hands ever will. Its frame glows gold in your pack.
+
+# --- combat and combos -----------------------------------------------------------------
+chapter combat Combat and combos
+
+entry fighting
+  title Fighting
+  icon wooden_sword
+  unlock hold weapon
+  hint Take a weapon in hand to learn more.
+  text The left button is a light attack, the right one a heavy attack. Heavies are slower; with an axe, a hammer, a pickaxe or bare hands they charge while held.
+  text Up to three attacks in a row make a chain: the second hit depends on the first. Your swing turns toward the nearest foe.
+  tip Hits train Melee, Archery or Magic, and each level adds a little damage.
+
+entry combos
+  title Combos and finishers
+  icon iron_sword
+  unlock finisher
+  hint Chain three attacks in the right mix to learn more.
+  text Some mixes of three inputs end in a finisher: a stronger, wider blow with a name. The pips above the hotbar show your chain: light ones small, heavy ones bigger.
+  text A third input that isn't a finisher starts a new chain.
+  tip Each weapon has its own finishers. Land one with each to fill in their pages.
+
+entry sword
+  title Sword finishers
+  icon copper_sword
+  unlock finisher sword
+  hint Land a finisher with a sword to learn more.
+  text Light, light, light: Piercing Thrust, a lunge through three foes.
+  text Light, light, heavy: Cyclone Slash, a full spin.
+  text Heavy, heavy, heavy: Skyfall, a leap and a plunge whose shockwave pops them up.
+  tip Light then heavy is a rising slash that throws a foe into the air.
+
+entry axe
+  title Axe finishers
+  icon copper_axe
+  unlock finisher axe
+  hint Land a finisher with an axe to learn more.
+  text Light, light, light: Reaping Spin. Light, light, heavy: Splitting Chop, a huge charged chop that also fells trees faster.
+  text Heavy, heavy, heavy: Executioner, a leap into a charged chop with a shockwave.
+  tip Heavy then light is a haft bash that makes them reel.
+
+entry spear
+  title Spear finishers
+  icon copper_spear
+  unlock finisher spear
+  hint Land a finisher with a spear to learn more.
+  text Light, light, light: Lance Drive, through four in a line. Light, heavy, heavy: Whirling Sweep, the spear spun all around.
+  text Heavy, heavy, heavy: Comet Leap, a leaping plunge.
+  tip A single heavy is a lunge that closes the distance.
+
+entry dagger
+  title Dagger finishers
+  icon copper_dagger
+  unlock finisher dagger
+  hint Land a finisher with a dagger to learn more.
+  text Light, light, light: Blade Flurry, a leaping spin. Light, light, heavy: Shadow Step, a backflip slash nothing can touch.
+  text Heavy, light, light: Viper Strike, a long dash through two.
+  tip Dagger heavies step back out of reach.
+
+entry hammer
+  title Hammer finishers
+  icon copper_hammer
+  unlock finisher hammer
+  hint Land a finisher with a hammer to learn more.
+  text Light, light, light: Whirlwind, two turns. Heavy, heavy, light: Home Run, a huge swing that sends them flying.
+  text Heavy, heavy, heavy: Earthshaker, a leap into the biggest smash of all.
+
+entry staff
+  title Staff finishers
+  icon copper_staff
+  unlock finisher staff
+  hint Land a finisher with a staff to learn more.
+  text Light casts homing bolts, heavy a frost nova that chills everything around you; both cost mana, which comes back slowly.
+  text Light, light, light: Arcane Volley, three bolts fanned out. Light, light, heavy: Frost Comet. Heavy, heavy, heavy: Glacial Burst.
+
+entry brawling
+  title Brawling
+  icon fang
+  unlock finisher unarmed
+  unlock finisher pickaxe
+  hint Land a finisher with bare hands to learn more.
+  text Bare hands: Rapid Fists (light, light, light), Rising Uppercut (light, light, heavy) and Spinning Kick (heavy, heavy, heavy).
+  text Pickaxes fight too: Rock Breaker, Deep Strike and Quake Strike.
+
+entry guarding
+  title Guards and parries
+  icon spear
+  unlock guard
+  hint Hold F with a sword in hand to learn more.
+  text Hold F to guard against blows from the front: a sword blocks the most, bare hands the least. Blocking costs stamina, and with none left the guard breaks.
+  text Raise it just before a blow lands and you parry: the attacker reels and can't strike for a moment.
+
+entry archery
+  title Bows
+  icon bow
+  unlock hold bow
+  hint Take a bow in hand to learn more.
+  text Hold the left button to draw and let go to shoot: a full draw flies faster and hits harder. The right button aims over your shoulder.
+  text Each shot takes an arrow. Arrows are made by hand from a stick, flint and a feather.
+
+# --- creatures -------------------------------------------------------------------------
+chapter creatures Creatures
+
+entry wildlife
+  title Wildlife
+  icon wool
+  unlock kill animal
+  unlock obtain wool
+  unlock obtain raw_meat
+  hint Hunt an animal to learn more.
+  text Sheep and rabbits graze the meadows, ducks the shores, deer, foxes and boars the forests, goats the mountains; chickens and cows keep near farms.
+  text Most flee when you come close. Walk slowly and they notice you later; run and they notice you sooner.
+  tip Animals drop meat, wool, hides, feathers and antlers.
+
+entry boars
+  title Boars
+  icon hide
+  unlock kill boar
+  hint Boars don't run from a fight. Win one to learn more.
+  text A boar minds its own business until hit. Then it charges, and its herd with it; badly hurt, it runs.
+
+entry wolves
+  title Wolves
+  icon fang
+  unlock kill wolf
+  hint Packs roam cold, remote forests. Beware them.
+  text Wolves hunt in packs: one attacks while the others circle, taking turns. Watch for the crouch before a lunge, and roll.
+  text They give up the chase far from home or near a settlement.
+
+entry slimes
+  title Slimes
+  icon slime_gel
+  unlock kill slime
+  hint Monsters roam far from settlements. Find one to learn more.
+  text Slimes bounce at you in five colors and splat when beaten. They drop slime gel, which goes into staffs, and a few coins.
+
+entry shroomlings
+  title Shroomlings
+  icon mushroom
+  unlock kill shroomling
+  hint Some mushrooms walk. Beat one to learn more.
+  text Shroomlings shuffle through the wilds far from people. Leave them be and they leave you be; hit one and it fights back.
+
+entry slayer
+  title Monster slayer
+  icon bone
+  unlock kill monster x10
+  hint Defeat ten monsters to learn more.
+  text Ten monsters down. The wilds are a little safer, and your weapon skill a little higher.
+
+# --- settlements and trading -----------------------------------------------------------
+chapter settlements Towns and trading
+
+entry huts
+  title Lone huts
+  icon log
+  unlock enter hut
+  hint Find a hut at a forest's edge to learn more.
+  text Woodcutters and hermits live alone at the edges of forests. A hut's owner may trade, and a chest often stands beside it.
+
+entry villages
+  title Villages
+  icon workbench
+  unlock enter village
+  hint Find a village to learn more.
+  text Villages gather a few houses around a green, with farms, a workbench and often a campfire you may use.
+  text If you are knocked out, you wake up at the last settlement you entered.
+
+entry towns
+  title Towns
+  icon anvil
+  unlock enter town
+  hint Find a walled town to learn more.
+  text Towns have a paved plaza, market stalls, shops, a tavern, guards, and a smithy corner with a furnace and an anvil.
+  tip The town's smith is a master smith, with rare books now and then.
+
+entry villagers
+  title Villagers
+  icon apple
+  unlock talk
+  hint Talk to someone with E to learn more.
+  text Everyone has a name, a role and a home. Talk to them with E. At night they go home to sleep, and when danger comes near they hurry indoors.
+  tip Fighting next to them sends them running; guards stay out.
+
+entry trading
+  title Trading
+  icon coin
+  unlock trade
+  unlock open trade
+  hint Talk to a vendor at a market stall to learn more.
+  text E on a trader opens their counter. Click their stock to buy one (Shift: five); click your own items to sell them (Shift: the stack).
+  text Each shop buys some things and not others: greyed items they won't take. Cheap things sell in lots, and quality raises every price.
+  tip Traders restock every morning, and their purse for buying refills too.
+
+entry savings
+  title Savings
+  icon coin
+  unlock coins 100
+  hint Save up 100 coins to learn more.
+  text Coins come from chests, from slimes and shroomlings, and from selling what you make. Crafted things are always worth more than what went into them.
+
+# --- food and rest ---------------------------------------------------------------------
+chapter food Food
+
+entry eating
+  title Eating
+  icon apple
+  unlock eat
+  hint Hold some food and press the right mouse button to learn more.
+  text With food in hand, the right button eats it: health, and for some dishes stamina and mana, come back with the bite.
+  text You walk slowly while eating, and a hit or a roll stops you before the bite (the food is kept).
+
+entry cooking
+  title Cooking
+  icon cooked_meat
+  unlock eat cooked_meat
+  unlock eat baked_apple
+  unlock eat mushroom_skewer
+  unlock eat fried_egg
+  unlock eat berry_tart
+  unlock eat hearty_stew
+  unlock obtain cooked_meat
+  hint Eat something cooked at a campfire to learn more.
+  text Raw food restores a little; cooked food a lot. Cooked meat brings back 30 health, a berry tart 40 and a hearty stew 70, with stamina and mana besides.
+
+# --- skills ----------------------------------------------------------------------------
+chapter skills Skills
+
+entry skills
+  title Skills
+  icon log
+  unlock open skills
+  unlock skill any 2
+  hint Press K to learn more.
+  text K opens the Skills window. You get better at what you do: gathering trains Woodcutting, Mining and Foraging; fighting Melee, Archery and Magic; crafting Woodworking, Smithing and Cooking.
+  text Each level adds a little: more damage with a skill's weapons, more power behind each swing at a tree or a rock.
+
+entry journeyman
+  title Journeyman
+  icon copper_ingot
+  unlock skill any 10
+  hint Reach level 10 in a skill to learn more.
+  text Level 10 in a skill: iron ores and iron tools come within reach.
+
+entry expert
+  title Expert
+  icon gold_ingot
+  unlock skill any 25
+  hint Reach level 25 in a skill to learn more.
+  text Level 25: gold is next. The best things take the most patience.

@@ -172,6 +172,15 @@ target_link_libraries(game PUBLIC engine)
 target_compile_definitions(game PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
 rpglite_target_defaults(game)
 
+# The Guide (a journal of unlocks and hints) and the character editor.
+target_sources(game PRIVATE
+  game/guide/character_edit.cpp
+  game/guide/character_editor.cpp
+  game/guide/guide.cpp
+  game/guide/guide_screen.cpp
+  game/guide/journal.cpp
+)
+
 add_executable(rpglite game/main.cpp)
 target_link_libraries(rpglite PRIVATE game)
 rpglite_target_defaults(rpglite)
@@ -234,4 +243,6 @@ if(RPGLITE_BUILD_TESTS)
   target_compile_definitions(rpglite_tests PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
   rpglite_target_defaults(rpglite_tests)
   add_test(NAME rpglite_tests COMMAND rpglite_tests)
+  # The Guide and the character editor.
+  target_sources(rpglite_tests PRIVATE tests/guide/guide_test.cpp)
 endif()

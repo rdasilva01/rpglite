@@ -33,7 +33,7 @@ enum class View {
 // A UI state to start in (--ui), mostly for screenshots. Released: the mouse starts
 // released, which shows the controls. Crafting: a station's crafting window (or the hand
 // crafting of the inventory window).
-enum class StartWindow { None, Inventory, Chest, Skills, Crafting, Released };
+enum class StartWindow { None, Inventory, Chest, Skills, Crafting, Released, Guide, Character };
 
 struct RpgOptions {
     bool linearLighting = true;
@@ -45,6 +45,12 @@ struct RpgOptions {
     bool chestTake = false;  // --ui chest:take: the starter chest's first stack taken out, the chest closed again
     std::string craftingStation;  // --ui crafting:<station> (empty: hand crafting)
     std::string craftingRecipe;   // --ui crafting:<station>:<recipe>: that recipe selected
+    // The Guide and the character editor: --ui guide[:<entry>] (that entry selected), --ui
+    // character[:cycle|:<race>] (cycle: the race steps on every 1.6 s; a race: that race
+    // shown). --guide-unlock <entry>,...|all: those entries unlocked (unread) at start.
+    std::string guideEntry;
+    std::string characterUi;
+    std::string guideUnlock;
     std::string spawnNear;  // --spawn-near <item>: start facing the nearest pickable prop (or berry bush) giving this item
     bool dropAll = false;   // --drop-all: one of every item lying on the ground in front of the player
     bool giveAll = false;   // --give-all: a stack of every item in the inventory

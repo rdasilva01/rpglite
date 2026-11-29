@@ -418,6 +418,7 @@ void Gathering::gather(const PropInstance& prop, const ResourceDef& def, Vec3 fr
         w.world->removeProp(prop.id);
     }
     if (def.xp > 0.0f) out.xp.push_back({def.skill, def.xp});
+    out.gathered.push_back({def.id, def.skill});
 
     const Vec3 center = prop.position + kUp * (0.5f * def.top * prop.scale);
     switch (def.fall) {
@@ -571,6 +572,7 @@ Gathering::Pick Gathering::pick(std::uint64_t id, const GatherWorld& w,
         w.world->removeProp(id);
     }
     if (def->xp > 0.0f) out.xp.push_back({def->skill, def->xp});
+    out.gathered.push_back({def->id, def->skill});
     out.picked.insert(out.picked.end(), give.begin(), give.end());
     if (w.particles && def->leaves != PropKind::Count) {  // a rustle where it was picked
         engine::Particle leaf = chip(prop.position + kUp * (0.6f * def->top * prop.scale), Pal::Moss, 0.06f, 0.6f,

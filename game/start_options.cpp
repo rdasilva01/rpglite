@@ -41,6 +41,7 @@ constexpr std::string_view kTestOptions[] = {
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
     "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift", "--hurt",
+    "--guide-unlock",
 };
 
 }  // namespace
@@ -156,9 +157,16 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
                     options.craftingStation = std::string(rest.substr(0, colon));
                     if (colon != std::string_view::npos) options.craftingRecipe = std::string(rest.substr(colon + 1));
                 }
+            } else if (window == "guide" || window.starts_with("guide:")) {
+                options.window = StartWindow::Guide;
+                if (window.size() > 6) options.guideEntry = std::string(window.substr(6));
+            } else if (window == "character" || window.starts_with("character:")) {
+                options.window = StartWindow::Character;
+                if (window.size() > 10) options.characterUi = std::string(window.substr(10));
             } else {
                 engine::logError("unknown --ui state '%s' (inventory, chest, chest:take, skills, "
-                                 "crafting[:<station>[:<recipe>]], released)",
+                                 "crafting[:<station>[:<recipe>]], released, guide[:<entry>], "
+                                 "character[:cycle|:<race>])",
                                  argv[i]);
                 return false;
             }
@@ -287,6 +295,8 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.autosaveSeconds = std::max(0.0f, std::strtof(argv[++i], nullptr));  // seconds between autosaves, 0: off
         } else if (std::strcmp(arg, "--reload-after") == 0 && hasValue) {
             options.reloadAfter = std::strtof(argv[++i], nullptr);  // simulated seconds, then F9 (reload the save) once
+        } else if (std::strcmp(arg, "--guide-unlock") == 0 && hasValue) {
+            options.guideUnlock = argv[++i];  // Guide entries unlocked at start (all: every one)
         } else if (std::strcmp(arg, "--foreground") == 0) {
             foreground = true;  // a scripted run that still takes the focus and the real mouse
         } else {
@@ -671,6 +681,10 @@ void RpgApp::applyStartOptions(engine::AppContext& ctx) {
         openInventory(ctx);
     } else if (options_.window == StartWindow::Skills) {
         openSkills(ctx);
+    } else if (options_.window == StartWindow::Guide) {
+        openGuide(options_.guideEntry);
+    } else if (options_.window == StartWindow::Character) {
+        openCharacterEditor();
     } else if (options_.window == StartWindow::Chest) {
         const std::uint64_t id = chestId("starter", 0, 0, 0);
         openChest(ctx, id);
