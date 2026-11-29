@@ -2,6 +2,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
 
 union SDL_Event;
 
@@ -19,7 +22,8 @@ enum class Key : std::uint16_t {
     LCtrl = 224, LShift = 225, LAlt = 226, RCtrl = 228, RShift = 229, RAlt = 230,
 };
 
-enum class MouseButton : std::uint8_t { Left = 1, Middle = 2, Right = 3 };
+// X1 and X2 are the side buttons (back and forward).
+enum class MouseButton : std::uint8_t { Left = 1, Middle = 2, Right = 3, X1 = 4, X2 = 5 };
 
 // Keyboard and mouse state.
 //
@@ -57,6 +61,20 @@ public:
 
     bool quitRequested() const { return quit_; }
 
+    // The first key / mouse button pressed since the last tick, if any (key capture for
+    // rebinding controls).
+    std::optional<Key> firstPressedKey() const;
+    std::optional<MouseButton> firstPressedButton() const;
+    // Text typed since the last tick (UTF-8), while the window takes text input
+    // (Window::startTextInput).
+    const std::string& text() const { return text_; }
+    // True for the tick in which the window lost the keyboard focus.
+    bool focusLost() const { return focusLost_; }
+    // Feeds a key or button change as if its event had arrived (scripted input, tests).
+    void setKey(Key key, bool down);
+    void setButton(MouseButton button, bool down);
+    void addText(std::string_view text) { text_ += text; }
+
 private:
     static constexpr int kKeyCount = 512;
     static constexpr int kButtonCount = 8;
@@ -68,6 +86,8 @@ private:
     float mouseDx_ = 0.0f;
     float mouseDy_ = 0.0f;
     float wheel_ = 0.0f;
+    std::string text_;
+    bool focusLost_ = false;
     bool quit_ = false;
 };
 

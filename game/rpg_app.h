@@ -37,6 +37,8 @@
 #include "game/items/items.h"
 #include "game/lighting.h"
 #include "game/materials.h"
+#include "game/menu/menu.h"
+#include "game/menu/settings.h"
 #include "game/npc/dialogue.h"
 #include "game/npc/villager_view.h"
 #include "game/npc/villagers.h"
@@ -160,6 +162,20 @@ public:
     // free, camera and player stop.
     bool windowOpen() const { return screen_.isOpen() || skillsScreen_.isOpen() || forgeScreen_.isOpen(); }
 
+    // --- the pause menu, options, controls and save slots (game/menu/) ------------------
+    // The pause menu's Guide and Character buttons (game/menu/menu_hooks.cpp: stubs that say
+    // "coming soon" until those screens exist; the pause menu stays open around them).
+    void openGuide();
+    void openCharacterEditor();
+    // The pause menu (Esc): the World view's simulation stops while it's open.
+    void openMenu(GameMenu::Page page = GameMenu::Page::Pause);
+    void closeMenu();
+    bool menuOpen() const { return menu_.isOpen(); }
+    // The player's settings (Options) and the controls: gameplay asks bindings() whether an
+    // action is down or pressed, never a key itself.
+    const GameSettings& settings() const { return settings_; }
+    const Bindings& bindings() const { return settings_.bindings; }
+
 private:
     bool loadShaders();
     bool loadMaterials();
@@ -237,16 +253,37 @@ private:
     void syncCursor(engine::AppContext& ctx);
     InventoryScreen::Context screenContext(engine::AppContext& ctx);
 
-    // Saving and loading (game/save/game_state.cpp): the game to and from a SaveGame, the
-    // save file, F6 / F9, autosaves and saving on quit.
-    bool startSaves();  // init: where saves go, then this world's save loaded (true) or a new game
+    // Saving and loading: the game to and from a SaveGame (game/save/game_state.cpp), and the
+    // save slots (game/menu/menu_saves.cpp): quick save and load, autosaves, saving on quit.
+    bool startSaves();  // init: where saves go, then the save to continue loaded (true) or a new game
     void applyOptionsOverSave(bool moved);  // --time, --camera and the look options over a loaded save
     void captureGame(SaveGame& out) const;
     void restoreGame(const SaveGame& game);
-    void saveGame();    // a snapshot now, written in the background ("Saved" when it's done)
-    void reloadGame();  // F9: back to the last save
+    // A snapshot now into a slot (with a thumbnail and a name: where the player is if empty),
+    // written in the background ("Saved" when it's done).
+    void saveGame(engine::AppContext& ctx, SlotRef slot, std::string name = {});
+    void reloadGame();  // quick load: the quicksave (else this world's newest save)
     void tickSaves(engine::AppContext& ctx);
-    void saveOnExit(const engine::AppContext& ctx);
+    void saveOnExit(engine::AppContext& ctx);
+    bool loadSlot(SlotRef slot, bool atStart = false);  // whatever its world (switchWorld)
+    void newGame(std::uint32_t seed);
+    void switchWorld(std::uint32_t seed);  // everything that depends on the seed, emptied for another world
+    void pollSaves();
+    void refreshSlots();
+    std::string autoSaveName() const;
+    engine::Image takeThumbnail(engine::AppContext& ctx);  // renders the world (no UI) and reads it back
+
+    // The pause menu, settings and controls (game/menu/menu_app.cpp).
+    void loadSettings(engine::AppContext& ctx);
+    void saveSettings();
+    void applySettings(engine::AppContext& ctx, const GameSettings& before, bool atStart);
+    void tickMenu(engine::AppContext& ctx);
+    void renderMenu(engine::AppContext& ctx);
+    void captureBackdrop(engine::AppContext& ctx);
+    void showMenuPage(GameMenu::Page page);
+    void applyMenuOptions(engine::AppContext& ctx);  // --ui pause|options[:<tab>]|save|load
+    void tickInputScript(engine::AppContext& ctx);   // --keys
+    void tickFocus(engine::AppContext& ctx);         // the window lost the focus: pause (Options)
 
     // Start options (game/start_options.cpp): the setup the command line asks for, and the
     // drivers that keep acting while the game runs.
@@ -425,11 +462,27 @@ private:
     RpgOptions options_;
     StartTimers timers_;
 
-    // Saving (game/save).
-    GameSaves saves_;
+    // Saving (game/save, game/menu/save_slots.h).
+    SlotStore slots_;
     bool newGame_ = true;     // no save was loaded: the starter chest and kit come
     int autosaveTicks_ = 0;   // World-view ticks since the last save
     double captureMs_ = 0.0;  // the last save's snapshot, on the main thread
+
+    // The pause menu, settings, controls and save slots (game/menu/).
+    GameMenu menu_;
+    GameSettings settings_;
+    std::string settingsPath_;           // settings.txt ("": not saved, a test run without --save-dir)
+    std::vector<std::string> controlsHelp_;  // the released-mouse screen's lines, from the bindings
+    std::optional<SlotRef> currentSlot_;  // the manual slot last loaded or saved (the Save screen starts there)
+    double playSeconds_ = 0.0;            // World-view play, kept in saves
+    float lastAlpha_ = 1.0f;              // the last frame's render blend (the menu freezes it)
+    bool hideWorldUi_ = false;            // renderWorld without the UI (thumbnails, the menu's backdrop)
+    struct InputScript {
+        std::size_t step = 0;
+        float wait = 0.5f;
+        int heldKey = -1;      // a key pressed last tick: released now
+        bool clickHeld = false;
+    } script_;
 };
 
 }  // namespace rpg

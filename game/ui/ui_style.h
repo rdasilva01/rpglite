@@ -39,6 +39,11 @@ struct CursorImage {
 };
 CursorImage cursorImage(int scale);
 
+// The UI scale chosen in Options (0: the largest whole scale that fits, the default). A
+// chosen scale never goes above the one that fits.
+void setScaleSetting(int scale);
+int scaleSetting();
+
 // The screen in UI pixels.
 struct Canvas {
     int scale = 1;

@@ -38,8 +38,21 @@ engine::Rgba8 rgba(Pal entry, float alpha) {
     return c;
 }
 
+namespace {
+int gScaleSetting = 0;
+}  // namespace
+
+void setScaleSetting(int scale) {
+    gScaleSetting = std::max(0, scale);
+}
+
+int scaleSetting() {
+    return gScaleSetting;
+}
+
 Canvas Canvas::forWindow(int pixelWidth, int pixelHeight) {
-    return {engine::uiScaleToFit(pixelWidth, pixelHeight, kDesignWidth, kDesignHeight), pixelWidth, pixelHeight};
+    const int fit = engine::uiScaleToFit(pixelWidth, pixelHeight, kDesignWidth, kDesignHeight);
+    return {gScaleSetting > 0 ? std::min(gScaleSetting, fit) : fit, pixelWidth, pixelHeight};
 }
 
 void drawPanel(engine::UiBatch& batch, const Canvas& canvas, engine::UiRect r, Pal fill) {

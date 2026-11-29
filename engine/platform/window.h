@@ -41,6 +41,14 @@ public:
     bool background() const { return background_; }
     // A background window's last warp, once (engine::run hands it to Input).
     bool takeVirtualWarp(float& x, float& y);
+    // Fullscreen (borderless, at the desktop's resolution) or back to the window.
+    void setFullscreen(bool fullscreen);
+    bool fullscreen() const;
+    // Waits for the display's refresh between frames (true) or not.
+    void setVsync(bool vsync);
+    // Typed text (Input::text) is reported while text input is on: a text field has focus.
+    void startTextInput();
+    void stopTextInput();
     // Replaces the system mouse cursor with an image: `rgba` holds width x height pixels, 4
     // bytes each (row 0 at the top), the hot spot at (hotX, hotY). Returns false (and keeps
     // the current cursor) if the system refuses it.

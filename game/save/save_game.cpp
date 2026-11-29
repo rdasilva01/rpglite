@@ -62,10 +62,16 @@ engine::Vec3 readVec3(SaveLine& l) {
 
 void writeGame(const SaveGame& g, SaveWriter& w) {
     w.line("seed").u(g.seed);
+    if (g.info.savedAt != 0) w.line("saved").i(g.info.savedAt);
+    if (g.info.playSeconds > 0.0) w.line("played").d(g.info.playSeconds);
+    if (!g.info.name.empty()) w.line("name").rest(g.info.name);
 }
 
 bool readGame(SaveLine& l, SaveGame& g) {
     if (l.key() == "seed") g.seed = l.u32();
+    if (l.key() == "saved") g.info.savedAt = l.i();
+    if (l.key() == "played") g.info.playSeconds = l.d();
+    if (l.key() == "name") g.info.name = std::string(l.rest());
     return true;
 }
 
@@ -500,6 +506,28 @@ bool parseSave(std::string_view text, SaveGame& out, std::string& error) {
             if (!def->read(line, game) || !line.ok()) {
                 error = "line " + std::to_string(number) + ": bad '" + std::string(line.key()) + "' in [" +
                         std::string(section.name) + "]";
+                return false;
+            }
+        }
+    }
+    out = std::move(game);
+    return true;
+}
+
+bool parseSaveHeader(std::string_view text, SaveGame& out, std::string& error) {
+    SaveText file;
+    if (!splitSave(text, kSaveVersion, file, error)) return false;
+    SaveGame game;
+    game.version = file.version;
+    for (const std::string_view name : {"game", "clock", "player"}) {
+        const SaveSection* section = file.find(name);
+        const auto def = std::find_if(kSections.begin(), kSections.end(), [&](const SaveSectionDef& d) { return d.name == name; });
+        if (!section || def == kSections.end()) continue;
+        for (const auto& [number, content] : section->lines) {
+            SaveLine line(number, content);
+            if (!def->read(line, game) || !line.ok()) {
+                error = "line " + std::to_string(number) + ": bad '" + std::string(line.key()) + "' in [" +
+                        std::string(name) + "]";
                 return false;
             }
         }

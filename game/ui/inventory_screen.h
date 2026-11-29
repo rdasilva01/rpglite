@@ -109,6 +109,7 @@ public:
         std::string_view traderLine{};
         // What items are worth, for the tooltip's details (held Shift; null: not shown).
         const ItemValues* values = nullptr;
+        bool shiftHint = true;  // tooltips end with "Hold Shift: details" (Options)
     };
     // Mouse clicks and the wheel, once per tick. Stacks dropped outside the windows are
     // appended to `drops`; a click on Craft fills `craft`, one on a trade slot `trade`.

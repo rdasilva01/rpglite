@@ -590,7 +590,7 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
     if (!details.empty()) {
         if (ctx.shift) {
             extras.insert(extras.begin(), details.begin(), details.end());
-        } else {
+        } else if (ctx.shiftHint) {
             extras.insert(extras.begin(), {"Hold Shift: details", Pal::Slate});
         }
     }

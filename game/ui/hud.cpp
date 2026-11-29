@@ -259,7 +259,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         const int lift = finisherLabel ? 24 : (comboShown ? 10 : 0);
 
         // The item in hand, named for a moment after it changes.
-        if (!handItem_.empty() && handAge_ < kHandNameSeconds) {
+        if (!handItem_.empty() && handAge_ < kHandNameSeconds && view.showItemName) {
             const std::string name = view.items.db().displayName(handItem_, handQuality_);
             const float w = batch.textWidth(name, s);
             const float alpha = fadeFor(handAge_, kHandNameSeconds);
@@ -295,7 +295,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
     // glance without covering what it's about: a slim Cream tag whose left end is the key,
     // and under it the hold action with how long E has been held, when there is one.
     std::vector<Label> small;  // drawn at the compact scale
-    const ui::Canvas pc = canvas.compact();
+    const ui::Canvas pc = view.largePrompt ? canvas : canvas.compact();
     if (view.showPrompt && view.target) {
         const Interactable& t = *view.target;
         const int ps = pc.scale;
@@ -349,7 +349,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
     }
 
     // --- toasts, bottom right, newest at the bottom --------------------------------------
-    {
+    if (view.showToasts) {
         float y = (view.toastBottom > 0.0f ? view.toastBottom : static_cast<float>(canvas.pixelHeight) - u * ui::kMargin) -
                   u * 20;
         for (auto it = toasts_.rbegin(); it != toasts_.rend(); ++it) {
@@ -372,7 +372,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
 
     // --- cursor released: how to get back in, and the controls ------------------------
     if (view.cursorReleased) {
-        const char* lines[] = {
+        const char* builtIn[] = {
             "Click to play",
             "",
             "WASD walk   Shift run   Space jump",
@@ -386,18 +386,20 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             "F1 views   F2 lighting   F3 free camera",
             "F5 reload data   F6 save   F9 load save   F10 quit",
         };
+        std::vector<std::string> lines = view.controls ? *view.controls : std::vector<std::string>{};
+        if (lines.empty()) lines.assign(std::begin(builtIn), std::end(builtIn));
         float w = 0.0f;
-        for (const char* line : lines) w = std::max(w, batch.textWidth(line, s));
+        for (const std::string& line : lines) w = std::max(w, batch.textWidth(line, s));
         const float lineH = u * static_cast<float>(font.lineHeight);
         const float h = lineH * static_cast<float>(std::size(lines)) + u * 10;
         const float x = std::round((static_cast<float>(canvas.pixelWidth) - w - u * 16) / (2.0f * u)) * u;
         const float y = u * 24;
         ui::drawPanel(batch, canvas, {x, y, w + u * 16, h});
         float ly = y + u * 6;
-        for (const char* line : lines) {
+        for (const std::string& line : lines) {
             const float lw = batch.textWidth(line, s);
             labels.push_back({std::round((x + u * 8 + 0.5f * (w - lw)) / u) * u, ly, line,
-                              rgba(line == lines[0] ? Pal::Black : Pal::Umber), false});
+                              rgba(&line == &lines[0] ? Pal::Black : Pal::Umber), false});
             ly += lineH;
         }
     }

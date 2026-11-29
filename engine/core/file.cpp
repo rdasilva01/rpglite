@@ -1,6 +1,7 @@
 #include "engine/core/file.h"
 
 #include <filesystem>
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -102,6 +103,30 @@ std::string moveAside(const std::string& path, std::string_view suffix) {
         return ec ? std::string() : aside;
     }
     return {};
+}
+
+std::vector<std::string> listFiles(const std::string& dir) {
+    std::vector<std::string> names;
+    std::error_code ec;
+    for (fs::directory_iterator it(utf8Path(dir), ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const std::u8string name = it->path().filename().u8string();
+        names.emplace_back(name.begin(), name.end());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+bool renameFile(const std::string& from, const std::string& to) {
+    std::error_code ec;
+    fs::rename(utf8Path(from), utf8Path(to), ec);
+    return !ec;
+}
+
+bool removeFile(const std::string& path) {
+    std::error_code ec;
+    fs::remove(utf8Path(path), ec);
+    return !ec;
 }
 
 }  // namespace engine

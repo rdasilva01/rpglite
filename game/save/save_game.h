@@ -60,9 +60,17 @@ struct SavedChest {
     bool filled = false;
 };
 
+// About the save itself, for the Save and Load screens ([game] keys name, saved, played).
+struct SaveInfo {
+    std::string name;          // the player's name for it, or where it was made ("Brindlemoor")
+    std::int64_t savedAt = 0;  // when, in seconds since 1970 (0: unknown, an older save)
+    double playSeconds = 0.0;  // how long the game had been played
+};
+
 struct SaveGame {
     int version = kSaveVersion;  // of the file it was read from (readers may branch on it)
     std::uint32_t seed = 0;
+    SaveInfo info;
     std::optional<double> clock;        // TimeOfDay::totalHours (the weather follows from it)
     std::optional<SavedPlayer> player;  // missing: a new game's player
     PlayerInventory inventory;          // all 32 slots and the hand slot
@@ -97,5 +105,8 @@ std::string formatSave(const SaveGame& game);
 // from a newer version; `out` is then untouched. Unknown sections and keys are skipped,
 // unknown item ids kept.
 bool parseSave(std::string_view text, SaveGame& out, std::string& error);
+// Only what a list of saves shows ([game] with the info, [clock], [player]): fast even for a
+// big save. False as parseSave.
+bool parseSaveHeader(std::string_view text, SaveGame& out, std::string& error);
 
 }  // namespace rpg

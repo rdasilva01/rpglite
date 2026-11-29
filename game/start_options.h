@@ -33,7 +33,7 @@ enum class View {
 // A UI state to start in (--ui), mostly for screenshots. Released: the mouse starts
 // released, which shows the controls. Crafting: a station's crafting window (or the hand
 // crafting of the inventory window).
-enum class StartWindow { None, Inventory, Chest, Skills, Crafting, Released };
+enum class StartWindow { None, Inventory, Chest, Skills, Crafting, Released, Pause, Options, SaveSlots, LoadSlots };
 
 struct RpgOptions {
     bool linearLighting = true;
@@ -155,6 +155,17 @@ struct RpgOptions {
     float reloadAfter = 0.0f;
     bool noHud = false;  // --no-hud: draw the World view without any UI (clean recordings)
     bool holdShift = false;  // --shift: windows act as if Shift were held (tooltip details, for screenshots)
+    // The pause menu (game/menu/). --ui pause|options[:<tab>]|save|load opens it at start
+    // (optionsTab: controls, gameplay, video, interface). --keys <step>,...: key presses, a
+    // step every --keys-step seconds (videos; RpgApp::tickInputScript). Which options the
+    // command line set, so the settings don't override them: --seed (also: a start continues
+    // that world's newest save), --autosave, --no-vsync.
+    std::string optionsTab;
+    std::string keys;
+    float keysStep = 0.4f;
+    bool seedSet = false;
+    bool autosaveSet = false;
+    bool noVsync = false;
     // A run for screenshots and checks (--quit-after, --screenshot, --freeze-after, or any
     // option that sets up a scene or drives the player): it neither loads nor writes the
     // user's real save; only --save-dir's.

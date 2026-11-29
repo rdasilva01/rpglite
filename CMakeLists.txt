@@ -172,6 +172,21 @@ target_link_libraries(game PUBLIC engine)
 target_compile_definitions(game PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
 rpglite_target_defaults(game)
 
+# The pause menu, options, rebindable controls and save slots (game/menu/).
+target_sources(engine PRIVATE engine/gfx/image.cpp)
+target_sources(game PRIVATE
+  game/menu/bindings.cpp
+  game/menu/menu_app.cpp
+  game/menu/menu_hooks.cpp
+  game/menu/menu_saves.cpp
+  game/menu/menu_style.cpp
+  game/menu/options_screen.cpp
+  game/menu/pause_menu.cpp
+  game/menu/save_screen.cpp
+  game/menu/save_slots.cpp
+  game/menu/settings.cpp
+)
+
 add_executable(rpglite game/main.cpp)
 target_link_libraries(rpglite PRIVATE game)
 rpglite_target_defaults(rpglite)
@@ -234,4 +249,9 @@ if(RPGLITE_BUILD_TESTS)
   target_compile_definitions(rpglite_tests PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
   rpglite_target_defaults(rpglite_tests)
   add_test(NAME rpglite_tests COMMAND rpglite_tests)
+  # The pause menu, options, controls and save slots.
+  target_sources(rpglite_tests PRIVATE
+    tests/menu/bindings_test.cpp
+    tests/menu/menu_test.cpp
+  )
 endif()

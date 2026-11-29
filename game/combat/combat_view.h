@@ -36,6 +36,11 @@ public:
     void appendEffects(engine::FxBatch& batch, const PlayerCombat& combat, const PlayerController& player,
                        const ItemDef* hand, float alpha, engine::Vec3 cameraRight, engine::Vec3 cameraUp,
                        engine::Vec3 eye);
+    // Options: damage numbers (hits, crits and the player's) and creatures' health bars.
+    void setShown(bool numbers, bool bars) {
+        showNumbers_ = numbers;
+        showBars_ = bars;
+    }
     // Damage numbers, health bars, the crosshair and the defeat screen.
     void drawUi(engine::UiBatch& batch, const ui::Canvas& canvas, const engine::Mat4& viewProj,
                 const PlayerCombat& combat, const PlayerController& player, const Creatures& creatures, float alpha) const;
@@ -51,6 +56,8 @@ private:
 
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     engine::Mesh arrow_;
+    bool showNumbers_ = true;
+    bool showBars_ = true;
 };
 
 }  // namespace rpg

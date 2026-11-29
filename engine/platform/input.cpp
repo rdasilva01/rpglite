@@ -21,6 +21,7 @@ static_assert(static_cast<int>(Key::LShift) == SDL_SCANCODE_LSHIFT);
 static_assert(static_cast<int>(Key::RShift) == SDL_SCANCODE_RSHIFT);
 static_assert(static_cast<int>(Key::RAlt) == SDL_SCANCODE_RALT);
 static_assert(static_cast<int>(MouseButton::Right) == SDL_BUTTON_RIGHT);
+static_assert(static_cast<int>(MouseButton::X2) == SDL_BUTTON_X2);
 
 void setDown(std::uint8_t& state) {
     state |= kDown | kPressed;
@@ -68,11 +69,15 @@ void Input::handleEvent(const SDL_Event& event) {
         case SDL_EVENT_MOUSE_WHEEL:
             wheel_ += event.wheel.y;
             break;
+        case SDL_EVENT_TEXT_INPUT:
+            if (event.text.text) text_ += event.text.text;
+            break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             // The key-up events will go to another window, so release everything now
             // rather than leaving keys stuck down.
             for (auto& key : keys_) setUp(key);
             for (auto& button : buttons_) setUp(button);
+            focusLost_ = true;
             break;
         default:
             break;
@@ -86,6 +91,42 @@ void Input::endTick() {
     mouseDx_ = 0.0f;
     mouseDy_ = 0.0f;
     wheel_ = 0.0f;
+    text_.clear();
+    focusLost_ = false;
+}
+
+std::optional<Key> Input::firstPressedKey() const {
+    for (std::size_t i = 0; i < keys_.size(); ++i) {
+        if (keys_[i] & kPressed) return static_cast<Key>(i);
+    }
+    return std::nullopt;
+}
+
+std::optional<MouseButton> Input::firstPressedButton() const {
+    for (std::size_t i = 1; i < buttons_.size(); ++i) {
+        if (buttons_[i] & kPressed) return static_cast<MouseButton>(i);
+    }
+    return std::nullopt;
+}
+
+void Input::setKey(Key key, bool down) {
+    const auto i = static_cast<std::size_t>(key);
+    if (i >= keys_.size()) return;
+    if (down) {
+        if (!(keys_[i] & kDown)) setDown(keys_[i]);
+    } else {
+        setUp(keys_[i]);
+    }
+}
+
+void Input::setButton(MouseButton button, bool down) {
+    const auto i = static_cast<std::size_t>(button);
+    if (i >= buttons_.size()) return;
+    if (down) {
+        if (!(buttons_[i] & kDown)) setDown(buttons_[i]);
+    } else {
+        setUp(buttons_[i]);
+    }
 }
 
 bool Input::down(Key key) const {

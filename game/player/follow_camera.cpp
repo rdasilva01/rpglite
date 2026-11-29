@@ -23,10 +23,11 @@ constexpr float kMinWallDistance = 0.8f;  // but no closer to the target than th
 
 }  // namespace
 
-void FollowCamera::applyInput(const engine::Input& input, bool look, bool zoom) {
+void FollowCamera::applyInput(const engine::Input& input, bool look, bool zoom, float sensitivity, bool invertY) {
     if (look) {
-        yaw -= input.mouseDeltaX() * kLookRadiansPerPixel;
-        pitch = engine::clamp(pitch - input.mouseDeltaY() * kLookRadiansPerPixel, kMinPitch, kMaxPitch);
+        const float turn = kLookRadiansPerPixel * sensitivity;
+        yaw -= input.mouseDeltaX() * turn;
+        pitch = engine::clamp(pitch - input.mouseDeltaY() * turn * (invertY ? -1.0f : 1.0f), kMinPitch, kMaxPitch);
     }
     if (zoom && input.wheel() != 0.0f) {
         distance = engine::clamp(distance * std::pow(kZoomPerWheelStep, input.wheel()), kMinDistance, kMaxDistance);
