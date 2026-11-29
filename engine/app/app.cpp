@@ -69,7 +69,7 @@ private:
 
 int run(const AppConfig& config, App& app) {
     Window window;
-    if (!window.create({config.title, config.width, config.height, config.vsync})) {
+    if (!window.create({config.title, config.width, config.height, config.vsync, config.background})) {
         return 1;
     }
 
@@ -92,8 +92,13 @@ int run(const AppConfig& config, App& app) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             window.handleEvent(event);
-            input.handleEvent(event);
+            // A background (scripted) run ignores the real mouse passing over its window.
+            const bool realMouse = event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                                   event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL;
+            if (!(config.background && realMouse)) input.handleEvent(event);
         }
+        float warpX = 0.0f, warpY = 0.0f;
+        if (window.takeVirtualWarp(warpX, warpY)) input.setMousePosition(warpX, warpY);
         if (input.quitRequested()) {
             ctx.quitRequested = true;  // the window was closed: shutdown() sees a quit
             break;
