@@ -22,9 +22,17 @@ namespace rpg {
 struct PlayerIntent {
     float forward = 0.0f;  // -1..1
     float right = 0.0f;    // -1..1
-    bool sprint = false;
+    bool sprint = false;   // scripts and tests (--move sprint): the keys don't sprint
+    bool walk = false;     // the walk (PlayerTuning::walkPace) instead of the run; a sprint wins
     bool jump = false;     // pressed this tick
 };
+
+// The pace the keys ask for: W walks and Shift runs; with "always run" on (Caps Lock
+// toggles it) W runs and Shift walks.
+enum class Pace : std::uint8_t { Walk, Run };
+constexpr Pace paceFor(bool shiftHeld, bool alwaysRun) {
+    return shiftHeld != alwaysRun ? Pace::Run : Pace::Walk;
+}
 
 // What actions (combat) do to the player's movement for one tick.
 struct PlayerDrive {
@@ -166,6 +174,7 @@ private:
     float stagger_ = 0.0f;
     float recoil_ = 0.0f, prevRecoil_ = 0.0f;  // 0..1 the hit recoil, fading
     bool sprinting_ = false;
+    bool walking_ = false;  // the last move was at the walk (PlayerIntent::walk)
     float lastSpeed_ = 0.0f;  // for the animation's acceleration
     float accelEased_ = 0.0f, turnEased_ = 0.0f;  // the first stage of easing motion_.accel and .turn
 

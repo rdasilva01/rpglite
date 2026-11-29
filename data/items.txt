@@ -33,6 +33,9 @@
 #   places <station>        it's a crafting station: with it in hand, LMB sets it down
 #                           in the world (workbench campfire furnace anvil; see
 #                           data/recipes.txt)
+#   teaches <technique>     it's a book: RMB with it in hand reads it (it's used up) and
+#                           teaches a forging technique or trick for good
+#                           (data/forging.txt); master smiths in towns sell them
 #   value <coins>           what one is worth (decimals are fine: 0.5). Shops sell at
 #                           value x their markup and buy at value x their share
 #                           (data/shops.txt). Without it, an item's recipe sets it: the
@@ -58,6 +61,21 @@
 # (light comes from the top left). Items dropped on the ground use the world prop model
 # when a pickable prop gives them (stick, stone, flower, mushroom) and otherwise their
 # icon, extruded into a thin slab lying flat.
+
+# quality <level> <name> [damage=x] [power=x] [value=x] [color=<palette color>]
+#     What a quality does. Weapons and tools forged at the anvil (data/forging.txt) come
+#     out at a quality from -1 to 4; everything else is always 0 (Common). The name goes
+#     before the item's ("Fine Iron Sword"; Common's doesn't show), the color frames the
+#     icon and marks it with a pip, and the numbers multiply a weapon's damage, a tool's
+#     power and what anything of that quality is worth (shops' prices). Stacks only merge
+#     with the same quality. Levels not listed keep these values.
+
+quality -1 Flawed     damage=0.85 power=0.85 value=0.5 color=Slate
+quality 0  Common     damage=1    power=1    value=1   color=Stone
+quality 1  Fine       damage=1.08 power=1.08 value=1.5 color=Forest
+quality 2  Superior   damage=1.16 power=1.16 value=2.5 color=Denim
+quality 3  Masterwork damage=1.28 power=1.28 value=5   color=Violet
+quality 4  Legendary  damage=1.4  power=1.4  value=10  color=Ochre
 
 # --- shared icon colors -----------------------------------------------------------
 color k Black
@@ -1782,3 +1800,105 @@ item moonsteel_staff
   desc A moonstone heart in a moonsteel crown.
   icon_from staff
   recolor l=Cream L=LavenderLight V=Lavender
+
+# --- books: forging techniques (data/forging.txt). Master smiths in towns sell them; RMB
+# with one in hand reads it, and its technique is known for good. Blue: tricks (Superior),
+# lavender: Masterwork techniques, pink: Legendary ones. ---------------------------------
+item book_folding
+  name Book: Folding
+  category misc
+  size 0.3
+  teaches folding
+  value 40
+  desc A smith's notes on folded steel. Read it to learn the trick.
+  color D Denim
+  color c Blue
+  color L SkyLight
+  color W Cream
+  color e Sand
+  icon
+    ................
+    ...Dcccccccccc..
+    ...DccccccccccW.
+    ...DccccYYccccW.
+    ...DcccYyyYcccW.
+    ...DcccYyyYcccW.
+    ...DccccYYccccW.
+    ...DccccccccccW.
+    ...DcLLLLLLLLcW.
+    ...DccccccccccW.
+    ...DccccccccccW.
+    ...DccccccccccW.
+    ...DccccccccccW.
+    ...DWWWWWWWWWWe.
+    ....DDDDDDDDDD..
+    ................
+
+item book_normalizing
+  name Book: Normalizing
+  category misc
+  size 0.3
+  teaches normalizing
+  value 40
+  desc Patience between fire and water. Read it to learn the trick.
+  icon_from book_folding
+
+item book_clay_temper
+  name Book: Clay Temper
+  category misc
+  size 0.3
+  teaches clay_temper
+  value 120
+  desc Clay, fire and a hard edge on a tough spine. Copper, iron and silver.
+  icon_from book_folding
+  recolor D=Violet c=Lavender L=LavenderLight
+
+item book_planishing
+  name Book: Planishing
+  category misc
+  size 0.3
+  teaches planishing
+  value 260
+  desc The lightest blows close the grain. Copper, iron and silver.
+  icon_from book_folding
+  recolor D=Rose c=Pink L=PinkLight
+
+item book_hot_work
+  name Book: Hot Work
+  category misc
+  size 0.3
+  teaches hot_work
+  value 180
+  desc Soft gold and the heat it wants. For gold only.
+  icon_from book_folding
+  recolor D=Violet c=Lavender L=LavenderLight Y=Ochre y=Butter
+
+item book_noon_quench
+  name Book: Noon Quench
+  category misc
+  size 0.3
+  teaches noon_quench
+  value 400
+  desc Gold drinks the noon sun. For gold only.
+  icon_from book_folding
+  recolor D=Rose c=Pink L=PinkLight Y=Ochre y=Butter
+
+item book_star_folding
+  name Book: Star Folding
+  category misc
+  size 0.3
+  teaches star_folding
+  value 240
+  desc Moonsteel folded like the night sky. For moonsteel only.
+  icon_from book_folding
+  recolor D=Violet c=Lavender L=LavenderLight Y=Denim y=SkyLight
+
+item book_moonlit_quench
+  name Book: Moonlit Quench
+  category misc
+  size 0.3
+  teaches moonlit_quench
+  value 520
+  desc Moonsteel only takes its temper under the moon.
+  icon_from book_folding
+  recolor D=Rose c=Pink L=PinkLight Y=Denim y=SkyLight

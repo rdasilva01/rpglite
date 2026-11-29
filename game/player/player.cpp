@@ -140,7 +140,8 @@ void stepPlayer(PlayerState& s, const PlayerInput& input, float cameraYaw, float
         // Eased: the feet are placed by the stride, and starts and stops change the speed a
         // lot each tick. Lengthening quickly (a lagging stride would spin the steps up on
         // starts), shortening over a few ticks (a stop takes the speed away at once).
-        const float want = strideFor(speed, t.strideLeg);
+        float want = strideFor(speed, t.strideLeg);
+        if (t.strideCap > 0.0f) want = std::min(want, t.strideCap);
         stride = s.stride + (want - s.stride) * std::min(1.0f, (want > s.stride ? 30.0f : 8.0f) * dt);
     } else if (t.sprintStride > 0.0f && t.sprintSpeed > t.walkSpeed) {
         stride = engine::lerp(t.strideLength, t.sprintStride,

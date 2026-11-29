@@ -108,6 +108,11 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
     tuning.height = height();
     tuning.strideLeg = model_.rigged() ? model_.shape().hipHeight : 0.36f;  // planted feet keep up with the ground
     tuning.fullStrideSpeed = 1.0f;
+    walking_ = intent.walk && !intent.sprint;
+    if (walking_) {  // the walk: a brisk pace with short, quick strides (a foot always down)
+        tuning.walkSpeed = tuning.walkPace;
+        tuning.strideCap = tuning.walkStrideLegs * tuning.strideLeg;
+    }
     tuning.walkSpeed *= drive_.speedScale;
     tuning.sprintSpeed *= drive_.speedScale;
     PlayerInput input;
@@ -151,7 +156,10 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
     // stops (not into lunges and rolls), banking into turns, the jump and the landing.
     const auto ease = [dt](float& v, float target, float rate) { v += (target - v) * std::min(1.0f, rate * dt); };
     const float now = speed();
-    ease(motion_.run, smoothstep((now - 2.2f) / 2.2f), 14.0f);
+    // Walking reads as a walk at its whole pace: the run only blends in above it (a dash,
+    // a knock), else from 2.2 m/s.
+    const float runFrom = walking_ && !drive_.dash ? PlayerTuning{}.walkPace + 0.4f : 2.2f;
+    ease(motion_.run, smoothstep((now - runFrom) / 2.2f), 14.0f);
     ease(motion_.sprint, engine::clamp((now - 5.4f) / 3.2f, 0.0f, 1.0f), 10.0f);
     // (These two step whenever the speed or the turn starts or stops changing: eased in two
     // stages, the lean and the bank they drive start and settle smoothly.)

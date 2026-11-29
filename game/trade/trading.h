@@ -29,7 +29,7 @@ struct TradeWorld {
     engine::ParticleSystem* particles = nullptr;
     std::uint32_t seed = 0;
     std::function<void(const std::string& text, Pal color)> toast;
-    std::function<void(std::string_view item, int count)> itemToast;  // "+1 Copper Sword"
+    std::function<void(std::string_view item, int count, int quality)> itemToast;  // "+1 Fine Copper Sword"
     std::function<void(int coins)> coinToast;                         // "+24 coins", "-38 coins"
 };
 

@@ -66,17 +66,20 @@ void Hud::toast(std::string text, std::string iconItem, Pal textColor) {
     if (toasts_.size() > kMaxToasts) toasts_.erase(toasts_.begin());
 }
 
-void Hud::itemToast(std::string_view item, int count, const ItemDb& db) {
+void Hud::itemToast(std::string_view item, int count, const ItemDb& db, int quality) {
+    const std::string key = quality == 0 ? std::string(item) : std::string(item) + "@" + std::to_string(quality);
+    const std::string name = db.displayName(item, quality);
     for (Toast& t : toasts_) {
-        if (t.item == item && t.age < kToastMergeSeconds) {
+        if (t.item == key && t.age < kToastMergeSeconds) {
             t.count += count;
-            t.text = "+" + std::to_string(t.count) + " " + std::string(db.name(item));
+            t.text = "+" + std::to_string(t.count) + " " + name;
             t.age = 0.0f;
             return;
         }
     }
-    toast("+" + std::to_string(count) + " " + std::string(db.name(item)), std::string(item));
-    toasts_.back().item = std::string(item);
+    toast("+" + std::to_string(count) + " " + name, std::string(item),
+          quality == 0 ? Pal::Black : db.quality(quality).color);
+    toasts_.back().item = key;
     toasts_.back().count = count;
 }
 
@@ -139,9 +142,11 @@ void Hud::tick(float dt, const PlayerInventory& inventory) {
 
     const ItemStack& hand = inventory.selectedStack();
     const std::string item = hand.empty() ? std::string() : hand.item;
-    if (inventory.selected != handSlot_ || item != handItem_) {
+    const int quality = hand.empty() ? 0 : hand.quality;
+    if (inventory.selected != handSlot_ || item != handItem_ || quality != handQuality_) {
         handSlot_ = inventory.selected;
         handItem_ = item;
+        handQuality_ = quality;
         handAge_ = 0.0f;
     } else {
         handAge_ += dt;
@@ -255,7 +260,7 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
 
         // The item in hand, named for a moment after it changes.
         if (!handItem_.empty() && handAge_ < kHandNameSeconds) {
-            const std::string name(view.items.db().name(handItem_));
+            const std::string name = view.items.db().displayName(handItem_, handQuality_);
             const float w = batch.textWidth(name, s);
             const float alpha = fadeFor(handAge_, kHandNameSeconds);
             labels.push_back({std::round((static_cast<float>(canvas.pixelWidth) - w) / (2.0f * u)) * u,
@@ -370,7 +375,8 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         const char* lines[] = {
             "Click to play",
             "",
-            "WASD move   Shift sprint   Space jump",
+            "WASD walk   Shift run   Space jump",
+            "Caps Lock: always run (then Shift walks)",
             "LMB light attack   RMB heavy attack / aim / eat",
             "Chain three: some light/heavy mixes are combos",
             "F guard   C or Alt dodge   Mouse look   Wheel zoom",
@@ -400,6 +406,10 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         batch.image(icons, icon.layer, icon.r, {255, 255, 255, static_cast<std::uint8_t>(icon.alpha * 255.0f)});
     }
     if (view.showHotbar) {
+        for (int i = 0; i < ui::kHotbarSlots; ++i) {
+            ui::drawQualityMark(batch, canvas, view.items.db(), view.inventory.slots[i].empty() ? 0 : view.inventory.slots[i].quality,
+                                ui::hotbarSlot(canvas, i));
+        }
         for (int i = 0; i < ui::kHotbarSlots; ++i) {
             ui::drawStackCount(batch, canvas, view.inventory.slots[i], ui::hotbarSlot(canvas, i));
         }

@@ -9,16 +9,33 @@ namespace rpg {
 
 class ItemDb;
 
-// Some number of one item. Items are referred to by id (ItemDef::id), so stacks survive
-// reloading data/items.txt.
+// The quality of a forged weapon or tool (game/forging): -1 Flawed, 0 Common, 1 Fine,
+// 2 Superior, 3 Masterwork, 4 Legendary. Everything else is always Common (0). What each
+// one does (damage, tool power, value, its name and color) is data: `quality` lines in
+// data/items.txt (ItemDb::quality).
+inline constexpr int kMinQuality = -1;
+inline constexpr int kMaxQuality = 4;
+inline constexpr int kQualityCount = kMaxQuality - kMinQuality + 1;
+inline int clampQuality(int quality) {
+    return quality < kMinQuality ? kMinQuality : (quality > kMaxQuality ? kMaxQuality : quality);
+}
+
+// Some number of one item, of one quality. Items are referred to by id (ItemDef::id), so
+// stacks survive reloading data/items.txt. Stacks only merge with the same item of the
+// same quality.
 struct ItemStack {
     std::string item;
     int count = 0;
+    int quality = 0;  // kMinQuality..kMaxQuality; 0 for anything not forged
 
     bool empty() const { return count <= 0; }
+    // The same item and quality: the two can share a slot.
+    bool sameKind(const ItemStack& other) const { return item == other.item && quality == other.quality; }
+    bool sameKind(std::string_view id, int q) const { return item == id && quality == q; }
     void clear() {
         item.clear();
         count = 0;
+        quality = 0;
     }
 };
 
@@ -35,14 +52,20 @@ public:
     std::span<ItemStack> slots() { return slots_; }
     std::span<const ItemStack> slots() const { return slots_; }
 
-    // Adds `count` of `item`: tops up stacks of the same item first, then fills empty
-    // slots, each in slot order. Returns how many didn't fit (0 = all added).
+    // Adds `count` of `item` (Common): tops up stacks of the same item and quality first,
+    // then fills empty slots, each in slot order. Returns how many didn't fit (0 = all added).
     int add(const ItemDb& db, std::string_view item, int count, int begin = 0, int end = -1);
-    // How many of `item` would fit.
+    // The same for a stack of any quality (its item, count and quality).
+    int add(const ItemDb& db, const ItemStack& stack, int begin = 0, int end = -1);
+    // How many of `item` (Common, or of a quality) would fit.
     int room(const ItemDb& db, std::string_view item, int begin = 0, int end = -1) const;
-    // Removes up to `count` of `item`, last slots first. Returns how many were removed.
+    int room(const ItemDb& db, std::string_view item, int quality, int begin, int end) const;
+    // Removes up to `count` of `item`, of any quality, last slots first (crafting inputs are
+    // never forged). Returns how many were removed.
     int remove(std::string_view item, int count);
+    // How many of `item` there are, of any quality; or of one quality.
     int count(std::string_view item) const;
+    int count(std::string_view item, int quality) const;
     bool empty() const;
     void clear();
 
@@ -55,14 +78,14 @@ private:
 // `cursor` is the stack held on the mouse pointer, `slot` the one clicked.
 
 // Left click. Empty hand: pick up the whole slot. Holding a stack: put it into an empty
-// slot, top up a slot of the same item (what doesn't fit stays held), or swap with a
-// different item.
+// slot, top up a slot of the same item and quality (what doesn't fit stays held), or swap
+// with anything else.
 void leftClickSlot(ItemStack& cursor, ItemStack& slot, const ItemDb& db);
 // Right click. Empty hand: pick up half the slot (rounded up). Holding a stack: put one
-// into an empty slot or a slot of the same item with room.
+// into an empty slot or a slot of the same item and quality with room.
 void rightClickSlot(ItemStack& cursor, ItemStack& slot, const ItemDb& db);
-// Shift-click: moves the slot's stack into `to` (Container::add rules); what doesn't fit
-// stays in the slot. Returns how many moved.
+// Shift-click: moves the slot's stack into `to` (Container::add rules, keeping its
+// quality); what doesn't fit stays in the slot. Returns how many moved.
 int quickMove(ItemStack& slot, Container& to, const ItemDb& db, int begin = 0, int end = -1);
 
 // The player's items: an 8-slot hotbar (slots 0-7, keys 1-8) and a 24-slot backpack
@@ -82,6 +105,7 @@ struct PlayerInventory {
 
     // Returns how many didn't fit.
     int add(const ItemDb& db, std::string_view item, int count) { return slots.add(db, item, count); }
+    int add(const ItemDb& db, const ItemStack& stack) { return slots.add(db, stack); }
     int remove(std::string_view item, int count) { return slots.remove(item, count); }
     int count(std::string_view item) const { return slots.count(item); }
 };

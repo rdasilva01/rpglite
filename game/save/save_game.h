@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -77,6 +78,8 @@ struct SaveGame {
     // Trading: the wallet ([wallet]) and every trader's changes today ([vendors]: what the
     // player bought and sold, and the coins that changed hands).
     TradeState trade;
+    // Forging ([forging]): the tricks discovered and techniques read in books.
+    std::set<std::string> forgingKnown;
 };
 
 // One section of the file: its name, and how to write it and read one of its lines (false:

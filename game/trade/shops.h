@@ -50,6 +50,7 @@ struct StockLine {
 struct ShopDef {
     std::string id;        // stable: saves don't refer to it, but traders are assigned by it
     std::string name;      // "General Goods": the trade window's title
+    std::array<std::string, kSettlementKinds> named;  // the title where it's run, if not `name` ("Master Smith" in towns)
     std::string goods;     // "tools, blades and ingots": dialogue's {goods}
     std::vector<std::string> runs;  // the posts it may be run at (knownPost)
     float weight = 1.0f;   // among the shops a post fits
@@ -63,6 +64,10 @@ struct ShopDef {
     bool buysItem(const ItemDef& item) const;
     bool runsAt(std::string_view post) const;
     int purseAt(SettlementKind where) const { return purse[static_cast<std::size_t>(where) % kSettlementKinds]; }
+    const std::string& nameAt(SettlementKind where) const {
+        const std::string& n = named[static_cast<std::size_t>(where) % kSettlementKinds];
+        return n.empty() ? name : n;
+    }
     int tierAt(SettlementKind where) const { return tiers[static_cast<std::size_t>(where) % kSettlementKinds]; }
 };
 

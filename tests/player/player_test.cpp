@@ -6,6 +6,7 @@
 #include "engine/math/scalar.h"
 #include "game/player/follow_camera.h"
 #include "game/player/player.h"
+#include "game/player/player_controller.h"
 #include "game/world/collision.h"
 #include "game/world/terrain.h"
 
@@ -214,4 +215,43 @@ TEST_CASE("player: jumps over a low log but not through a tree") {
     stepPlayer(jumper, {.forward = 1.0f, .jump = true}, 0.0f, kDt, kFlat, query);
     for (int i = 0; i < 60; ++i) stepPlayer(jumper, {.forward = 1.0f}, 0.0f, kDt, kFlat, query);
     CHECK(jumper.position.z < -3.0f);
+}
+
+TEST_CASE("player: W walks, Shift runs, Caps Lock's always-run swaps them; running costs no stamina") {
+    CHECK(paceFor(false, false) == Pace::Walk);  // W alone
+    CHECK(paceFor(true, false) == Pace::Run);    // Shift
+    CHECK(paceFor(false, true) == Pace::Run);    // always run: W runs...
+    CHECK(paceFor(true, true) == Pace::Walk);    // ...and Shift walks
+
+    // The pace on flat ground: the walk is brisk, with strides held short (a foot down);
+    // the run is the usual pace and leaves stamina alone; a sprint (scripts) still drains it.
+    const GroundFn flat = [](float, float) { return 0.0f; };
+    struct Result {
+        float speed, stride, stamina;
+    };
+    const auto after = [&](bool walk, bool sprint) {
+        PlayerController pc;
+        pc.place({}, 0.0f);
+        for (int tick = 0; tick < 120; ++tick) {
+            pc.beginTick();
+            PlayerIntent in;
+            in.forward = 1.0f;
+            in.walk = walk;
+            in.sprint = sprint;
+            pc.move(in, 0.0f, 1.0f / 60.0f, flat, {});
+            pc.tickStatus(1.0f / 60.0f);
+        }
+        return Result{pc.speed(), pc.body().stride, pc.vitals().stamina};
+    };
+    const PlayerTuning tuning;
+    const Result walk = after(true, false), run = after(false, false), sprint = after(false, true);
+    CHECK(walk.speed == doctest::Approx(tuning.walkPace).epsilon(0.02));
+    CHECK(walk.speed == doctest::Approx(3.0f).epsilon(0.1));
+    CHECK(walk.stride <= tuning.walkStrideLegs * 0.36f + 1e-3f);
+    CHECK(walk.stride < strideFor(walk.speed, 0.36f));
+    CHECK(run.speed == doctest::Approx(tuning.walkSpeed).epsilon(0.02));
+    CHECK(run.stamina == doctest::Approx(100.0f));
+    CHECK(walk.stamina == doctest::Approx(100.0f));
+    CHECK(sprint.speed > run.speed);
+    CHECK(sprint.stamina < 100.0f);
 }

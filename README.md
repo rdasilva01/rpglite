@@ -21,6 +21,9 @@ Screenshots and videos: <https://rdasilva01.github.io/rpglite/>
   bare hands and staffs, a bow with over-the-shoulder aiming, guards and parries, dodge rolls, stamina and mana.
 - **Gathering, skills and crafting**: chop trees and mine five tiers of ore, train skills, smelt ingots and forge
   tools and weapons up a copper-to-moonsteel ladder, place your own workbench, campfire, furnace and anvil, cook food.
+- **Forging**: a minigame at the anvil where you shape the hot metal yourself, strike by strike; how well you follow
+  the instructions, and the secret techniques you discover or learn from books, decide the piece's quality, from Flawed
+  to Legendary, and with it its damage and price.
 - **Trading**: every item has a value; shops and market stalls buy and sell, restock each morning and close at night.
 - **A living day**: a day/night cycle with a pastel sky, sun, moon, stars and clouds, rain, butterflies, fireflies,
   chimney smoke, lit windows and lamps.
@@ -42,5 +45,5 @@ options in detail.
 
 ## Controls
 
-WASD moves, the mouse turns the camera, Space jumps, E interacts, Tab opens the inventory and crafting, K the skills,
+WASD walks and holding Shift runs (Caps Lock toggles always-run), the mouse turns the camera, Space jumps, E interacts, Tab opens the inventory and crafting, K the skills,
 left and right click attack, C or Left Alt dodges, F guards. Esc frees the mouse and shows the controls; F10 quits.

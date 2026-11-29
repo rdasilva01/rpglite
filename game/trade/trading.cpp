@@ -146,7 +146,7 @@ bool Trading::open(const Villager& v, Villagers& villagers, std::uint32_t seed, 
     traderName_ = v.resident.name;
     settlementName_ = v.settlement->name;
     role_ = v.resident.role;
-    title_ = traderName_ + " - " + shop->name;
+    title_ = traderName_ + " - " + shop->nameAt(where_);
     line_ = std::move(greeting);
     traderAt_ = v.body.position + Vec3{0.0f, v.height * 0.55f, 0.0f};
     flash_ = 0.0f;
@@ -170,10 +170,10 @@ void Trading::trade(const TradeRequest& request, TradeWorld& w) {
     };
     TradeResult r;
     if (request.kind == TradeRequest::Kind::Buy) {
-        r = desk_->buy(request.item, request.many ? TradeDesk::kManyBuy : 1, coins_, *w.inventory);
+        r = desk_->buy(request.item, request.many ? TradeDesk::kManyBuy : 1, coins_, *w.inventory, request.quality);
         if (r.ok()) {
             if (w.coinToast) w.coinToast(-r.coins);
-            if (w.itemToast) w.itemToast(r.item, r.count);
+            if (w.itemToast) w.itemToast(r.item, r.count, r.quality);
             react("trade_buy");
         } else if (r.block == TradeBlock::NoCoins) {
             react("trade_short");

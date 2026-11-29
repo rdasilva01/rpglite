@@ -24,6 +24,13 @@ Vec3 forwardOf(float yaw) {
     return {-std::sin(yaw), 0.0f, -std::cos(yaw)};
 }
 
+// "iron_sword@2": an item id and a quality (no "@": Common).
+ItemStack itemWithQuality(std::string_view spec) {
+    const std::size_t at = spec.find('@');
+    if (at == std::string_view::npos) return {std::string(spec), 1, 0};
+    return {std::string(spec.substr(0, at)), 1, clampQuality(std::atoi(std::string(spec.substr(at + 1)).c_str()))};
+}
+
 // Options for screenshots and checks: a run with any of them is a test run, which neither
 // loads nor writes the user's real save (only a --save-dir one).
 constexpr std::string_view kTestOptions[] = {
@@ -32,7 +39,7 @@ constexpr std::string_view kTestOptions[] = {
     "--hair", "--hair-color", "--talk", "--spawn-near-creature", "--crowd", "--hit-nearest", "--hand",
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
-    "--move",
+    "--move", "--forge", "--forge-script", "--forge-step", "--learn",
 };
 
 }  // namespace
@@ -229,6 +236,14 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.skills = argv[++i];  // skill=level,...: start with those levels
         } else if (std::strcmp(arg, "--spawn-near-ore") == 0 && hasValue) {
             options.spawnNearOre = argv[++i];  // an ore tier (1-5), an ore item or a deposit: start next to the nearest one
+        } else if (std::strcmp(arg, "--forge") == 0 && hasValue) {
+            options.forge = argv[++i];  // an item an anvil recipe makes: its forging window at start
+        } else if (std::strcmp(arg, "--forge-script") == 0 && hasValue) {
+            options.forgeScript = argv[++i];  // steps played in the forging window
+        } else if (std::strcmp(arg, "--forge-step") == 0 && hasValue) {
+            options.forgeStep = std::max(0.05f, std::strtof(argv[++i], nullptr));  // seconds between script steps
+        } else if (std::strcmp(arg, "--learn") == 0 && hasValue) {
+            options.learn = argv[++i];  // technique ids (or all): known at start
         } else if (std::strcmp(arg, "--autoharvest") == 0) {
             options.autoharvest = true;  // walk to the nearest thing the tool in hand can gather and work it
         } else if (std::strcmp(arg, "--seed") == 0 && hasValue) {
@@ -405,8 +420,9 @@ void RpgApp::tradeAtStart(engine::AppContext& ctx) {
 // make them (toasts, the trader's reaction). --hover <item|stock:item>: the mouse on its slot.
 void RpgApp::applyTradeOptions(engine::AppContext& ctx) {
     if (options_.buy.empty() && options_.sell.empty() && options_.hover.empty()) return;
-    if (screen_.mode() != InventoryScreen::Mode::Trade || !trading_.desk()) {
-        engine::logError("--buy, --sell and --hover need a trade window open (--trade)");
+    const bool trading = screen_.mode() == InventoryScreen::Mode::Trade && trading_.desk();
+    if (!trading && (!options_.buy.empty() || !options_.sell.empty() || !screen_.isOpen())) {
+        engine::logError("--buy and --sell need a trade window open (--trade); --hover any window (--ui inventory)");
         return;
     }
     const auto each = [](const std::string& list, const auto& fn) {
@@ -419,43 +435,46 @@ void RpgApp::applyTradeOptions(engine::AppContext& ctx) {
             fn(entry.substr(0, colon), colon != std::string::npos);  // ":5" / ":all": a shift-click
         }
     };
-    const auto slotOf = [&](const std::string& item) {
+    // item[@quality]: the first slot holding it.
+    const auto slotOf = [&](const ItemStack& want) {
         for (int i = 0; i < inventory_.slots.size(); ++i) {
-            if (inventory_.slots[i].item == item && !inventory_.slots[i].empty()) return i;
+            if (inventory_.slots[i].sameKind(want) && !inventory_.slots[i].empty()) return i;
         }
         return -1;
     };
-    each(options_.sell, [&](const std::string& item, bool many) {
-        const int slot = slotOf(item);
+    each(options_.sell, [&](const std::string& spec, bool many) {
+        const ItemStack want = itemWithQuality(spec);
+        const int slot = slotOf(want);
         if (slot < 0) {
-            engine::logError("--sell: no %s in the inventory", item.c_str());
+            engine::logError("--sell: no %s in the inventory", spec.c_str());
             return;
         }
         TradeWorld w = tradeWorld();
-        trading_.trade({TradeRequest::Kind::Sell, item, slot, many}, w);
-        engine::logInfo("--sell %s: %d coins; %s says \"%s\"", item.c_str(), trading_.coins(),
+        trading_.trade({TradeRequest::Kind::Sell, want.item, slot, many, want.quality}, w);
+        engine::logInfo("--sell %s: %d coins; %s says \"%s\"", spec.c_str(), trading_.coins(),
                         trading_.traderName().c_str(), trading_.line().c_str());
     });
-    each(options_.buy, [&](const std::string& item, bool many) {
+    each(options_.buy, [&](const std::string& spec, bool many) {
+        const ItemStack want = itemWithQuality(spec);
         TradeWorld w = tradeWorld();
-        trading_.trade({TradeRequest::Kind::Buy, item, -1, many}, w);
-        engine::logInfo("--buy %s: %d coins left; %s says \"%s\"", item.c_str(), trading_.coins(),
+        trading_.trade({TradeRequest::Kind::Buy, want.item, -1, many, want.quality}, w);
+        engine::logInfo("--buy %s: %d coins left; %s says \"%s\"", spec.c_str(), trading_.coins(),
                         trading_.traderName().c_str(), trading_.line().c_str());
     });
     if (options_.hover.empty()) return;
     const bool stock = options_.hover.starts_with("stock:");
-    const std::string item = stock ? options_.hover.substr(6) : options_.hover;
+    const ItemStack want = itemWithQuality(stock ? options_.hover.substr(6) : options_.hover);
     const InventoryScreen::Context context = screenContext(ctx);
     const InventoryScreen::Layout layout = screen_.currentLayout(context);
-    const std::vector<ItemStack> wares = trading_.desk()->stock();
+    const std::vector<ItemStack> wares = trading ? trading_.desk()->stock() : std::vector<ItemStack>{};
     for (const InventoryScreen::SlotView& view : layout.slots) {
         bool match = false;
         if (stock && view.group == InventoryScreen::Group::Stock) {
-            match = view.index < static_cast<int>(wares.size()) && wares[static_cast<std::size_t>(view.index)].item == item;
+            match = view.index < static_cast<int>(wares.size()) && wares[static_cast<std::size_t>(view.index)].sameKind(want);
         } else if (!stock && view.group != InventoryScreen::Group::Stock) {
             const int slot = view.group == InventoryScreen::Group::Hotbar ? view.index
                                                                           : PlayerInventory::kBackpackBegin + view.index;
-            match = inventory_.slots[slot].item == item && !inventory_.slots[slot].empty();
+            match = inventory_.slots[slot].sameKind(want) && !inventory_.slots[slot].empty();
         }
         if (!match) continue;
         const float density = ctx.window.pixelDensity();
@@ -464,7 +483,7 @@ void RpgApp::applyTradeOptions(engine::AppContext& ctx) {
         ctx.input.setMousePosition(x, y);
         return;
     }
-    engine::logError("--hover: no %s slot holds %s", stock ? "stock" : "inventory", item.c_str());
+    engine::logError("--hover: no %s slot holds %s", stock ? "stock" : "inventory", options_.hover.c_str());
 }
 
 // The chest next to the spawn point, a few steps ahead of the camera, facing the player.
@@ -543,8 +562,8 @@ void RpgApp::applyStartOptions(engine::AppContext& ctx) {
     if (options_.giveAll) {  // a stack of every item, for trying them out
         for (const ItemDef& item : items_.db().items()) giveItems(item.id, std::min(item.maxStack, 12));
     }
-    // --give and --drop item[:count],...: into the inventory, or in rows of eight on the
-    // ground in front of the player.
+    // --give and --drop item[@quality][:count],...: into the inventory, or in rows of eight
+    // on the ground in front of the player.
     const auto stacks = [&](const std::string& list, const char* option) {
         std::vector<ItemStack> out;
         for (std::size_t start = 0; start < list.size();) {
@@ -553,24 +572,24 @@ void RpgApp::applyStartOptions(engine::AppContext& ctx) {
             const std::string entry = list.substr(start, end - start);
             start = end + 1;
             const std::size_t colon = entry.find(':');
-            const std::string id = entry.substr(0, colon);
-            const int count = colon == std::string::npos ? 1 : std::max(1, std::atoi(entry.c_str() + colon + 1));
-            if (items_.db().find(id)) {
-                out.push_back({id, count});
+            ItemStack stack = itemWithQuality(entry.substr(0, colon));
+            stack.count = colon == std::string::npos ? 1 : std::max(1, std::atoi(entry.c_str() + colon + 1));
+            if (items_.db().find(stack.item)) {
+                out.push_back(std::move(stack));
             } else {
-                engine::logError("%s: no item '%s' in data/items.txt", option, id.c_str());
+                engine::logError("%s: no item '%s' in data/items.txt", option, stack.item.c_str());
             }
         }
         return out;
     };
-    for (const ItemStack& stack : stacks(options_.give, "--give")) giveItems(stack.item, stack.count);
+    for (const ItemStack& stack : stacks(options_.give, "--give")) giveStack(stack);
     const std::vector<ItemStack> drops = stacks(options_.drop, "--drop");
     const Vec3 ahead = forwardOf(player_.body().facing);
     const Vec3 across{-ahead.z, 0.0f, ahead.x};
     for (std::size_t i = 0; i < drops.size(); ++i) {
         const float row = static_cast<float>(i / 8), col = static_cast<float>(i % 8);
         const Vec3 p = player_.body().position + ahead * (2.5f + 1.0f * row) + across * ((col - 3.5f) * 0.75f);
-        spawnGroundItem(drops[i].item, drops[i].count, {p.x, ground_(p.x, p.z) + 0.3f, p.z}, {});
+        spawnGroundItem(drops[i].item, drops[i].count, {p.x, ground_(p.x, p.z) + 0.3f, p.z}, {}, drops[i].quality);
     }
     if (options_.dropAll) {  // one of each item (a few of some) in an arc in front of the player
         const auto all = items_.db().items();
@@ -679,6 +698,116 @@ void RpgApp::applyCraftingOptions(engine::AppContext& ctx) {
             engine::logError("--ui crafting: no recipe '%s' at the %s", options_.craftingRecipe.c_str(),
                              std::string(stationId(*station)).c_str());
         }
+    }
+}
+
+// --learn <id>,...|all: techniques and tricks known. --forge <item>: the forging window for
+// the anvil recipe that makes it, at the nearest anvil (one placed in front when none is in
+// reach), with its inputs given and Smithing at least the recipe's level.
+void RpgApp::applyForgeOptions(engine::AppContext& ctx) {
+    if (options_.learn == "all") {
+        for (const TechniqueDef& t : forging_.db().techniques()) {
+            if (t.rank > 0) forging_.learn(t.id);
+        }
+    } else {
+        for (std::size_t start = 0; start < options_.learn.size();) {
+            std::size_t end = options_.learn.find(',', start);
+            if (end == std::string::npos) end = options_.learn.size();
+            const std::string id = options_.learn.substr(start, end - start);
+            start = end + 1;
+            if (!forging_.db().technique(id)) engine::logError("--learn: no technique '%s' in data/forging.txt", id.c_str());
+            forging_.learn(id);
+        }
+    }
+    if (options_.forge.empty()) return;
+    const RecipeDef* recipe = nullptr;
+    for (const RecipeDef& r : workshop_.recipes().recipes()) {
+        if (r.station == Station::Anvil && r.output.item == options_.forge) recipe = &r;
+    }
+    if (!recipe || !forging_.forgeable(*recipe, items_.db())) {
+        engine::logError("--forge: no anvil recipe in data/recipes.txt makes '%s' as a forgeable weapon or tool",
+                         options_.forge.c_str());
+        return;
+    }
+    if (!recipe->skill.empty() && playerSkills_.level(skills_.db(), recipe->skill) < recipe->level) {
+        playerSkills_.setLevel(skills_.db(), recipe->skill, recipe->level);
+    }
+    for (const ItemStack& in : recipe->inputs) {  // quietly: no toasts
+        const int missing = in.count - inventory_.count(in.item);
+        if (missing > 0) inventory_.add(items_.db(), in.item, missing);
+    }
+    std::vector<PropInstance> near;
+    world_.propsNear(player_.body().position, Workshop::kUseRange, PropKind::Anvil, near);
+    std::uint64_t anvil = 0;
+    float best = 1e9f;
+    for (const PropInstance& p : near) {
+        const float d = engine::length(p.position - player_.body().position);
+        if (d < best) best = d, anvil = p.id;
+    }
+    if (!anvil) {
+        WorkshopWorld w = workshopWorld();
+        anvil = workshop_.place(
+            placeStation(Station::Anvil, player_.body().position, player_.body().facing, 0.0f, surface_, colliders_), w);
+    }
+    if (!anvil) {
+        engine::logError("--forge: no anvil near the player and no room to place one");
+        return;
+    }
+    if (!startForge(ctx, *recipe, anvil)) engine::logError("--forge: couldn't start forging %s", options_.forge.c_str());
+}
+
+// --forge-script: the next step every --forge-step seconds (none while it reheats).
+void RpgApp::tickForgeScript(float dt) {
+    const ForgeSession* s = forging_.session();
+    if (options_.forgeScript.empty() || !s || s->reheating()) return;
+    timers_.forgeWait -= dt;
+    if (timers_.forgeWait > 0.0f) return;
+    std::vector<std::string> steps;
+    for (std::size_t start = 0; start < options_.forgeScript.size();) {
+        std::size_t end = options_.forgeScript.find(',', start);
+        if (end == std::string::npos) end = options_.forgeScript.size();
+        steps.push_back(options_.forgeScript.substr(start, end - start));
+        start = end + 1;
+    }
+    if (timers_.forgeStep >= steps.size()) return;
+    const std::string step = steps[timers_.forgeStep++];
+    timers_.forgeWait = options_.forgeStep;
+    std::vector<std::string> parts;
+    for (std::size_t start = 0; start <= step.size();) {
+        std::size_t end = step.find(':', start);
+        if (end == std::string::npos) end = step.size();
+        parts.push_back(step.substr(start, end - start));
+        start = end + 1;
+    }
+    ForgeWorld w = forgeWorld();
+    const auto number = [&](std::size_t i, float fallback) {
+        return i < parts.size() && !parts[i].empty() ? std::strtof(parts[i].c_str(), nullptr) : fallback;
+    };
+    const auto request = [&](ForgeRequest::Kind kind, std::string technique = {}, float x = 0.0f, float power = -1.0f) {
+        forging_.handle({kind, std::move(technique), x, power}, w);
+    };
+    const std::string& what = parts[0];
+    if (what == "wait") {
+        timers_.forgeWait = number(1, 1.0f);
+    } else if (what == "reheat") {
+        request(ForgeRequest::Kind::Reheat);
+    } else if (what == "done") {
+        closeWindow();
+    } else if (what == "aim") {  // aim:<technique>:<x>: aimed, the needle left swinging
+        request(ForgeRequest::Kind::Select, parts.size() > 1 ? parts[1] : std::string());
+        request(ForgeRequest::Kind::Aim, {}, number(2, s->piece().shape.middle()));
+    } else if (const TechniqueDef* t = forging_.db().technique(what)) {
+        if (t->kind == TechniqueKind::Quench) {
+            request(ForgeRequest::Kind::Quench);
+        } else if (t->kind == TechniqueKind::Action) {
+            request(ForgeRequest::Kind::Act, what);
+        } else if (t->kind == TechniqueKind::Strike) {
+            request(ForgeRequest::Kind::Select, what);
+            request(ForgeRequest::Kind::Aim, {}, number(1, s->piece().shape.middle()));
+            request(ForgeRequest::Kind::Strike, {}, 0.0f, std::clamp(number(2, t->ideal), 0.0f, 1.0f));
+        }
+    } else {
+        engine::logError("--forge-script: unknown step '%s'", step.c_str());
     }
 }
 
@@ -836,7 +965,7 @@ void RpgApp::applySkillOptions() {
 bool RpgApp::autoharvest(PlayerIntent& intent, CombatInput& in) {
     if (timers_.autoharvestStart < 0) timers_.autoharvestStart = static_cast<int>(world_.harvestedProps().size());
     if (static_cast<int>(world_.harvestedProps().size()) > timers_.autoharvestStart) return false;
-    const ToolStats tool = toolStats(handItem());
+    const ToolStats tool = handTool();
     const Vec3 me = player_.body().position;
     // What's in front first (--spawn-near-ore faces a deposit), else the nearest.
     std::optional<GatherTarget> t = gathering_.targetInFront(world_, me, player_.body().facing, 2.0f, 0.8f, tool.kind);
@@ -918,6 +1047,7 @@ void RpgApp::moveDriver(PlayerIntent& intent) {
     if (kind == "stop" && t >= 1.0f) amount = 0.0f;                      // runs, then stops dead
     if (kind == "jump") intent.jump = timers_.moveTicks % 90 == 30;      // a jump every 1.5 s
     intent.sprint = kind == "sprint";
+    intent.walk = kind == "walk";  // the player's walk (W); run: Shift's pace
     const Vec3 dir = forwardOf(yaw) * amount;
     const Vec3 forward = forwardOf(follow_.yaw);
     const Vec3 right{std::cos(follow_.yaw), 0.0f, -std::sin(follow_.yaw)};
@@ -925,9 +1055,9 @@ void RpgApp::moveDriver(PlayerIntent& intent) {
     intent.right = engine::dot(dir, right);
 }
 
-// --move walk: the drive slowed to a villager's stroll (1.5 m/s, a full walking stride).
+// --move stroll: the drive slowed to a villager's stroll (1.5 m/s, a full walking stride).
 void RpgApp::moveDrive() {
-    if (options_.move.rfind("walk", 0) != 0) return;
+    if (options_.move.rfind("stroll", 0) != 0) return;
     PlayerDrive drive = player_.drive();
     drive.speedScale *= 0.3f;
     drive.noSprint = true;

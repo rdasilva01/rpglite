@@ -1,0 +1,347 @@
+# rpglite forging: the minigame at the anvil that gives smithed weapons and tools a quality.
+# Edit this file while the game runs and press F5 to reload it (with the other data files).
+#
+# At an anvil, a recipe for a weapon or tool of a class below offers Quick (as before:
+# Common) or Forge. Forging takes the inputs at once and puts the hot bar on the anvil:
+# pick a technique, click the bar where the blow should land, then click again when the
+# swinging needle is in the meter's green zone. Each blow really reshapes the bar; the
+# faint outline is the shape to aim for. The metal cools with time and blows (reheat it,
+# at a furnace nearby in a moment, else in a few seconds); blows on cold metal may crack
+# it. Quench it to finish. The result's quality (data/items.txt: -1 Flawed .. 4 Legendary)
+# comes from the score:
+#
+#   shape  how well the bar fits the target (best horizontal shift; edges count where the
+#          target has them)
+#   timing how well the blows were timed
+#   steps  how much of the class's instructions were followed, in order (a quench too
+#          cold doesn't count)
+#
+# and from techniques of rank 2 to 4 applied: a grade with `rank=N` needs one applied of
+# every rank from 2 up to N. Each crack takes a quality away.
+#
+# metal <id> <item tier> [<name>]
+#     The metals by the item tier of what's made from them (data/items.txt).
+#
+# meter period=<s> zone=<x> widen=<x> max=<x>
+#     The needle swings 0 -> 1 -> 0 every `period` seconds. A technique's zone is its
+#     ideal power +- `zone`, widened by `widen` per Smithing level above the recipe's (up
+#     to x`max`): practice pays. Timing: 1 in the middle, 2/3 at the zone's edge, 0 three
+#     half-zones off. A blow's strength scales with the needle against the ideal.
+#
+# heat cool=<x> strike=<x> furnace=<s> wait=<s> range=<m> cooled=<x> quench=<x> crack=<x>
+#     Heat runs 1 (white-hot) to 0 (cold). It drops by cool x (0.4 + heat) a second and
+#     `strike` a blow. A reheat takes `furnace` seconds with a furnace within `range` m,
+#     else `wait`. Below `cooled` it has "cooled" dark in the air (an event rules use).
+#     A quench below `quench` leaves it soft: the step doesn't count and it's Common at
+#     best. `crack` scales the chance that a blow below its technique's `cold` heat
+#     cracks the metal (each crack takes a quality away).
+#
+# score shape=<w> timing=<w> steps=<w> fit=<low>-<high>
+#     The weights of the three parts (they're normalized), and the shape fit's range that
+#     maps to 0..1.
+#
+# grade <quality> <min score> [rank=<n>]
+#     The quality a score earns: the best grade whose score it reaches (and ranks).
+#
+# xp <quality>=<share> ...
+#     The Smithing XP a forged piece gives, as a share of its recipe's xp, by quality.
+#
+# technique <id>
+#     Something the smith can do, or a trick. Keys:
+#   name <display name>
+#   desc <text>             what it does; for tricks, how it's done (the window shows it
+#                           once it's known)
+#   strike <effect> [strength=x] [reach=n] [ideal=x] [heat=x] [cold=x]
+#                           a hammer blow, aimed and timed. Effects (C++): draw (thins
+#                           and lengthens where it lands), upset (thickens and shortens),
+#                           bevel (works an edge), point (tapers the nearer end), bend
+#                           (bends the bar down toward the nearer end), fold (folds it in
+#                           half), pack (packs the edge, no thinning). strength: at the
+#                           ideal power; reach: columns; ideal: the zone's middle; heat:
+#                           the heat a blow costs (default the `heat strike`); cold: below
+#                           this heat a blow may crack it (default 0.25)
+#   action                  a button: done at once (it's an event rules can name)
+#   quench                  ends the work
+#   rank 0|2|3|4            0 (default): known from the start. 2: a trick, discovered
+#                           the first time its rules are met (or read in a book): lifts a
+#                           Fine piece to Superior. 3 and 4: learned from books only, they
+#                           lift a piece to Masterwork and Legendary
+#   metals <metal> ...      the metals it works on (default all)
+#   rule <kind> ...         all of its rules met: it was applied. Names are technique
+#                           ids, or the events reheat (a reheat finished) and cooled (it
+#                           cooled dark in the air):
+#                             before <a> <b>          the first a before the first b
+#                             after <a> <b>           the last a after the last b
+#                             count <a> <n>           a at least n times
+#                             heat <a> <min> [<max>]  every a at a heat in [min, max]
+#                             hour <a> <from> <to>    every a between those hours (the
+#                                                     game's clock; it may wrap midnight)
+#                             timing <a> <min>        every a timed at least this well
+#                             finish <e1> <e2> ...    after the last blow, these happen in
+#                                                     this order (others may come between)
+#
+# class <weapon class>
+#     How a class is forged. Keys:
+#   name <display name>
+#   steps <technique>[:<n>] ...
+#                           the instructions, in order ("Draw out x3, Bevel x2, ...")
+#   billet <thickness>      the starting bar's thickness in cells (its length follows from
+#                           the shape's metal)
+#   shape                   then 14 rows of 48: '.' empty, 'X' metal, 'E' metal whose
+#                           column should be beveled (an edge). The bar is seen from the
+#                           side, its handle end on the left
+#
+# Books (data/items.txt `teaches <technique>`) teach the ranked techniques; town master
+# smiths sell them (data/shops.txt).
+
+metal copper 2 Copper
+metal iron 3 Iron
+metal silver 4 Silver
+metal gold 5 Gold
+metal moonsteel 6 Moonsteel
+
+meter period=1.4 zone=0.085 widen=0.03 max=1.7
+heat cool=0.035 strike=0.03 furnace=1 wait=4.5 range=7 cooled=0.3 quench=0.45 crack=1
+score shape=0.45 timing=0.25 steps=0.3 fit=0.35-0.85
+
+grade -1 0
+grade 0 0.4
+grade 1 0.68
+grade 2 0.68 rank=2
+grade 3 0.76 rank=3
+grade 4 0.84 rank=4
+
+xp -1=0.5 0=1 1=1.3 2=1.7 3=2.2 4=3
+
+# --- what every smith knows ---------------------------------------------------------------
+
+technique draw_out
+  name Draw out
+  strike draw strength=1.3 reach=6 ideal=0.72
+  desc Thins the bar where it lands and lengthens it both ways.
+
+technique flatten
+  name Flatten
+  strike upset strength=0.9 reach=4 ideal=0.8
+  desc Hits it end-on: thicker and shorter where it lands.
+
+technique bevel
+  name Bevel
+  strike bevel strength=1.2 reach=6 ideal=0.5
+  desc Works an edge along where it lands.
+
+technique point
+  name Point
+  strike point strength=1 reach=5 ideal=0.62
+  desc Tapers the nearer end to a point, drawing the tip out.
+
+technique bend
+  name Bend
+  strike bend strength=1 reach=3 ideal=0.45
+  desc Bends the bar down toward the nearer end.
+
+technique fold
+  name Fold
+  strike fold strength=1 reach=1 ideal=0.85 cold=0.6
+  desc Folds the bar onto itself: half as long, twice as thick. Only while it's hot!
+
+technique quench
+  name Quench
+  quench
+  desc Plunges it into the water: the work is done. Quench it while it glows.
+
+# --- tricks: nobody tells you these (rank 2) --------------------------------------------------
+
+technique folding
+  name Folding
+  rank 2
+  rule before fold draw_out
+  rule heat fold 0.6 1
+  desc Fold the bar while it glows bright, before drawing it out: layered steel.
+
+technique normalizing
+  name Normalizing
+  rank 2
+  rule finish reheat cooled reheat quench
+  desc After the last blow, reheat it and let it cool dark in the air, then heat it once more and quench.
+
+# --- from books: copper, iron and silver -----------------------------------------------------
+
+technique clay_temper
+  name Clay Temper
+  rank 3
+  metals copper iron silver
+  action
+  rule finish clay_temper quench
+  rule heat clay_temper 0.55 1
+  rule heat quench 0.6 1
+  desc After the last blow, coat it in clay while it glows, then quench it hot: a hard edge on a tough spine.
+
+technique planishing
+  name Planishing
+  rank 4
+  metals copper iron silver
+  strike pack strength=1 reach=5 ideal=0.3 cold=0.12
+  rule count planishing 3
+  rule after planishing draw_out
+  rule heat planishing 0.2 0.5
+  rule timing planishing 0.7
+  desc After drawing it out, three light, well-timed blows at a dull red heat close the grain.
+
+# --- from books: gold --------------------------------------------------------------------------
+
+technique hot_work
+  name Hot Work
+  rank 3
+  metals gold
+  rule heat draw_out 0.6 1
+  rule count draw_out 2
+  desc Soft gold forgives nothing cold: draw it out only while it glows orange or brighter.
+
+technique noon_quench
+  name Noon Quench
+  rank 4
+  metals gold
+  rule hour quench 11 14
+  rule heat quench 0.8 1
+  desc Quench it near white heat under the noon sun, between 11:00 and 14:00.
+
+# --- from books: moonsteel ---------------------------------------------------------------------
+
+technique star_folding
+  name Star Folding
+  rank 3
+  metals moonsteel
+  rule count fold 3
+  rule heat fold 0.75 1
+  rule before fold draw_out
+  desc Fold the moonsteel three times, each near white heat, before drawing it out.
+
+technique moonlit_quench
+  name Moonlit Quench
+  rank 4
+  metals moonsteel
+  rule hour quench 21 4
+  desc Quench it at night, under the moon, between 21:00 and 4:00.
+
+# --- the classes ---------------------------------------------------------------------------------
+
+class sword
+  name Sword
+  steps draw_out:3 bevel:2 point quench
+  billet 7
+  shape
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    .............EEEEEEEEEEEEEEEEEEEEEEEEEE.........
+    .....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXEEX......
+    .....XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXEXX.....
+    .............EEEEEEEEEEEEEEEEEEEEEEEEEEE........
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+
+class dagger
+  name Dagger
+  steps draw_out:2 bevel:2 point quench
+  billet 7
+  shape
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    ...................EEEEEEEEEEEEE................
+    .............XXXXXXXXXXXXXXXXXXXEX..............
+    .............XXXXXXXXXXXXXXXXXXXXXX.............
+    ...................EEEEEEEEEEEEEE...............
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+
+class spear
+  name Spear head
+  steps draw_out:2 point bevel:2 quench
+  billet 7
+  shape
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    .......................EEE......................
+    .....................EEXXXEEEE..................
+    .............XXXXXXXXXXXXXXXXXEXXX..............
+    .............XXXXXXXXXXXXXXXXXXXXXX.............
+    .............XXXXXXXXEXXXXXXEEEX................
+    ......................EEEEEE....................
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+
+class axe
+  name Axe head
+  steps flatten:2 draw_out bevel:2 quench
+  billet 7
+  shape
+    ................................................
+    ................................................
+    ................................................
+    ..............................EE................
+    ................XXXXX.......XXEE................
+    ................XXXXXXXXXXXXXXEE................
+    ................XXXXXXXXXXXXXXEE................
+    ................XXXXXXXXXXXXXXEE................
+    ................XXXXXXXXXXXXXXEE................
+    ................XXXXX....XXXXXEE................
+    ..........................XXXXEE................
+    ...........................XXXEE................
+    .............................XEE................
+    ................................................
+
+class hammer
+  name Hammer head
+  steps flatten:2 draw_out flatten quench
+  billet 4.5
+  shape
+    ................................................
+    ................................................
+    ................................................
+    .................XXX........XXX.................
+    .................XXXXXXXXXXXXXX.................
+    .................XXXXXXXXXXXXXX.................
+    .................XXXXXXXXXXXXXX.................
+    .................XXXXXXXXXXXXXX.................
+    .................XXXXXXXXXXXXXX.................
+    .................XXXXXXXXXXXXXX.................
+    .................XXX........XXX.................
+    ................................................
+    ................................................
+    ................................................
+
+class pickaxe
+  name Pickaxe head
+  steps draw_out:2 point:2 bend:2 quench
+  billet 7
+  shape
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    ................................................
+    ..................XXXXXXXX......................
+    ................XXXXXXXXXXXX....................
+    ...........XXXXXXXXXXXXXXXXXXXXXX...............
+    ........XXXXXXXXXXXXXXXXXXXXXXXXXXXX............
+    ........XXX..XXX............XXX..XXX............
+    .....XXX............................XXX.........
+    ....X..................................X........
+    ................................................
+    ................................................

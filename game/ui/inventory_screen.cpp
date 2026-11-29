@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "engine/platform/input.h"
 #include "engine/ui/font.h"
@@ -194,8 +195,8 @@ std::string InventoryScreen::sideTitle() const {
 
 std::optional<CraftingPanel::Context> InventoryScreen::craftingContext(const Context& ctx) const {
     if (!ctx.recipes || !ctx.skills || !ctx.playerSkills) return std::nullopt;
-    return CraftingPanel::Context{*ctx.recipes, ctx.items, *ctx.skills, *ctx.playerSkills, ctx.inventory.slots,
-                                  ctx.canvas, ctx.mouse, ctx.shift};
+    return CraftingPanel::Context{*ctx.recipes, ctx.items, *ctx.skills,  *ctx.playerSkills, ctx.inventory.slots,
+                                  ctx.canvas,   ctx.mouse, ctx.shift,    ctx.forgeable};
 }
 
 void InventoryScreen::openChest(std::uint64_t chestId, std::string title) {
@@ -206,8 +207,8 @@ void InventoryScreen::openChest(std::uint64_t chestId, std::string title) {
 
 void InventoryScreen::close(PlayerInventory& inventory, const Items& items, std::vector<ItemStack>& drops) {
     if (!held_.empty()) {
-        const int left = inventory.add(items.db(), held_.item, held_.count);
-        if (left > 0) drops.push_back({held_.item, left});
+        const int left = inventory.add(items.db(), held_);
+        if (left > 0) drops.push_back({held_.item, left, held_.quality});
         held_.clear();
     }
     mode_ = Mode::Closed;
@@ -274,9 +275,9 @@ void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std:
             const ItemStack* stack = slotStack(view, ctx);
             if (!stack || stack->empty()) return;
             if (view.group == Group::Stock) {
-                trade = {TradeRequest::Kind::Buy, stack->item, -1, input.shiftDown()};
+                trade = {TradeRequest::Kind::Buy, stack->item, -1, input.shiftDown(), stack->quality};
             } else {
-                trade = {TradeRequest::Kind::Sell, stack->item, playerSlot(view), input.shiftDown()};
+                trade = {TradeRequest::Kind::Sell, stack->item, playerSlot(view), input.shiftDown(), stack->quality};
             }
             return;
         }
@@ -323,7 +324,7 @@ void InventoryScreen::handleInput(const engine::Input& input, Context& ctx, std:
         drops.push_back(held_);
         held_.clear();
     } else {
-        drops.push_back({held_.item, 1});
+        drops.push_back({held_.item, 1, held_.quality});
         if (--held_.count <= 0) held_.clear();
     }
 }
@@ -382,6 +383,7 @@ void InventoryScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
             batch.image(&ctx.items.icons(), db.iconLayer(stack->item),
                         {view.rect.x + u * ui::kIconInset, view.rect.y + u * ui::kIconInset, u * kIconSize, u * kIconSize},
                         {255, 255, 255, kGreyAlpha});
+            ui::drawQualityMark(batch, canvas, db, stack->quality, view.rect);
         } else {
             ui::drawStackIcon(batch, canvas, ctx.items, *stack, view.rect);
         }
@@ -442,7 +444,7 @@ void InventoryScreen::drawTrade(engine::UiBatch& batch, const Context& ctx, cons
         if (view.group != Group::Stock) continue;
         const ItemStack* stack = slotStack(view, ctx);
         if (!stack || stack->empty()) continue;
-        const int price = trade.buyPrice(stack->item);
+        const int price = trade.buyPrice(stack->item, stack->quality);
         const std::string text = std::to_string(price);
         const float w = batch.textWidth(text, s);
         const float x = std::round((view.rect.x + 0.5f * (view.rect.w - w)) / u) * u;
@@ -471,8 +473,10 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
     const float u = canvas.px(1.0f);
     const ItemDb& db = ctx.items.db();
     const ItemDef* def = db.find(stack.item);
-    const std::string name = def ? def->name : stack.item;
+    const std::string name = db.displayName(stack);
+    const QualityDef& quality = db.quality(stack.quality);
     std::string kind = def ? capitalized(categoryName(def->category)) : "Unknown item";
+    if (def && !def->teaches.empty()) kind = "Book of the smith's craft";
     if (def && def->weapon != WeaponClass::None) kind += " - " + capitalized(weaponClassName(def->weapon));
     if (def && def->tier > 0 && (def->weapon != WeaponClass::None || !def->tool.empty())) {
         kind += ", tier " + std::to_string(def->tier);
@@ -484,37 +488,60 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
         Pal color;
     };
     std::vector<Extra> extras;
+    // A forged piece's quality and what it does: "Fine: damage +8%, worth x1.5".
+    std::string qualityLine;
+    if (stack.quality != 0) {
+        const auto percent = [](float scale) {
+            const int p = static_cast<int>(std::lround((scale - 1.0f) * 100.0f));
+            return (p >= 0 ? "+" : "") + std::to_string(p) + "%";
+        };
+        const auto times = [](float scale) {
+            char text[16];
+            std::snprintf(text, sizeof(text), "%g", static_cast<double>(std::round(scale * 10.0f) / 10.0f));
+            return std::string("x") + text;
+        };
+        qualityLine = quality.name + ":";
+        if (def && def->weapon != WeaponClass::None) qualityLine += " damage " + percent(quality.damage) + ",";
+        if (def && !def->tool.empty() && def->weapon == WeaponClass::None) qualityLine += " power " + percent(quality.power) + ",";
+        qualityLine += " worth " + times(quality.value);
+    }
     if (mode_ == Mode::Trade && ctx.trade) {
         const TradeDesk& trade = *ctx.trade;
         const std::string trader(ctx.traderName);
+        const int q = stack.quality;
         if (hovered.group == Group::Stock) {
-            const int price = trade.buyPrice(stack.item);
+            const int price = trade.buyPrice(stack.item, q);
             extras.push_back({"Price: " + coins(price) + "   (" + std::to_string(stack.count) + " left)",
                               ctx.coins >= 0 && price > ctx.coins ? Pal::Rose : Pal::Forest});
             extras.push_back({"Click: buy 1   Shift: " + std::to_string(TradeDesk::kManyBuy), Pal::Slate});
         } else if (!trade.buys(stack.item)) {
             extras.push_back({trader + " doesn't buy this", Pal::Rose});
         } else {
-            const int lot = trade.sellLot(stack.item);
-            const int each = trade.sellTotal(stack.item, lot);
+            const int lot = trade.sellLot(stack.item, q);
+            const int each = trade.sellTotal(stack.item, lot, q);
             extras.push_back({lot <= 1 ? "Sells for " + coins(each)
                                        : "Sells: " + std::to_string(lot) + " for " + coins(each),
                               stack.count < lot ? Pal::Umber : Pal::Forest});
             int all = stack.count;  // whole lots
-            while (all > 1 && trade.sellTotal(stack.item, all - 1) == trade.sellTotal(stack.item, all)) --all;
+            while (all > 1 && trade.sellTotal(stack.item, all - 1, q) == trade.sellTotal(stack.item, all, q)) --all;
             if (stack.count > lot) {
-                extras.push_back({"Shift: " + std::to_string(all) + " for " + coins(trade.sellTotal(stack.item, all)),
+                extras.push_back({"Shift: " + std::to_string(all) + " for " + coins(trade.sellTotal(stack.item, all, q)),
                                   Pal::Slate});
             }
         }
     }
+    if (def && !def->teaches.empty()) {
+        extras.insert(extras.begin(), {"RMB in hand: read it", Pal::Violet});
+    }
     const std::vector<std::string> lines =
         def ? engine::wrapText(batch.font(), def->description, kTooltipWidth) : std::vector<std::string>{};
     float w = std::max(batch.textWidth(name, s), batch.textWidth(kind, s));
+    w = std::max(w, batch.textWidth(qualityLine, s));
     for (const std::string& line : lines) w = std::max(w, batch.textWidth(line, s));
     for (const Extra& e : extras) w = std::max(w, batch.textWidth(e.text, s));
     const float lineH = u * static_cast<float>(batch.font().lineHeight);
-    const float h = u * 8 + lineH * 2 + (lines.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(lines.size())) +
+    const float h = u * 8 + lineH * (qualityLine.empty() ? 2.0f : 3.0f) +
+                    (lines.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(lines.size())) +
                     (extras.empty() ? 0.0f : u * 3 + lineH * static_cast<float>(extras.size()));
     // Beside the window holding the slot (right, else left), level with the slot, so it
     // never hides other slots; above the window if neither side has room.
@@ -541,11 +568,19 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
     x = std::round(std::max(x, 0.0f) / u) * u;
     y = std::round(std::clamp(y, u * 2, std::max(u * 2, screenH - h - u * 2)) / u) * u;
     ui::drawPanel(batch, canvas, {x, y, boxW, h}, Pal::PeachLight);
+    if (stack.quality != 0) {  // a forged piece: the tooltip framed in its quality's color
+        batch.border({x + u, y + u, boxW - 2 * u, h - 2 * u}, u, rgba(quality.color));
+    }
     float ty = y + u * 5;
-    batch.text(x + u * 6, ty, name, s, rgba(Pal::Black));
+    batch.text(x + u * 6, ty, name, s, rgba(stack.quality != 0 ? quality.color : Pal::Black));
     ty += lineH;
     batch.text(x + u * 6, ty, kind, s, rgba(def ? categoryColor(def->category) : Pal::Slate));
-    ty += lineH + u * 3;
+    ty += lineH;
+    if (!qualityLine.empty()) {
+        batch.text(x + u * 6, ty, qualityLine, s, rgba(quality.color));
+        ty += lineH;
+    }
+    ty += u * 3;
     for (const std::string& line : lines) {
         batch.text(x + u * 6, ty, line, s, rgba(Pal::Umber));
         ty += lineH;

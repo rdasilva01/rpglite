@@ -58,6 +58,7 @@ constexpr const char* kSkillsPath = RPGLITE_ASSET_DIR "/data/skills.txt";
 constexpr const char* kResourcesPath = RPGLITE_ASSET_DIR "/data/resources.txt";
 constexpr const char* kRecipesPath = RPGLITE_ASSET_DIR "/data/recipes.txt";
 constexpr const char* kShopsPath = RPGLITE_ASSET_DIR "/data/shops.txt";
+constexpr const char* kForgingPath = RPGLITE_ASSET_DIR "/data/forging.txt";
 constexpr float kHoldSeconds = 0.5f;  // holding E this long on a placed station picks it up
 constexpr float kRegrowKeepClear = 24.0f;  // harvested things don't grow back this close to the player
 constexpr float kGatherTextDistance = 30.0f;
@@ -116,6 +117,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     gathering_.setData(&resources_.db());
     loadRecipes();
     loadShops();
+    loadForging();
     buildShowcase();
     renderer_.setSeed(seed_);
     updateRenderLayers();
@@ -194,6 +196,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     applyCombatOptions();
     applySkillOptions();
     applyCraftingOptions(ctx);
+    applyForgeOptions(ctx);  // after --place and --skills
     applyTradeOptions(ctx);  // after --give and --coins
     player_.place(player_.body().position, player_.body().facing);
     if (!loaded || moved) {  // a loaded game keeps its respawn point
@@ -202,7 +205,8 @@ bool RpgApp::init(engine::AppContext& ctx) {
     }
     prevFollow_ = follow_;
 
-    engine::logInfo("world seed %u | F1: next view | F5: reload shaders + data | F2: lighting | F3: free camera | "
+    engine::logInfo("world seed %u | WASD: walk, Shift: run (Caps Lock: always run) | F1: next view | "
+                    "F5: reload shaders + data | F2: lighting | F3: free camera | "
                     "F4 (hold): fast-forward time | LMB/RMB: light/heavy attack, F: guard, C/Alt: dodge | Tab: inventory and crafting | K: skills | "
                     "Esc: release mouse | F6: save | F9: reload the save | F10: quit", seed_);
     return true;
@@ -283,6 +287,10 @@ bool RpgApp::loadRecipes() {
 
 bool RpgApp::loadShops() {
     return trading_.load(kShopsPath, items_.db(), workshop_.recipes());  // on errors the previous shops stay
+}
+
+bool RpgApp::loadForging() {
+    return forging_.load(kForgingPath, items_.db());  // on errors the previous data stays
 }
 
 bool RpgApp::loadResources() {
@@ -510,7 +518,7 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
     ambient.playerOnGround = player_.body().onGround;
     ambient.playerWalkPhase = player_.body().walkPhase;
     ambient.playerSpeed = player_.speed();
-    ambient.sprintSpeed = PlayerTuning{}.walkSpeed + 0.5f;
+    ambient.sprintSpeed = PlayerTuning{}.walkSpeed - 0.5f;  // running kicks up dust
     ambient.eye = followView(follow_, player_.body().position, 0.0f, 0.0f, 0.0).eye;
     if (freeCamera_) ambient.eye = flyCamera_.position;
     ambient.world = &world_;
@@ -538,6 +546,7 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
         if (!station || engine::length(station->position - player_.body().position) > Workshop::kUseRange) closeWindow();
     }
     tickTrade(dt);
+    tickForge(ctx, dt);
 }
 
 void RpgApp::render(engine::AppContext& ctx, float alpha) {
@@ -556,6 +565,7 @@ void RpgApp::render(engine::AppContext& ctx, float alpha) {
         if (resourcesOk) gathering_.setData(&resources_.db());
         const bool recipesOk = loadRecipes();
         const bool shopsOk = loadShops();  // with the items' values again
+        const bool forgingOk = loadForging();
         if (screen_.mode() == InventoryScreen::Mode::Trade && !trading_.isOpen()) closeWindow();
         if (materialsOk) {
             rebuildAfterMaterialsChange();
@@ -575,11 +585,11 @@ void RpgApp::render(engine::AppContext& ctx, float alpha) {
             bestiaryDirty_ = true;
         }
         engine::logInfo("reload: shaders %s, materials %s, items %s, characters %s, dialogue %s, creatures %s, weapons %s, "
-                        "skills %s, resources %s, recipes %s, shops %s",
+                        "skills %s, resources %s, recipes %s, shops %s, forging %s",
                         shadersOk ? "ok" : "FAILED", materialsOk ? "ok" : "FAILED", itemsOk ? "ok" : "FAILED",
                         charactersOk ? "ok" : "FAILED", dialogueOk ? "ok" : "FAILED", creaturesOk ? "ok" : "FAILED",
                         weaponsOk ? "ok" : "FAILED", skillsOk ? "ok" : "FAILED", resourcesOk ? "ok" : "FAILED",
-                        recipesOk ? "ok" : "FAILED", shopsOk ? "ok" : "FAILED");
+                        recipesOk ? "ok" : "FAILED", shopsOk ? "ok" : "FAILED", forgingOk ? "ok" : "FAILED");
     }
 
     switch (view_) {
@@ -768,7 +778,7 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
                       std::string(settlementKindName(currentSettlement_->kind)).c_str());
     }
     const int minutes = static_cast<int>(sky.hour * 60.0f);
-    char status[720];
+    char status[960];
     std::snprintf(status, sizeof(status),
                   "World  day %d %02d:%02d%s%s  player %.0f %.0f %.0f  %s  |  chunks %d drawn / %d loaded, %.2f ms each, "
                   "detail %d / %.2f ms  |  villagers %d drawn / %d  |  creatures %d drawn / %d  |  hp %.0f  |  fx %d  |  "
@@ -781,7 +791,8 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
                   static_cast<int>(villagers_.size()), creatureView_.drawn(), creatures_.alive(),
                   static_cast<double>(player_.vitals().health), static_cast<int>(particles_.size()), ui_.lastDrawCalls(),
                   freeCamera_ ? "FREE CAMERA: mouse look, WASD, Space/Ctrl, Shift, F3 back"
-                              : "WASD move, Shift sprint, Space jump, LMB light, RMB heavy/aim, F guard, C/Alt dodge, "
+                              : "WASD walk, Shift run (Caps Lock: always run), Space jump, LMB light, "
+                                "RMB heavy/aim, F guard, C/Alt dodge, "
                                 "mouse look, wheel zoom, E interact, Q drop, Tab/I inventory, K skills, 1-8 hotbar, "
                                 "Esc mouse, F1 views, F3 free camera, F4 fast-forward time, F6 save, F9 load save, "
                                 "F10 quit");
@@ -815,7 +826,13 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
         view.hint = preview->ok() ? std::string("LMB place   RMB turn") : std::string(placeBlockText(preview->block));
         view.hintColor = preview->ok() ? Pal::Cream : Pal::Pink;
     }
-    if (screen_.isOpen()) {
+    if (forgeScreen_.isOpen()) {
+        const float density = ctx.window.pixelDensity();
+        hud_.draw(batch, canvas, view);  // toasts from the bottom, under the window
+        const ForgeWorld w = forgeWorld();
+        forgeScreen_.draw(batch, {forging_, items_, canvas, {ctx.input.mouseX() * density, ctx.input.mouseY() * density},
+                                  w.furnaceNear, clock_.hour()});
+    } else if (screen_.isOpen()) {
         const InventoryScreen::Context context = screenContext(ctx);
         view.toastBottom = screen_.top(context) - canvas.px(4.0f);
         hud_.draw(batch, canvas, view);
@@ -851,6 +868,7 @@ InventoryScreen::Context RpgApp::screenContext(engine::AppContext& ctx) {
     context.skills = &skills_.db();
     context.playerSkills = &playerSkills_;
     context.shift = ctx.input.shiftDown();
+    context.forgeable = [this](const RecipeDef& recipe) { return forging_.forgeable(recipe, items_.db()); };
     context.coins = trading_.coins();
     context.coinFlash = trading_.flash();
     context.walletItem = kCoinItem;
@@ -878,14 +896,14 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
         cursorWanted_ = true;  // this click only takes the mouse back
     }
 
-    if (input.pressed(Key::Tab) || input.pressed(Key::I)) {
+    if ((input.pressed(Key::Tab) || input.pressed(Key::I)) && !forgeScreen_.isOpen()) {  // forging: Esc or Done only
         if (windowOpen()) {
             closeWindow();
         } else {
             openInventory(ctx);
         }
     }
-    if (input.pressed(Key::K)) {  // the Skills window (from the inventory: switches to it)
+    if (input.pressed(Key::K) && !forgeScreen_.isOpen()) {  // the Skills window (from the inventory: switches to it)
         if (skillsScreen_.isOpen()) {
             closeWindow();
         } else {
@@ -944,7 +962,7 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
         ItemStack& hand = inventory_.selectedStack();
         if (!hand.empty()) {
             const int count = input.ctrlDown() ? hand.count : 1;
-            dropInFront({hand.item, count});
+            dropInFront({hand.item, count, hand.quality});
             hand.count -= count;
             if (hand.count <= 0) hand.clear();
         }
@@ -963,7 +981,9 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
             trading_.trade(trade, w);
         }
         for (const ItemStack& stack : drops) dropInFront(stack);
-        if (craft.recipe) {  // at the open station, or (by hand) where the player stands
+        if (craft.recipe && craft.forge) {  // forging: the bar goes on this anvil
+            startForge(ctx, *craft.recipe, screen_.stationId());
+        } else if (craft.recipe) {  // at the open station, or (by hand) where the player stands
             PropInstance at;
             at.position = player_.body().position;
             at.yaw = player_.body().facing;
@@ -1045,7 +1065,9 @@ TradeWorld RpgApp::tradeWorld() {
     w.particles = &particles_;
     w.seed = seed_;
     w.toast = [this](const std::string& text, Pal color) { hud_.toast(text, {}, color); };
-    w.itemToast = [this](std::string_view item, int count) { hud_.itemToast(item, count, items_.db()); };
+    w.itemToast = [this](std::string_view item, int count, int quality) {
+        hud_.itemToast(item, count, items_.db(), quality);
+    };
     w.coinToast = [this](int coins) { hud_.coinToast(coins); };
     return w;
 }
@@ -1062,12 +1084,106 @@ void RpgApp::tickTrade(float dt) {
     if (!why->empty()) hud_.toast(*why, {}, Pal::Rose);
 }
 
+// --- forging -------------------------------------------------------------------------------
+
+bool RpgApp::furnaceNear(Vec3 at) const {
+    std::vector<PropInstance> found;
+    world_.propsNear(at, forging_.db().tuning().range, PropKind::Furnace, found);
+    return !found.empty();
+}
+
+ForgeWorld RpgApp::forgeWorld() {
+    ForgeWorld w;
+    w.inventory = &inventory_.slots;
+    w.items = &items_.db();
+    w.skills = &skills_.db();
+    w.playerSkills = &playerSkills_;
+    w.particles = &particles_;
+    w.anvil = player_.body().position;
+    if (const PropInstance* anvil = world_.findProp(forging_.anvil())) {
+        w.anvil = anvil->position + Vec3{0.0f, 0.86f, 0.0f};
+        w.anvilYaw = anvil->yaw;
+    }
+    w.hour = clock_.hour();
+    w.furnaceNear = furnaceNear(w.anvil);
+    w.seed = seed_;
+    w.give = [this](const ItemStack& stack) { giveStack(stack); };
+    w.addXp = [this](std::string_view skill, float xp) { addSkillXp(skill, xp); };
+    w.toast = [this](const std::string& text, Pal color) { hud_.toast(text, {}, color); };
+    return w;
+}
+
+// Forge on the crafting panel: the inputs go into the fire, the crafting window gives way to
+// the forging window.
+bool RpgApp::startForge(engine::AppContext& ctx, const RecipeDef& recipe, std::uint64_t anvil) {
+    const RecipeDef copy = recipe;  // closing the crafting window doesn't touch recipes, but be safe
+    ForgeWorld w = forgeWorld();
+    if (!forging_.start(copy, anvil, w)) return false;
+    if (screen_.isOpen()) {
+        std::vector<ItemStack> drops;
+        screen_.close(inventory_, items_, drops);
+        for (const ItemStack& stack : drops) dropInFront(stack);
+    }
+    forgeScreen_.open();
+    syncCursor(ctx);
+    return true;
+}
+
+// The forging window's clicks, the heat ticking, the sparks; --forge-script.
+void RpgApp::tickForge(engine::AppContext& ctx, float dt) {
+    if (!forgeScreen_.isOpen()) return;
+    ForgeWorld w = forgeWorld();
+    const PropInstance* anvil = world_.findProp(forging_.anvil());
+    if (!anvil || !forging_.active() || !player_.alive() ||
+        engine::length(anvil->position - player_.body().position) > Workshop::kUseRange + 1.0f) {
+        closeWindow();  // the anvil went away (or the player did): what's on it is quenched as it is
+        return;
+    }
+    const float density = ctx.window.pixelDensity();
+    const ForgeScreen::Context context{forging_, items_,
+                                       ui::Canvas::forWindow(ctx.window.pixelWidth(), ctx.window.pixelHeight()),
+                                       {ctx.input.mouseX() * density, ctx.input.mouseY() * density},
+                                       w.furnaceNear, clock_.hour()};
+    const ForgeRequest request = forgeScreen_.handleInput(ctx.input, context);
+    if (request.kind == ForgeRequest::Kind::Close) {
+        closeWindow();
+        return;
+    }
+    forging_.handle(request, w);
+    forging_.tick(dt, w);
+    tickForgeScript(dt);
+    forgeScreen_.tick(dt, forging_);
+}
+
+// RMB with a book in hand: its technique is learned for good and the book is used up.
+void RpgApp::readBook(const ItemDef& book) {
+    const TechniqueDef* t = forging_.db().technique(book.teaches);
+    const std::string name = t ? t->name : book.teaches;
+    switch (forging_.read(book)) {
+        case Forging::Read::NotABook: return;
+        case Forging::Read::Unknown: hud_.toast("The pages make no sense", {}, Pal::Rose); return;
+        case Forging::Read::Known: hud_.toast("You already know " + name, {}, Pal::Umber); return;
+        case Forging::Read::Learned: break;
+    }
+    ItemStack& stack = inventory_.selectedStack();
+    if (stack.item == book.id && --stack.count <= 0) stack.clear();
+    hud_.toast("Learned: " + name + "!", book.id, Pal::Violet);
+    floating_.add(player_.body().position + Vec3{0.0f, player_.height() + 0.45f, 0.0f}, name + "!", Pal::Lavender, true, 2.4f);
+    levelUpBurst(particles_, player_.body().position, player_.height(), engine::hashCombine(seed_ ^ 0xb00cu, ++booksRead_));
+    engine::logInfo("read %s: learned %s", book.id.c_str(), book.teaches.c_str());
+}
+
 void RpgApp::openSkills(engine::AppContext& ctx) {
     skillsScreen_.open();
     syncCursor(ctx);
 }
 
 void RpgApp::closeWindow() {
+    if (forgeScreen_.isOpen()) {  // a piece still on the anvil is quenched as it is
+        ForgeWorld w = forgeWorld();
+        forging_.close(w);
+        forgeScreen_.close();
+    }
     skillsScreen_.close();
     trading_.close();
     if (screen_.mode() == InventoryScreen::Mode::Chest) chests_.setOpen(screen_.chestId(), false);
@@ -1080,22 +1196,26 @@ void RpgApp::dropInFront(const ItemStack& stack) {
     if (stack.empty()) return;
     const Vec3 forward = forwardOf(player_.body().facing);
     const Vec3 hand = player_.body().position + Vec3{0.0f, 1.0f, 0.0f} + forward * 0.3f;
-    spawnGroundItem(stack.item, stack.count, hand, forward * kThrowSpeed + Vec3{0.0f, kThrowLift, 0.0f});
+    spawnGroundItem(stack.item, stack.count, hand, forward * kThrowSpeed + Vec3{0.0f, kThrowLift, 0.0f}, stack.quality);
 }
 
-std::uint32_t RpgApp::spawnGroundItem(std::string_view item, int count, Vec3 position, Vec3 velocity) {
-    return groundItems_.spawn(item, count, position, velocity);
+std::uint32_t RpgApp::spawnGroundItem(std::string_view item, int count, Vec3 position, Vec3 velocity, int quality) {
+    return groundItems_.spawn(item, count, position, velocity, quality);
 }
 
 void RpgApp::giveItems(std::string_view item, int count) {
-    if (item == kCoinItem) {  // into the wallet
-        hud_.coinToast(trading_.addCoins(count));
+    giveStack({std::string(item), count, 0});
+}
+
+void RpgApp::giveStack(const ItemStack& stack) {
+    if (stack.item == kCoinItem) {  // into the wallet
+        hud_.coinToast(trading_.addCoins(stack.count));
         return;
     }
-    const int left = inventory_.add(items_.db(), item, count);
-    if (count > left) hud_.itemToast(item, count - left, items_.db());
+    const int left = inventory_.add(items_.db(), stack);
+    if (stack.count > left) hud_.itemToast(stack.item, stack.count - left, items_.db(), stack.quality);
     if (left > 0) {
-        spawnGroundItem(item, left, player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, {});
+        spawnGroundItem(stack.item, left, player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, {}, stack.quality);
         hud_.toast("Inventory full", {}, Pal::Rose);
     }
 }
@@ -1161,7 +1281,7 @@ void RpgApp::registerInteractions() {
                                it.position = g->position;
                                it.promptHeight = 0.4f;
                                it.verb = "Pick up";
-                               it.name = std::string(items_.db().name(g->stack.item));
+                               it.name = items_.db().displayName(g->stack);
                                it.icon = g->stack.item;
                                it.count = g->stack.count;
                                out.push_back(std::move(it));
@@ -1176,14 +1296,14 @@ void RpgApp::registerInteractions() {
                                hud_.coinToast(trading_.addCoins(stack.count));
                                return;
                            }
-                           const int taken = stack.count - inventory_.add(items_.db(), stack.item, stack.count);
+                           const int taken = stack.count - inventory_.add(items_.db(), stack);
                            if (taken <= 0) {
                                hud_.toast("Inventory full", {}, Pal::Rose);
                                return;
                            }
                            g->stack.count -= taken;
                            if (g->stack.count <= 0) groundItems_.remove(g->id);
-                           hud_.itemToast(stack.item, taken, items_.db());
+                           hud_.itemToast(stack.item, taken, items_.db(), stack.quality);
                        }});
     // Chests.
     interactions_.add({"chests",
@@ -1327,6 +1447,12 @@ const ItemDef* RpgApp::handItem() const {
     return stack.empty() ? nullptr : items_.db().find(stack.item);
 }
 
+ToolStats RpgApp::handTool() const {
+    ToolStats tool = toolStats(handItem());
+    tool.power *= items_.db().quality(inventory_.selectedStack().quality).power;
+    return tool;
+}
+
 CombatWorld RpgApp::combatWorld() {
     CombatWorld w;
     w.creatures = &creatures_;
@@ -1337,6 +1463,7 @@ CombatWorld RpgApp::combatWorld() {
     w.takeItem = [this](std::string_view item) { return inventory_.remove(item, 1) == 1; };
     const ItemDef* hand = handItem();
     w.damageScale = playerSkills_.damageScale(skills_.db(), skills_.db().forWeapon(hand ? hand->weapon : WeaponClass::None));
+    if (hand) w.damageScale *= items_.db().quality(inventory_.selectedStack().quality).damage;  // a forged piece's quality
     // With a tool in hand and no creature about, swings turn toward what it gathers.
     w.fallbackTarget = [this](Vec3 from, float yaw, float range, float halfAngle) -> std::optional<Vec3> {
         const ToolStats tool = toolStats(handItem());
@@ -1374,9 +1501,9 @@ WorkshopWorld RpgApp::workshopWorld() {
     w.colliders = colliders_;
     w.give = [this](std::string_view item, int count) { giveItems(item, count); };
     w.made = [this](const ItemStack& made, int leftover) {
-        if (made.count > leftover) hud_.itemToast(made.item, made.count - leftover, items_.db());
+        if (made.count > leftover) hud_.itemToast(made.item, made.count - leftover, items_.db(), made.quality);
         if (leftover > 0) {
-            spawnGroundItem(made.item, leftover, player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, {});
+            spawnGroundItem(made.item, leftover, player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, {}, made.quality);
             hud_.toast("Inventory full", {}, Pal::Rose);
         }
     };
@@ -1429,7 +1556,7 @@ void RpgApp::tickGathering(float dt) {
     in.swing = runner.swing();
     in.charge = runner.charge();
     in.reach = combat_.stats().reach;
-    in.tool = player_.alive() ? toolStats(handItem()) : ToolStats{};
+    in.tool = player_.alive() ? handTool() : ToolStats{};
     in.hitCreature = combat_.swingHitCreature();
     gatherEvents_.clear();
     gathering_.tick(dt, in, gatherWorld(), gatherEvents_);
@@ -1469,8 +1596,14 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
     if (control) {
         intent.forward = (input.down(Key::W) ? 1.0f : 0.0f) - (input.down(Key::S) ? 1.0f : 0.0f);
         intent.right = (input.down(Key::D) ? 1.0f : 0.0f) - (input.down(Key::A) ? 1.0f : 0.0f);
-        intent.sprint = input.down(Key::LShift);
         intent.jump = input.pressed(Key::Space);
+        // W walks, Shift runs (no stamina: stamina is for fighting and dodging); Caps Lock
+        // toggles "always run", where W runs and Shift walks.
+        if (input.pressed(Key::CapsLock)) {
+            alwaysRun_ = !alwaysRun_;
+            hud_.toast(alwaysRun_ ? "Always run: on (Shift walks)" : "Always run: off (Shift runs)", {}, Pal::Black);
+        }
+        intent.walk = paceFor(input.down(Key::LShift) || input.down(Key::RShift), alwaysRun_) == Pace::Walk;
     }
 
     // --autoharvest and --autofight: walk up to something (screenshots).
@@ -1508,6 +1641,10 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
         in.buttons.primaryPressed = in.buttons.primaryDown = false;
         in.buttons.secondaryPressed = in.buttons.secondaryDown = false;
         in.aim = false;
+    }
+    if (hand && !hand->teaches.empty()) {  // a book: RMB reads it
+        if (in.buttons.secondaryPressed && player_.controllable()) readBook(*hand);
+        in.buttons.secondaryPressed = in.buttons.secondaryDown = false;
     }
     if (hand && hand->food.edible()) {  // RMB is the food's, not a heavy punch
         if (in.buttons.secondaryPressed && !eating_.active() && player_.controllable()) {
@@ -1612,7 +1749,7 @@ void RpgApp::tickCreatures(engine::AppContext& ctx, float dt) {
     who.position = player_.body().position;
     const float speed = player_.speed();
     who.moving = speed > 0.6f;
-    who.sprinting = speed > PlayerTuning{}.walkSpeed + 0.5f;
+    who.sprinting = speed > PlayerTuning{}.walkPace + 0.8f;  // running is noisy; walking isn't
     who.targetable = player_.alive();
     who.height = player_.height();
     CreatureWorld world;

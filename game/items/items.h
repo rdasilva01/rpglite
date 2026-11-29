@@ -11,7 +11,9 @@
 
 #include "engine/gfx/color.h"
 #include "engine/gfx/texture_array.h"
+#include "game/items/inventory.h"
 #include "game/items/loot.h"
+#include "game/palette.h"
 
 namespace rpg {
 
@@ -86,7 +88,25 @@ struct ItemDef {
     int iconLayer = 0;  // layer in the icon texture (ItemDb::iconPixels)
 
     float groundSize() const;
+    // A book (`teaches <technique>`): reading it (RMB in hand) teaches a forging
+    // technique (data/forging.txt). Empty: not a book.
+    std::string teaches;
 };
+
+// What a quality does (`quality` lines in data/items.txt; see ItemStack::quality): its
+// name ("Fine Iron Sword"; Common adds nothing to names), the color of its frame and pip
+// on icons and of its name in tooltips, and what it multiplies: a weapon's damage, a
+// tool's power and the value (shops' prices) of anything of that quality.
+struct QualityDef {
+    int level = 0;
+    std::string name;
+    Pal color = Pal::Stone;
+    float damage = 1.0f;
+    float power = 1.0f;
+    float value = 1.0f;
+};
+// The agreed table, used for any level data/items.txt doesn't set.
+const QualityDef& defaultQuality(int level);
 
 // Every item definition, looked up by id. Built by parse() from data/items.txt.
 class ItemDb {
@@ -106,7 +126,13 @@ public:
     // the name, and a "?" icon.
     int maxStack(std::string_view id) const;
     std::string_view name(std::string_view id) const;
+    // The name with its quality: "Fine Iron Sword" (Common: just "Iron Sword").
+    std::string displayName(std::string_view id, int quality) const;
+    std::string displayName(const ItemStack& stack) const { return displayName(stack.item, stack.quality); }
     int iconLayer(std::string_view id) const;
+    // What a quality does (clamped to kMinQuality..kMaxQuality).
+    const QualityDef& quality(int level) const;
+    void setQuality(const QualityDef& def);
     int unknownIconLayer() const { return static_cast<int>(items_.size()); }
 
     // All icons as texture-array layers: one per item in order, then the unknown icon.
@@ -119,6 +145,8 @@ private:
     };
     std::vector<ItemDef> items_;
     std::unordered_map<std::string, std::size_t, Hash, std::equal_to<>> index_;
+    std::array<QualityDef, kQualityCount> qualities_ = defaultQualities();
+    static std::array<QualityDef, kQualityCount> defaultQualities();
 };
 
 // Black (Pal::Black) outline around the opaque pixels of an icon: every transparent pixel

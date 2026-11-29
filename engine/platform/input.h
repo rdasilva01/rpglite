@@ -13,7 +13,7 @@ namespace engine {
 enum class Key : std::uint16_t {
     A = 4, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
     Num1 = 30, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0,
-    Return = 40, Escape = 41, Backspace = 42, Tab = 43, Space = 44,
+    Return = 40, Escape = 41, Backspace = 42, Tab = 43, Space = 44, CapsLock = 57,
     F1 = 58, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
     Right = 79, Left = 80, Down = 81, Up = 82,
     LCtrl = 224, LShift = 225, LAlt = 226, RCtrl = 228, RShift = 229, RAlt = 230,

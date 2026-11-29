@@ -71,6 +71,8 @@ public:
 
         if (key == "item") {
             startItem(words);
+        } else if (key == "quality") {
+            parseQuality(words);
         } else if (key == "color") {
             parseColor(words, current_ ? current_->legend : legend_);
         } else if (!current_) {
@@ -119,6 +121,9 @@ public:
         } else if (key == "places") {
             if (words.size() != 2) return error("expected 'places <station>'");
             current_->def.places = std::string(words[1]);
+        } else if (key == "teaches") {
+            if (words.size() != 2) return error("expected 'teaches <technique>'");
+            current_->def.teaches = std::string(words[1]);
         } else if (key == "outline") {
             if (words.size() != 2 || (words[1] != "on" && words[1] != "off")) return error("expected 'outline on|off'");
             current_->outline = words[1] == "on";
@@ -135,8 +140,8 @@ public:
             parseRecolor(words);
         } else {
             error("unknown key '" + std::string(key) +
-                  "' (keys: item name category weapon stack damage speed reach tier tool look food places value size "
-                  "desc icon icon_from recolor color outline)");
+                  "' (keys: item name category weapon stack damage speed reach tier tool look food places teaches "
+                  "value size desc icon icon_from recolor color outline; top level: quality color)");
         }
     }
 
@@ -232,6 +237,40 @@ private:
             if (!rgb) return error("recolor: unknown color '" + std::string(w.substr(2)) + "' (see game/palette.h)");
             current_->recolor[w[0]] = engine::toRgba8(*rgb);
         }
+    }
+
+    // quality <level> <name> [damage=x] [power=x] [value=x] [color=<palette color>]
+    void parseQuality(const std::vector<std::string_view>& words) {
+        const std::optional<int> level = words.size() >= 3 ? engine::parseInt(words[1]) : std::nullopt;
+        if (!level || *level < kMinQuality || *level > kMaxQuality) {
+            return error("expected 'quality <" + std::to_string(kMinQuality) + ".." + std::to_string(kMaxQuality) +
+                         "> <name> [damage=x] [power=x] [value=x] [color=<palette color>]'");
+        }
+        QualityDef def = defaultQuality(*level);
+        def.name = std::string(words[2]);
+        for (std::size_t i = 3; i < words.size(); ++i) {
+            const std::size_t eq = words[i].find('=');
+            const std::string_view name = words[i].substr(0, eq);
+            const std::string_view value = eq == std::string_view::npos ? std::string_view() : words[i].substr(eq + 1);
+            if (name == "color") {
+                const std::optional<Pal> pal = findPal(value);
+                if (!pal) return error("quality: unknown color '" + std::string(value) + "' (see game/palette.h)");
+                def.color = *pal;
+                continue;
+            }
+            const std::optional<float> v = engine::parseFloat(value);
+            if (!v || *v <= 0.0f || *v > 100.0f) return error("quality: expected '" + std::string(name) + "=<above 0>'");
+            if (name == "damage") {
+                def.damage = *v;
+            } else if (name == "power") {
+                def.power = *v;
+            } else if (name == "value") {
+                def.value = *v;
+            } else {
+                return error("quality: unknown setting '" + std::string(name) + "' (damage power value color)");
+            }
+        }
+        out_.setQuality(def);
     }
 
     // look <part>=<material> ...
@@ -374,6 +413,39 @@ std::string_view weaponClassName(WeaponClass weapon) {
         case WeaponClass::Pickaxe: return "pickaxe";
     }
     return "";
+}
+
+const QualityDef& defaultQuality(int level) {
+    static const std::array<QualityDef, kQualityCount> table = {{
+        {-1, "Flawed", Pal::Slate, 0.85f, 0.85f, 0.5f},
+        {0, "Common", Pal::Stone, 1.0f, 1.0f, 1.0f},
+        {1, "Fine", Pal::Forest, 1.08f, 1.08f, 1.5f},
+        {2, "Superior", Pal::Denim, 1.16f, 1.16f, 2.5f},
+        {3, "Masterwork", Pal::Violet, 1.28f, 1.28f, 5.0f},
+        {4, "Legendary", Pal::Ochre, 1.4f, 1.4f, 10.0f},
+    }};
+    return table[static_cast<std::size_t>(clampQuality(level) - kMinQuality)];
+}
+
+std::array<QualityDef, kQualityCount> ItemDb::defaultQualities() {
+    std::array<QualityDef, kQualityCount> out;
+    for (int q = kMinQuality; q <= kMaxQuality; ++q) out[static_cast<std::size_t>(q - kMinQuality)] = defaultQuality(q);
+    return out;
+}
+
+const QualityDef& ItemDb::quality(int level) const {
+    return qualities_[static_cast<std::size_t>(clampQuality(level) - kMinQuality)];
+}
+
+void ItemDb::setQuality(const QualityDef& def) {
+    QualityDef& slot = qualities_[static_cast<std::size_t>(clampQuality(def.level) - kMinQuality)];
+    slot = def;
+    slot.level = clampQuality(def.level);
+}
+
+std::string ItemDb::displayName(std::string_view id, int quality) const {
+    if (quality == 0) return std::string(name(id));
+    return this->quality(quality).name + " " + std::string(name(id));
 }
 
 float ItemDef::groundSize() const {

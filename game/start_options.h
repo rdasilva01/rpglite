@@ -99,9 +99,10 @@ struct RpgOptions {
     bool eat = false;
     // --autofight: attack whatever creature comes close (screenshots of fights).
     bool autofight = false;
-    // --move walk|run|sprint|zigzag|stop|jump[:<yaw>]: moves the player by itself (screenshots
-    // of how moving looks): toward <yaw> (radians, world; default the way it starts facing).
-    // walk strolls at a villager's pace; run is the normal pace.
+    // --move walk|run|stroll|sprint|zigzag|stop|jump[:<yaw>]: moves the player by itself
+    // (screenshots of how moving looks): toward <yaw> (radians, world; default the way it
+    // starts facing). walk is W's walk, run Shift's run (zigzag, stop and jump run too),
+    // stroll a villager's pace, sprint the old sprint (scripts only).
     std::string move;
     // --freeze-after <seconds>: the world stops after this much simulated time (the frame
     // keeps rendering): screenshots of a precise moment. 0: never.
@@ -124,6 +125,18 @@ struct RpgOptions {
     std::string skills;
     std::string spawnNearOre;
     bool autoharvest = false;
+    // Forging. --forge <item>: the forging window for the anvil recipe making it, at the
+    // anvil nearest the player (one placed in front when none is in reach), its inputs
+    // given (and Smithing raised to the recipe's level). --forge-script <step>,...: plays
+    // the work, a step every --forge-step seconds of simulation: <technique>[:<x>[:<power>]]
+    // (a blow at column x, the needle at power; defaults: the bar's middle, the zone's
+    // middle), aim:<technique>:<x> (aimed, the needle left swinging), reheat, wait:<s>, an
+    // action's id, quench, done (the reveal closed). --learn <id>,...|all: those
+    // techniques and tricks known.
+    std::string forge;
+    std::string forgeScript;
+    float forgeStep = 0.45f;
+    std::string learn;
     // Which of these the command line set (they then apply over a loaded save).
     bool cameraSet = false;
     bool startHourSet = false;
@@ -155,6 +168,8 @@ struct StartTimers {
     int autoharvestTicks = 0;
     int autoharvestStart = -1;  // props harvested when it began
     bool reloaded = false;      // --reload-after has pressed F9
+    std::size_t forgeStep = 0;  // --forge-script: the next step
+    float forgeWait = 0.6f;     // ...and the seconds until it
 };
 
 // Reads the command line into the engine's config (--quit-after, --screenshot,

@@ -183,3 +183,18 @@ TEST_CASE("ground items: pickable props' items reuse the prop model, resting on 
     for (const engine::LitVertex& v : m.vertices) maxX = std::max(maxX, v.position.x);
     CHECK(2.0f * maxX == doctest::Approx(sword.groundSize()));
 }
+
+TEST_CASE("ground items: only stacks of the same quality merge; the quality stays with the stack") {
+    GroundItems items;
+    items.spawn("coin", 4, {0.0f, 2.5f, 0.0f}, {}, 0);
+    items.spawn("coin", 3, {0.2f, 3.0f, 0.1f}, {}, 2);  // another quality: stays apart
+    items.spawn("coin", 1, {0.1f, 2.8f, 0.0f}, {}, 2);  // ...but meets its own
+    items.spawn("coin", 1, {0.1f, 2.6f, 0.1f}, {}, 9);  // clamped to the best there is
+    run(items, flat, 200);
+    REQUIRE(items.size() == 3);
+    for (const GroundItem& g : items.items()) {
+        if (g.stack.quality == 0) CHECK(g.stack.count == 4);
+        if (g.stack.quality == 2) CHECK(g.stack.count == 4);
+        if (g.stack.quality == kMaxQuality) CHECK(g.stack.count == 1);
+    }
+}

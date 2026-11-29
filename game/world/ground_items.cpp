@@ -47,10 +47,10 @@ Bounds boundsOf(const MeshData& mesh) {
 
 }  // namespace
 
-std::uint32_t GroundItems::spawn(std::string_view item, int count, Vec3 position, Vec3 velocity) {
+std::uint32_t GroundItems::spawn(std::string_view item, int count, Vec3 position, Vec3 velocity, int quality) {
     GroundItem g;
     g.id = nextId_++;
-    g.stack = {std::string(item), count};
+    g.stack = {std::string(item), count, clampQuality(quality)};
     g.position = g.prevPosition = position;
     g.velocity = velocity;
     g.yaw = g.prevYaw = engine::unitFloat(engine::hash32(g.id)) * engine::kTwoPi;
@@ -124,11 +124,11 @@ void GroundItems::tick(float dt, const SurfaceFn& ground, const ColliderQuery& c
         }
         g.position = p;
 
-        // Settled next to a stack of the same item with room: join it (the older one).
+        // Settled next to a stack of the same item and quality with room: join it (the older one).
         if (g.settled && maxStack) {
             const int most = maxStack(g.stack.item);
             for (GroundItem& other : items_) {
-                if (&other == &g || !other.settled || other.stack.empty() || other.stack.item != g.stack.item) continue;
+                if (&other == &g || !other.settled || other.stack.empty() || !other.stack.sameKind(g.stack)) continue;
                 if (other.stack.count + g.stack.count > most) continue;
                 if (engine::length(other.position - g.position) > kMergeDistance) continue;
                 other.stack.count += g.stack.count;

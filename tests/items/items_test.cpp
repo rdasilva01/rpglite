@@ -206,3 +206,52 @@ TEST_CASE("items: data/items.txt parses and has what the game and world need") {
         CHECK_MESSAGE(!item.description.empty(), item.id);
     }
 }
+
+TEST_CASE("items: the quality table, its defaults and quality names") {
+    ItemDb db;
+    std::vector<std::string> errors;
+    std::string icon;
+    for (int i = 0; i < 16; ++i) icon += "................\n";
+    REQUIRE(ItemDb::parse("quality 1 Polished damage=1.1 power=1.2 value=2 color=Mint\n"
+                          "quality 4 Mythic\n"
+                          "item sword\nname Iron Sword\nicon\n" + icon,
+                          db, errors));
+    CHECK(db.quality(1).name == "Polished");
+    CHECK(db.quality(1).damage == doctest::Approx(1.1f));
+    CHECK(db.quality(1).power == doctest::Approx(1.2f));
+    CHECK(db.quality(1).value == doctest::Approx(2.0f));
+    CHECK(db.quality(1).color == Pal::Mint);
+    CHECK(db.quality(4).name == "Mythic");
+    CHECK(db.quality(4).damage == doctest::Approx(1.4f));  // unset: the default table's
+    CHECK(db.quality(-1).name == "Flawed");
+    CHECK(db.quality(-1).value == doctest::Approx(0.5f));
+    CHECK(db.quality(-7).level == -1);  // clamped
+    CHECK(db.displayName("sword", 0) == "Iron Sword");
+    CHECK(db.displayName("sword", 1) == "Polished Iron Sword");
+    CHECK(db.displayName(ItemStack{"sword", 1, -1}) == "Flawed Iron Sword");
+
+    for (const char* bad : {"quality 5 Godly\n", "quality 1\n", "quality 1 Fine damage=0\n", "quality 1 Fine color=Plaid\n",
+                            "quality 1 Fine luck=2\n"}) {
+        errors.clear();
+        ItemDb out;
+        CHECK_FALSE(ItemDb::parse(bad, out, errors));
+        CHECK(errors.size() == 1);
+    }
+
+    // The game's table is the agreed one.
+    ItemDb game;
+    errors.clear();
+    const std::optional<std::string> text = engine::readTextFile(RPGLITE_ASSET_DIR "/data/items.txt");
+    REQUIRE(text.has_value());
+    REQUIRE(ItemDb::parse(*text, game, errors));
+    const float damage[] = {0.85f, 1.0f, 1.08f, 1.16f, 1.28f, 1.4f};
+    const float value[] = {0.5f, 1.0f, 1.5f, 2.5f, 5.0f, 10.0f};
+    const char* names[] = {"Flawed", "Common", "Fine", "Superior", "Masterwork", "Legendary"};
+    for (int q = kMinQuality; q <= kMaxQuality; ++q) {
+        const QualityDef& def = game.quality(q);
+        CHECK(def.name == names[q + 1]);
+        CHECK(def.damage == doctest::Approx(damage[q + 1]));
+        CHECK(def.power == doctest::Approx(damage[q + 1]));
+        CHECK(def.value == doctest::Approx(value[q + 1]));
+    }
+}

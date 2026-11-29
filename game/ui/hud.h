@@ -36,8 +36,9 @@ public:
     // A short message in the bottom-right corner that fades after a few seconds, with an
     // optional item icon.
     void toast(std::string text, std::string iconItem = {}, Pal textColor = Pal::Black);
-    // "+3 Stick" with its icon. Pickups of the same item in quick succession add up.
-    void itemToast(std::string_view item, int count, const ItemDb& db);
+    // "+3 Stick" with its icon ("+1 Fine Iron Sword", in the quality's color). Pickups of the
+    // same item and quality in quick succession add up.
+    void itemToast(std::string_view item, int count, const ItemDb& db, int quality = 0);
     // "+25 Woodcutting" with the skill's icon, in Violet. XP for the same skill in quick
     // succession adds up.
     void xpToast(std::string_view skill, std::string_view name, float xp, std::string icon);
@@ -98,6 +99,7 @@ private:
     float clock_ = 0.0f;  // seconds, for blinking
     float coinGlint_ = 0.0f;   // 1 when the wallet changed, fading
     std::string handItem_;     // the item in the selected hotbar slot, to show its name when it changes
+    int handQuality_ = 0;
     int handSlot_ = -1;
     float handAge_ = 99.0f;
 };

@@ -47,6 +47,29 @@ void drawStackIcon(engine::UiBatch& batch, const Canvas& canvas, const Items& it
     const float inset = canvas.px(static_cast<float>(kIconInset));
     const float size = canvas.px(static_cast<float>(kIconSize));
     batch.image(&items.icons(), items.db().iconLayer(stack.item), {slot.x + inset, slot.y + inset, size, size});
+    drawQualityMark(batch, canvas, items.db(), stack.quality, slot);
+}
+
+void drawQualityMark(engine::UiBatch& batch, const Canvas& canvas, const ItemDb& db, int quality, engine::UiRect slot) {
+    if (quality == 0) return;
+    const float u = canvas.px(1.0f);
+    const engine::Rgba8 c = rgba(db.quality(quality).color);
+    // A frame just inside the slot's border...
+    batch.border({slot.x + u, slot.y + u, slot.w - 2 * u, slot.h - 2 * u}, u, c);
+    // ...and an inked pip in the top-left corner, with one more dot per level above Fine
+    // (a Flawed piece: a dark pip with a crack).
+    batch.rect({slot.x, slot.y, u * 5, u * 5}, rgba(Pal::Black));
+    batch.rect({slot.x + u, slot.y + u, u * 3, u * 3}, c);
+    if (quality < 0) {
+        batch.rect({slot.x + u * 2, slot.y + u, u, u * 2}, rgba(Pal::Black));
+    } else {
+        batch.rect({slot.x + u * 2, slot.y + u * 2, u, u}, rgba(Pal::Cream));
+    }
+    for (int i = 1; i < quality && i < 4; ++i) {  // Superior one dot, Masterwork two, Legendary three
+        const float x = slot.x + u * static_cast<float>(5 + 3 * (i - 1));
+        batch.rect({x, slot.y, u * 3, u * 3}, rgba(Pal::Black));
+        batch.rect({x + u, slot.y + u, u, u}, c);
+    }
 }
 
 void drawStackCount(engine::UiBatch& batch, const Canvas& canvas, const ItemStack& stack, engine::UiRect slot) {

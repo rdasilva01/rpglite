@@ -10,6 +10,7 @@
 namespace rpg {
 
 class Items;
+class ItemDb;
 
 // Shared look and metrics of the game's UI. Layout is in UI pixels: one UI pixel is
 // `scale` screen pixels, so everything (font, icons, borders) stays on one pixel grid.
@@ -70,6 +71,10 @@ void drawSlot(engine::UiBatch& batch, const Canvas& canvas, engine::UiRect r, Sl
 // The stack's icon inside a slot rect (icon pass).
 void drawStackIcon(engine::UiBatch& batch, const Canvas& canvas, const Items& items, const ItemStack& stack,
                    engine::UiRect slot);
+// A forged piece's quality on its slot (not for Common): a frame just inside the slot and a
+// pip in its top-left corner, in the quality's color (flat rects: any pass after the
+// slot's frame). drawStackIcon draws it.
+void drawQualityMark(engine::UiBatch& batch, const Canvas& canvas, const ItemDb& db, int quality, engine::UiRect slot);
 // Its count in the slot's bottom-right corner, when more than one (text pass).
 void drawStackCount(engine::UiBatch& batch, const Canvas& canvas, const ItemStack& stack, engine::UiRect slot);
 // A small gold coin (kCoinSize UI pixels square, inked), its top-left at (x, y): beside

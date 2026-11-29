@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -93,6 +94,7 @@ public:
         const SkillDb* skills = nullptr;
         const PlayerSkills* playerSkills = nullptr;
         bool shift = false;
+        std::function<bool(const RecipeDef&)> forgeable{};  // recipes the crafting panel offers to forge
         // The wallet, shown in the backpack's title (-1: not shown), glinting while
         // coinFlash (0..1) is up. Clicks on `walletItem` stacks in a chest add them to
         // *wallet instead (null: they're picked up like anything else).

@@ -78,4 +78,12 @@ constexpr std::optional<engine::Rgb8> findColor(std::string_view name) {
     return std::nullopt;
 }
 
+// The palette entry with that name.
+constexpr std::optional<Pal> findPal(std::string_view name) {
+    for (std::size_t i = 0; i < kPalette.size(); ++i) {
+        if (kPalette[i].name == name) return static_cast<Pal>(i);
+    }
+    return std::nullopt;
+}
+
 }  // namespace rpg

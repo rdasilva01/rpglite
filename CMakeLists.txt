@@ -107,6 +107,10 @@ add_library(game STATIC
   game/env/sky_field.cpp
   game/env/time_of_day.cpp
   game/env/weather.cpp
+  game/forging/forge_data.cpp
+  game/forging/forge_piece.cpp
+  game/forging/forge_session.cpp
+  game/forging/forging.cpp
   game/gallery.cpp
   game/gathering/gathering.cpp
   game/gathering/gathering_view.cpp
@@ -141,6 +145,7 @@ add_library(game STATIC
   game/trade/trading.cpp
   game/trade/values.cpp
   game/ui/floating_text.cpp
+  game/ui/forge_screen.cpp
   game/ui/crafting_panel.cpp
   game/ui/hud.cpp
   game/ui/inventory_screen.cpp
@@ -193,6 +198,7 @@ if(RPGLITE_BUILD_TESTS)
     tests/crafting/crafting_test.cpp
     tests/creatures/creatures_test.cpp
     tests/env/ambience_test.cpp
+    tests/forging/forging_test.cpp
     tests/gfx/mesh_data_test.cpp
     tests/gathering/gathering_test.cpp
     tests/gfx/particles_test.cpp

@@ -28,6 +28,7 @@
 #include "game/env/ambient_life.h"
 #include "game/env/time_of_day.h"
 #include "game/env/weather.h"
+#include "game/forging/forging.h"
 #include "game/gallery.h"
 #include "game/gathering/gathering.h"
 #include "game/gathering/gathering_view.h"
@@ -51,6 +52,7 @@
 #include "game/start_options.h"
 #include "game/trade/trading.h"
 #include "game/ui/floating_text.h"
+#include "game/ui/forge_screen.h"
 #include "game/ui/hud.h"
 #include "game/ui/inventory_screen.h"
 #include "game/ui/skills_screen.h"
@@ -86,9 +88,11 @@ public:
     PlayerInventory& inventory() { return inventory_; }
     // Gives the player items, with a pickup toast. What doesn't fit drops at their feet.
     void giveItems(std::string_view item, int count);
+    void giveStack(const ItemStack& stack);  // ...of any quality (forged pieces)
     // Puts a stack in the world (loot drops, thrown items). It flies with `velocity`,
     // bounces and settles on the ground. Returns its id.
-    std::uint32_t spawnGroundItem(std::string_view item, int count, engine::Vec3 position, engine::Vec3 velocity);
+    std::uint32_t spawnGroundItem(std::string_view item, int count, engine::Vec3 position, engine::Vec3 velocity,
+                                  int quality = 0);
     GroundItems& groundItems() { return groundItems_; }
     // Chests: place() them (settlements), find them, read their contents.
     Chests& chests() { return chests_; }
@@ -142,6 +146,8 @@ public:
     const RecipeDb& recipes() const { return workshop_.recipes(); }
     // Trading: shops (data/shops.txt), item values, the wallet, who trades, the open trade.
     Trading& trading() { return trading_; }
+    // Forging: the minigame at the anvil (data/forging.txt), the techniques known, books.
+    Forging& forging() { return forging_; }
     // Words floating up from a point in the world ("Needs Mining 12").
     FloatingTexts& floatingTexts() { return floating_; }
     // The settlement the player is in (null outside), as the welcome toast saw it.
@@ -150,8 +156,9 @@ public:
     // is open. Read gameplay mouse buttons (attacks) only then: the click that captures
     // the mouse again happens while this is false.
     bool playing() const { return cursorCaptured_ && !windowOpen(); }
-    // A window is open (inventory, chest, crafting, trade, skills): the cursor is free, camera and player stop.
-    bool windowOpen() const { return screen_.isOpen() || skillsScreen_.isOpen(); }
+    // A window is open (inventory, chest, crafting, trade, skills, forging): the cursor is
+    // free, camera and player stop.
+    bool windowOpen() const { return screen_.isOpen() || skillsScreen_.isOpen() || forgeScreen_.isOpen(); }
 
 private:
     bool loadShaders();
@@ -165,6 +172,7 @@ private:
     bool loadResources();
     bool loadRecipes();
     bool loadShops();
+    bool loadForging();
     void buildPlayerModel();
     void rebuildAfterMaterialsChange();
     void buildShowcase();
@@ -206,6 +214,8 @@ private:
     void tickGathering(float dt);
     void applyGatherEvents(const GatherEvents& events);
     const ItemDef* handItem() const;
+    // The item in hand as a gathering tool, its power scaled by its quality.
+    ToolStats handTool() const;
     void updateSettlement();
     void openInventory(engine::AppContext& ctx);
     void openSkills(engine::AppContext& ctx);
@@ -214,6 +224,13 @@ private:
     // E on a trader: their trade window (with a greeting), or why they're closed.
     void openTrade(engine::AppContext& ctx, std::uint64_t villager);
     TradeWorld tradeWorld();
+    // Forging: the bar on an anvil (the recipe's inputs taken), its window, the blows it
+    // asks for, books read.
+    ForgeWorld forgeWorld();
+    bool startForge(engine::AppContext& ctx, const RecipeDef& recipe, std::uint64_t anvil);
+    void tickForge(engine::AppContext& ctx, float dt);
+    bool furnaceNear(engine::Vec3 at) const;
+    void readBook(const ItemDef& book);
     void tickTrade(float dt);
     void closeWindow();
     void dropInFront(const ItemStack& stack);
@@ -255,6 +272,8 @@ private:
     void moveDrive();
     void autofightClick(CombatInput& in);
     void tickStartDrivers();
+    void applyForgeOptions(engine::AppContext& ctx);
+    void tickForgeScript(float dt);
     void tickHitNearest();
 
     void updateRenderLayers();
@@ -359,9 +378,14 @@ private:
     std::uint64_t pendingTrade_ = 0;   // a trader E was used on, their trade window opened after
     // Trading: the wallet, the shops, and the trade window's counter.
     Trading trading_;
+    // Forging: the minigame at the anvil and its window.
+    Forging forging_;
+    ForgeScreen forgeScreen_;
+    std::uint32_t booksRead_ = 0;  // seeds the reading sparkles
     double tradeTickNs_ = 0.0;  // prompts, the open trade and coins, for the exit log
     std::optional<Interactable> holdTarget_;  // E went down on a target with a hold action
     float holdTime_ = 0.0f;
+    bool alwaysRun_ = false;       // Caps Lock: W runs and Shift walks (else W walks, Shift runs)
     bool cursorWanted_ = true;     // false after Esc released the mouse, until a click
     bool cursorCaptured_ = false;  // relative mouse mode is on
 

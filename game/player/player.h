@@ -13,8 +13,13 @@ namespace rpg {
 using GroundFn = std::function<float(float x, float z)>;
 
 struct PlayerTuning {
-    float walkSpeed = 5.0f;     // m/s
-    float sprintSpeed = 9.0f;
+    float walkSpeed = 5.0f;     // m/s: the base pace (the player's run with Shift; villagers and creatures scale it)
+    float sprintSpeed = 9.0f;   // a sprint (scripts and tests: the player's keys no longer sprint)
+    float walkPace = 3.0f;      // m/s: the player's walk (W alone), a brisk one
+    // The player's walk keeps a foot on the ground: its strides are held to this many leg
+    // lengths (strideLeg), so a brisk walk takes quick steps instead of turning into a jog.
+    float walkStrideLegs = 2.4f;
+    float strideCap = 0.0f;     // > 0: strides never longer than this (meters; set while walking)
     float groundAccel = 45.0f;  // m/s^2 toward the wanted velocity
     float airAccel = 12.0f;     // less control mid-air
     float gravity = 25.0f;      // snappier than real gravity

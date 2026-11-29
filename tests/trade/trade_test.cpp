@@ -643,3 +643,89 @@ TEST_CASE("trade: dump" * doctest::skip()) {
         std::printf("\n");
     }
 }
+
+TEST_CASE("trade desk: prices follow quality; the trader sells on what they bought at its quality") {
+    const ItemDb items = testItems();  // the default quality table: Fine x1.5, Superior x2.5, Flawed x0.5
+    ShopDef shop = testShop();
+    shop.purse = {100, 200, 300};
+    RecipeDb recipes;
+    const ItemValues values = ItemValues::compute(items, recipes, {});
+    VendorState state;
+    TradeDesk desk(shop, SettlementKind::Town, items, values, {{"sword", 1}}, state);
+    CHECK(desk.worth("sword", 0) == doctest::Approx(20.0f));
+    CHECK(desk.worth("sword", 2) == doctest::Approx(50.0f));
+    CHECK(desk.buyPrice("sword", 0) == 30);
+    CHECK(desk.buyPrice("sword", 1) == 45);
+    CHECK(desk.buyPrice("sword", -1) == 15);
+    CHECK(desk.sellRate("sword", 2) == doctest::Approx(25.0f));
+
+    int wallet = 0;
+    Container bag(3);
+    bag[0] = {"sword", 1, 2};
+    bag[1] = {"sword", 1, -1};
+    TradeResult r = desk.sell(bag[0], false, wallet);
+    CHECK(r.coins == 25);
+    CHECK(r.quality == 2);
+    r = desk.sell(bag[1], false, wallet);
+    CHECK(r.coins == 5);
+    CHECK(wallet == 30);
+    // The stock: the day's Common sword, then the two sold, each at its quality.
+    const std::vector<ItemStack> stock = desk.stock();
+    REQUIRE(stock.size() == 3);
+    CHECK(stock[0].quality == 0);
+    CHECK(desk.stockOf("sword", 0) == 1);
+    CHECK(desk.stockOf("sword", 2) == 1);
+    CHECK(desk.stockOf("sword", -1) == 1);
+    CHECK(desk.stockOf("sword", 1) == 0);
+    // Buying the Superior one back costs more than it fetched, and it comes back Superior.
+    wallet = 200;
+    r = desk.buy("sword", 1, wallet, bag, 2);
+    REQUIRE(r.ok());
+    CHECK(r.coins == desk.buyPrice("sword", 2));
+    CHECK(r.coins > 25);
+    CHECK(bag.count("sword", 2) == 1);
+    CHECK(desk.stockOf("sword", 2) == 0);
+    r = desk.buy("sword", 1, wallet, bag, 1);  // none of that quality
+    CHECK(r.block == TradeBlock::SoldOut);
+
+    // Stock keys.
+    CHECK(stockKey("sword", 0) == "sword");
+    CHECK(stockKey("sword", -1) == "sword@-1");
+    const ItemStack back = stockEntry("sword@3", 2);
+    CHECK(back.item == "sword");
+    CHECK(back.quality == 3);
+    CHECK(back.count == 2);
+    CHECK(stockEntry("sword@x", 1).quality == 0);
+}
+
+TEST_CASE("master smiths: a town's smith is a Master Smith and sells books of the craft; villages' don't") {
+    const Data& d = data();
+    const ShopDef* smith = d.shops.find("smith");
+    REQUIRE(smith);
+    CHECK(smith->nameAt(SettlementKind::Town) == "Master Smith");
+    CHECK(smith->nameAt(SettlementKind::Village) == smith->name);
+    std::set<std::string> books;
+    for (std::int64_t day = 0; day < 40; ++day) {
+        for (const ItemStack& s : dailyStock(*smith, SettlementKind::Town, d.items, d.values, 1337, 0x51, day)) {
+            const ItemDef* def = d.items.find(s.item);
+            REQUIRE(def);
+            if (!def->teaches.empty()) books.insert(def->id);
+        }
+        for (const ItemStack& s : dailyStock(*smith, SettlementKind::Village, d.items, d.values, 1337, 0x51, day)) {
+            CHECK(d.items.find(s.item)->teaches.empty());
+        }
+    }
+    // Every book turns up in a town's smithy within a few weeks.
+    for (const ItemDef& item : d.items.items()) {
+        if (!item.teaches.empty()) CHECK_MESSAGE(books.contains(item.id), item.id);
+    }
+    // ...and `named` parses (and fails) like the other keys.
+    ShopDb db;
+    std::vector<std::string> errors;
+    CHECK(ShopDb::parse("shop s\n  name Plain\n  named village Fancy Name\n  runs shop\n", db, errors));
+    REQUIRE(db.find("s"));
+    CHECK(db.find("s")->nameAt(SettlementKind::Village) == "Fancy Name");
+    CHECK(db.find("s")->nameAt(SettlementKind::Town) == "Plain");
+    errors.clear();
+    CHECK_FALSE(ShopDb::parse("shop s\n  named castle Keep\n", db, errors));
+}

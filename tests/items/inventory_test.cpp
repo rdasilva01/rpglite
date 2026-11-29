@@ -174,3 +174,64 @@ TEST_CASE("inventory: the player's hotbar fills before the backpack") {
     CHECK(inv.remove("sword", 2) == 2);
     CHECK(inv.backpack(1).empty());
 }
+
+TEST_CASE("inventory: stacks only merge with the same quality; every rule keeps it") {
+    ItemDb db = testDb();
+    ItemDef ingot;
+    ingot.id = "ingot";
+    ingot.maxStack = 10;
+    db.add(ingot);
+    Container c(4);
+    // add() tops up only stacks of the same quality, then fills empty slots with it.
+    CHECK(c.add(db, ItemStack{"ingot", 3, 0}) == 0);
+    CHECK(c.add(db, ItemStack{"ingot", 2, 1}) == 0);
+    CHECK(c.add(db, ItemStack{"ingot", 4, 1}) == 0);
+    CHECK(c[0].count == 3);
+    CHECK(c[0].quality == 0);
+    CHECK(c[1].count == 6);
+    CHECK(c[1].quality == 1);
+    CHECK(c.count("ingot") == 9);  // any quality
+    CHECK(c.count("ingot", 1) == 6);
+    CHECK(c.count("ingot", 2) == 0);
+    CHECK(c.room(db, "ingot", 1, 0, -1) == 4 + 10 + 10);
+    CHECK(c.room(db, "ingot", 2, 0, -1) == 20);  // only the empty slots
+    CHECK(c.add(db, "ingot", 9) == 0);           // Common: tops up slot 0, then slot 2
+    CHECK(c[0].count == 10);
+    CHECK(c[1].count == 6);
+    CHECK(c[2].count == 2);
+    CHECK(c[2].quality == 0);
+
+    // Clicks: a different quality swaps instead of merging; picking up half keeps it.
+    ItemStack cursor{"ingot", 3, 1};
+    leftClickSlot(cursor, c[0], db);  // Common slot: swapped
+    CHECK(c[0].quality == 1);
+    CHECK(c[0].count == 3);
+    CHECK(cursor.quality == 0);
+    CHECK(cursor.count == 10);
+    leftClickSlot(cursor, c[3], db);  // into the empty slot
+    CHECK(c[3].count == 10);
+    CHECK(c[3].quality == 0);
+    rightClickSlot(cursor, c[1], db);  // half of the Fine stack
+    CHECK(cursor.count == 3);
+    CHECK(cursor.quality == 1);
+    rightClickSlot(cursor, c[2], db);  // one onto a Common stack: refused
+    CHECK(c[2].count == 2);
+    CHECK(cursor.count == 3);
+    rightClickSlot(cursor, c[0], db);  // one onto the Fine one
+    CHECK(c[0].count == 4);
+    CHECK(cursor.count == 2);
+    leftClickSlot(cursor, c[0], db);   // the rest merges with the same quality
+    CHECK(c[0].count == 6);
+    CHECK(cursor.empty());
+    CHECK(cursor.quality == 0);  // cleared
+
+    // Shift-click moves keep the quality.
+    Container chest(2);
+    CHECK(quickMove(c[0], chest, db) == 6);
+    CHECK(chest[0].quality == 1);
+    CHECK(c[0].empty());
+
+    // Removing (crafting inputs) takes any quality.
+    CHECK(c.remove("ingot", 30) == 3 + 2 + 10);
+    CHECK(c.empty());
+}

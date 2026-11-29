@@ -99,6 +99,8 @@ SaveGame sampleGame() {
 
     g.inventory.selected = 3;
     g.inventory.slots[0] = {"stone_axe", 1};
+    g.inventory.slots[1] = {"iron_sword", 1, 2};      // a forged piece keeps its quality
+    g.inventory.slots[2] = {"copper_axe", 1, -1};
     g.inventory.slots[5] = {"log", 37};
     g.inventory.slots[31] = {"item_from_the_future", 2};  // unknown ids are kept
     g.skills = {{"woodcutting", 160.5f}, {"mining", 0.1f}, {"skill_from_the_future", 3.0f}};
@@ -132,6 +134,7 @@ SaveGame sampleGame() {
     opened.placement.slots = 24;
     opened.contents = Container(24);
     opened.contents[0] = {"log", 3};
+    opened.contents[7] = {"gold_hammer", 1, 4};
     opened.contents[23] = {"apple", 1};
     opened.filled = true;
     g.chests.push_back(opened);
@@ -158,6 +161,12 @@ SaveGame sampleGame() {
     flying.bounces = 1;
     flying.settled = false;
     g.groundItems.push_back(flying);
+    GroundItem fine = lying;
+    fine.stack = {"silver_dagger", 1, 1};
+    g.groundItems.push_back(fine);
+    GroundItem flawedFlying = flying;
+    flawedFlying.stack = {"copper_spear", 1, -1};
+    g.groundItems.push_back(flawedFlying);
 
     g.kills = {{0x10, 270.5, 1}, {0x20, 0.0, 3}};
 
@@ -165,14 +174,16 @@ SaveGame sampleGame() {
     VendorState mara;
     mara.day = 2;
     mara.coins = -38;
-    mara.bought = {{"copper_sword", 1}, {"apple", 12}};
-    mara.sold = {{"iron_ore", 7}, {"item_from_the_future", 1}};
+    mara.bought = {{"copper_sword", 1}, {"apple", 12}, {stockKey("iron_axe", 3), 1}};
+    mara.sold = {{"iron_ore", 7}, {"item_from_the_future", 1}, {stockKey("iron_sword", 2), 2},
+                 {stockKey("iron_sword", -1), 1}};
     g.trade.vendors[0xfedcba9876543210ull] = mara;
     VendorState odo;
     odo.day = -1;  // before the first dawn
     odo.coins = 120;
     odo.bought = {{"log", 3}};
     g.trade.vendors[0x42] = odo;
+    g.forgingKnown = {"folding", "clay_temper", "technique_from_the_future"};
     return g;
 }
 
@@ -212,6 +223,7 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
     for (int i = 0; i < a.inventory.slots.size(); ++i) {
         CHECK(a.inventory.slots[i].item == b.inventory.slots[i].item);
         CHECK(a.inventory.slots[i].count == b.inventory.slots[i].count);
+        CHECK(a.inventory.slots[i].quality == b.inventory.slots[i].quality);
     }
     CHECK(a.skills == b.skills);
     CHECK(a.removedProps == b.removedProps);
@@ -253,6 +265,7 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
         for (int i = 0; i < c.contents.size(); ++i) {
             CHECK(c.contents[i].item == found->contents[i].item);
             CHECK(c.contents[i].count == found->contents[i].count);
+            CHECK(c.contents[i].quality == found->contents[i].quality);
         }
     }
     REQUIRE(a.groundItems.size() == b.groundItems.size());
@@ -260,6 +273,7 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
         const GroundItem &g = a.groundItems[i], &h = b.groundItems[i];
         CHECK(g.stack.item == h.stack.item);
         CHECK(g.stack.count == h.stack.count);
+        CHECK(g.stack.quality == h.stack.quality);
         checkVec(g.position, h.position);
         checkVec(g.up, h.up);
         CHECK(g.yaw == h.yaw);
@@ -286,6 +300,7 @@ void checkSame(const SaveGame& a, const SaveGame& b) {
         CHECK(v.bought == w.bought);
         CHECK(v.sold == w.sold);
     }
+    CHECK(a.forgingKnown == b.forgingKnown);
 }
 
 // A minimal valid file around some sections.
@@ -734,4 +749,36 @@ TEST_CASE("save: timing" * doctest::skip()) {
         REQUIRE(GameSaves::write(std::string(dump) + "/" + GameSaves::fileName(game.seed), game).ok);
         std::printf("left it in %s\n", dump);
     }
+}
+
+TEST_CASE("save: a forged piece's quality is an optional last word; older lines read as Common") {
+    SaveGame g;
+    std::string error;
+    const std::string text = fileWith(
+        "[inventory]\nslot 0 iron_sword 1 2\nslot 1 iron_sword 1\nslot 2 copper_axe 1 -1\nslot 3 gold_axe 1 9\n"
+        "[chests]\nchest 1 0 0 0 0 4 1 0 - Chest\nitem 0 iron_axe 1 3\nitem 1 log 5\n"
+        "[ground_items]\nitem iron_spear 1 0 0 0 0 0 1 0 4\nitem log 2 0 0 0 0 0 1 0\n"
+        "[vendors]\nvendor 2a 3 10 1 apple 2 0\nvendor_quality 2a 0 2 iron_sword 2 1 iron_sword -1 3\n");
+    REQUIRE_MESSAGE(parseSave(text, g, error), error);
+    CHECK(g.inventory.slots[0].quality == 2);
+    CHECK(g.inventory.slots[1].quality == 0);  // an older line
+    CHECK(g.inventory.slots[2].quality == -1);
+    CHECK(g.inventory.slots[3].quality == kMaxQuality);  // clamped
+    REQUIRE(g.chests.size() == 1);
+    CHECK(g.chests[0].contents[0].quality == 3);
+    CHECK(g.chests[0].contents[1].quality == 0);
+    REQUIRE(g.groundItems.size() == 2);
+    CHECK(g.groundItems[0].stack.quality == 4);
+    CHECK(g.groundItems[1].stack.quality == 0);
+    REQUIRE(g.trade.vendors.contains(0x2a));
+    const VendorState& v = g.trade.vendors.at(0x2a);
+    CHECK(v.bought.at("apple") == 2);
+    CHECK(v.sold.at(stockKey("iron_sword", 2)) == 1);
+    CHECK(v.sold.at(stockKey("iron_sword", -1)) == 3);
+    // Common pieces write exactly what older games wrote (no extra word), so they read them.
+    SaveGame plain;
+    plain.inventory.slots[0] = {"iron_sword", 1};
+    CHECK(formatSave(plain).find("slot 0 iron_sword 1\n") != std::string::npos);
+    plain.inventory.slots[0].quality = 1;
+    CHECK(formatSave(plain).find("slot 0 iron_sword 1 1\n") != std::string::npos);
 }

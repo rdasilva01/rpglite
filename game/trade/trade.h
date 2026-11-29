@@ -33,10 +33,16 @@ std::int64_t tradeDay(double totalHours);
 struct VendorState {
     std::int64_t day = 0;
     int coins = 0;  // taken in minus paid out (the purse left is the day's purse plus this)
-    std::map<std::string, int> bought;  // by item: what the player bought from them
-    std::map<std::string, int> sold;    // what the player sold them (they sell it on)
+    // By stock key (stockKey: the item, or "item@quality" for one that isn't Common).
+    std::map<std::string, int> bought;  // what the player bought from them
+    std::map<std::string, int> sold;    // what the player sold them (they sell it on, at its quality)
     bool empty() const { return coins == 0 && bought.empty() && sold.empty(); }
 };
+
+// The key a VendorState counts an item of a quality under: "iron_sword" (Common) or
+// "iron_sword@2"; and back (an unknown or bad quality reads as Common).
+std::string stockKey(std::string_view item, int quality);
+ItemStack stockEntry(std::string_view key, int count);
 
 // The wallet and every trader's changes today: plain data, saved as it is.
 struct TradeState {
@@ -69,6 +75,7 @@ std::string tradeBlockText(TradeBlock block, std::string_view trader);
 struct TradeResult {
     TradeBlock block = TradeBlock::None;  // why it stopped short (None: all of it went through)
     std::string item;
+    int quality = 0;
     int count = 0;  // how many changed hands
     int coins = 0;  // how many coins (paid by the player for a buy, received for a sale)
     bool ok() const { return count > 0; }
@@ -82,14 +89,17 @@ struct TradeRequest {
     std::string item;  // Buy: the stock item
     int slot = -1;     // Sell: the player's slot (index into their container)
     bool many = false;
+    int quality = 0;   // Buy: the stock item's quality
 };
 
 // One trader's counter on one day: the shop's terms where they are, the day's stock and
-// their changes (`state`, which the desk updates). Prices:
+// their changes (`state`, which the desk updates). Prices, where value is the item's value
+// times its quality's (ItemDb::quality: a Fine sword is worth 1.5 Common ones):
 //   buying   one costs  max(1, round(value x markup))
 //   selling  n fetch    floor(n x value x pays): a cheap item sells in lots ("4 sell for 1")
-// and the trader pays out of the day's purse (plus what the player paid them). Pure: no GL,
-// no game state but what it's given.
+// and the trader pays out of the day's purse (plus what the player paid them). What the
+// player sells, the trader sells on at its quality. Pure: no GL, no game state but what
+// it's given.
 class TradeDesk {
 public:
     static constexpr int kManyBuy = 5;  // a shift-click buys up to this many
@@ -99,26 +109,29 @@ public:
 
     const ShopDef& shop() const { return *shop_; }
     SettlementKind where() const { return where_; }
-    // What's for sale now: the day's stock, less what the player bought, plus what they
-    // sold (after it, in item order). Empty entries are left out.
+    // What's for sale now: the day's stock (all Common), less what the player bought, plus
+    // what they sold (after it, in stock key order, at its quality). Empty entries are left out.
     std::vector<ItemStack> stock() const;
-    int stockOf(std::string_view item) const;
+    int stockOf(std::string_view item, int quality = 0) const;
+    // What one is worth to this desk: its value times its quality's.
+    float worth(std::string_view item, int quality = 0) const;
     // What the player pays for one.
-    int buyPrice(std::string_view item) const;
-    // Coins the trader pays per item (value x pays), 0 if they don't buy it.
-    float sellRate(std::string_view item) const;
+    int buyPrice(std::string_view item, int quality = 0) const;
+    // Coins the trader pays per item (worth x pays), 0 if they don't buy it.
+    float sellRate(std::string_view item, int quality = 0) const;
     bool buys(std::string_view item) const { return sellRate(item) > 0.0f; }
     // The fewest of an item that fetch a coin (1 for anything worth 2 or more to them).
-    int sellLot(std::string_view item) const;
+    int sellLot(std::string_view item, int quality = 0) const;
     // What n of an item fetch.
-    int sellTotal(std::string_view item, int count) const;
+    int sellTotal(std::string_view item, int count, int quality = 0) const;
     // Coins the trader can still pay out today.
     int purse() const;
 
-    // Buys up to `count` of a stock item into `inventory`, paying from `wallet`: as many as
-    // the stock, the wallet and the inventory's room allow.
-    TradeResult buy(std::string_view item, int count, int& wallet, Container& inventory);
-    // Sells from a slot: one lot (`many`: the whole stack), as much as the purse covers.
+    // Buys up to `count` of a stock item (of a quality) into `inventory`, paying from
+    // `wallet`: as many as the stock, the wallet and the inventory's room allow.
+    TradeResult buy(std::string_view item, int count, int& wallet, Container& inventory, int quality = 0);
+    // Sells from a slot (at its quality): one lot (`many`: the whole stack), as much as the
+    // purse covers.
     TradeResult sell(ItemStack& slot, bool many, int& wallet);
 
 private:

@@ -22,9 +22,9 @@ double msSince(std::uint64_t startNs) {
 }
 
 // A stack that falls from `at` and settles where it lands.
-GroundItem fallingItem(const std::string& item, int count, Vec3 at) {
+GroundItem fallingItem(const std::string& item, int count, Vec3 at, int quality = 0) {
     GroundItem g;
-    g.stack = {item, count};
+    g.stack = {item, count, quality};
     g.position = at;
     return g;
 }
@@ -139,10 +139,18 @@ void RpgApp::captureGame(SaveGame& out) const {
     // Nothing in between gets lost: the stack held on the mouse in an open window goes back
     // into the inventory (or at the player's feet), and trees still falling drop their loot.
     if (const ItemStack& held = screen_.held(); !held.empty()) {
-        const int left = out.inventory.add(items_.db(), held.item, held.count);
-        if (left > 0) out.groundItems.push_back(fallingItem(held.item, left, p.position + Vec3{0.0f, 0.5f, 0.0f}));
+        const int left = out.inventory.add(items_.db(), held);
+        if (left > 0) {
+            out.groundItems.push_back(fallingItem(held.item, left, p.position + Vec3{0.0f, 0.5f, 0.0f}, held.quality));
+        }
     }
     for (const GatherDrop& d : gathering_.pendingDrops()) out.groundItems.push_back(fallingItem(d.item, d.count, d.position));
+    // A piece still on the anvil: its inputs are saved back in the inventory.
+    for (const ItemStack& in : forging_.inputsInProgress()) {
+        const int left = out.inventory.add(items_.db(), in);
+        if (left > 0) out.groundItems.push_back(fallingItem(in.item, left, p.position + Vec3{0.0f, 0.5f, 0.0f}));
+    }
+    out.forgingKnown = forging_.known();
     out.kills = creatures_.killRecords();
     out.trade = trading_.state(clock_.totalHours());
 }
@@ -177,6 +185,7 @@ void RpgApp::restoreGame(const SaveGame& game) {
     inventory_ = game.inventory;
     playerSkills_.restore(game.skills);
     trading_.restore(game.trade);
+    forging_.restore(game.forgingKnown);
     if (game.player) {
         const SavedPlayer& p = *game.player;
         PlayerVitals vitals;

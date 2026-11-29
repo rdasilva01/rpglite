@@ -46,12 +46,13 @@ public:
     static constexpr float kGravity = 20.0f;
     static constexpr float kRadius = 0.15f;         // against colliders while flying
     static constexpr float kSink = 0.01f;           // settled items sink this far, so creases don't show a gap
-    static constexpr float kMergeDistance = 0.6f;   // settling next to the same item merges the stacks
+    static constexpr float kMergeDistance = 0.6f;   // settling next to the same item (and quality) merges the stacks
     static constexpr float kMaxBounceSpeed = 3.0f;  // landing faster than this bounces
 
-    // Adds a stack at `position` moving at `velocity` (zero drops it straight down). Its
-    // yaw and spin are picked from its id, so runs are repeatable. Returns the id.
-    std::uint32_t spawn(std::string_view item, int count, engine::Vec3 position, engine::Vec3 velocity);
+    // Adds a stack (of a quality) at `position` moving at `velocity` (zero drops it straight
+    // down). Its yaw and spin are picked from its id, so runs are repeatable. Returns the id.
+    std::uint32_t spawn(std::string_view item, int count, engine::Vec3 position, engine::Vec3 velocity,
+                        int quality = 0);
 
     // One fixed tick for every item still moving. maxStack (may be empty: no merging)
     // gives the most of an item one stack holds, for merging.

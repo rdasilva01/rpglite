@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/core/text.h"
 #include "engine/math/hash.h"
 
 namespace rpg {
@@ -24,6 +25,18 @@ int countIn(const std::map<std::string, int>& map, std::string_view item) {
 }
 
 }  // namespace
+
+std::string stockKey(std::string_view item, int quality) {
+    if (quality == 0) return std::string(item);
+    return std::string(item) + "@" + std::to_string(quality);
+}
+
+ItemStack stockEntry(std::string_view key, int count) {
+    const std::size_t at = key.rfind('@');
+    if (at == std::string_view::npos) return {std::string(key), count, 0};
+    const std::optional<int> quality = engine::parseInt(key.substr(at + 1));
+    return {std::string(key.substr(0, at)), count, quality ? clampQuality(*quality) : 0};
+}
 
 std::int64_t tradeDay(double totalHours) {
     return static_cast<std::int64_t>(std::floor((totalHours - kRestockHour) / 24.0));
@@ -80,57 +93,65 @@ TradeDesk::TradeDesk(const ShopDef& shop, SettlementKind where, const ItemDb& it
 
 std::vector<ItemStack> TradeDesk::stock() const {
     std::vector<ItemStack> out;
-    for (const ItemStack& s : dayStock_) {
+    for (const ItemStack& s : dayStock_) {  // the day's stock is all Common: its keys are item ids
         const int n = s.count + countIn(state_->sold, s.item) - countIn(state_->bought, s.item);
-        if (n > 0) out.push_back({s.item, n});
+        if (n > 0) out.push_back({s.item, n, 0});
     }
-    for (const auto& [item, sold] : state_->sold) {
-        const bool listed = std::any_of(dayStock_.begin(), dayStock_.end(), [&](const ItemStack& s) { return s.item == item; });
-        const int n = sold - countIn(state_->bought, item);
-        if (!listed && n > 0) out.push_back({item, n});
+    for (const auto& [key, sold] : state_->sold) {
+        const bool listed = std::any_of(dayStock_.begin(), dayStock_.end(), [&](const ItemStack& s) { return s.item == key; });
+        const int n = sold - countIn(state_->bought, key);
+        if (!listed && n > 0) out.push_back(stockEntry(key, n));
     }
     return out;
 }
 
-int TradeDesk::stockOf(std::string_view item) const {
-    int n = countIn(state_->sold, item) - countIn(state_->bought, item);
-    for (const ItemStack& s : dayStock_) {
-        if (s.item == item) n += s.count;
+int TradeDesk::stockOf(std::string_view item, int quality) const {
+    const std::string key = stockKey(item, quality);
+    int n = countIn(state_->sold, key) - countIn(state_->bought, key);
+    if (quality == 0) {
+        for (const ItemStack& s : dayStock_) {
+            if (s.item == item) n += s.count;
+        }
     }
     return std::max(n, 0);
 }
 
-int TradeDesk::buyPrice(std::string_view item) const {
-    return std::max(1, static_cast<int>(std::lround(values_->of(item) * shop_->markup)));
+float TradeDesk::worth(std::string_view item, int quality) const {
+    return values_->of(item) * items_->quality(quality).value;
 }
 
-float TradeDesk::sellRate(std::string_view item) const {
+int TradeDesk::buyPrice(std::string_view item, int quality) const {
+    return std::max(1, static_cast<int>(std::lround(worth(item, quality) * shop_->markup)));
+}
+
+float TradeDesk::sellRate(std::string_view item, int quality) const {
     const ItemDef* def = items_->find(item);
     if (!def || item == kCoinItem || !shop_->buysItem(*def)) return 0.0f;
-    return values_->of(item) * shop_->pays;
+    return worth(item, quality) * shop_->pays;
 }
 
-int TradeDesk::sellLot(std::string_view item) const {
-    const float rate = sellRate(item);
+int TradeDesk::sellLot(std::string_view item, int quality) const {
+    const float rate = sellRate(item, quality);
     if (rate <= 0.0f) return 0;
     return std::max(1, static_cast<int>(std::ceil(1.0f / rate - kEpsilon)));
 }
 
-int TradeDesk::sellTotal(std::string_view item, int count) const {
-    return std::max(0, static_cast<int>(std::floor(static_cast<float>(count) * sellRate(item) + kEpsilon)));
+int TradeDesk::sellTotal(std::string_view item, int count, int quality) const {
+    return std::max(0, static_cast<int>(std::floor(static_cast<float>(count) * sellRate(item, quality) + kEpsilon)));
 }
 
 int TradeDesk::purse() const {
     return std::max(0, shop_->purseAt(where_) + state_->coins);
 }
 
-TradeResult TradeDesk::buy(std::string_view item, int count, int& wallet, Container& inventory) {
+TradeResult TradeDesk::buy(std::string_view item, int count, int& wallet, Container& inventory, int quality) {
     TradeResult r;
     r.item = std::string(item);
-    const int have = stockOf(item);
-    const int price = buyPrice(item);
+    r.quality = quality;
+    const int have = stockOf(item, quality);
+    const int price = buyPrice(item, quality);
     const int affordable = std::max(wallet, 0) / price;
-    const int room = inventory.room(*items_, item);
+    const int room = inventory.room(*items_, item, quality, 0, -1);
     // Whatever runs out first says why it stopped there.
     int n = std::max(count, 0);
     const auto limit = [&](int most, TradeBlock why) {
@@ -143,9 +164,9 @@ TradeResult TradeDesk::buy(std::string_view item, int count, int& wallet, Contai
     limit(affordable, TradeBlock::NoCoins);
     limit(room, TradeBlock::NoRoom);
     if (n <= 0) return r;
-    inventory.add(*items_, item, n);
+    inventory.add(*items_, ItemStack{r.item, n, quality});
     wallet -= n * price;
-    state_->bought[r.item] += n;
+    state_->bought[stockKey(item, quality)] += n;
     state_->coins += n * price;
     r.count = n;
     r.coins = n * price;
@@ -156,26 +177,28 @@ TradeResult TradeDesk::sell(ItemStack& slot, bool many, int& wallet) {
     TradeResult r;
     if (slot.empty()) return r;
     r.item = slot.item;
-    if (sellRate(slot.item) <= 0.0f) {
+    r.quality = slot.quality;
+    const int q = slot.quality;
+    if (sellRate(slot.item, q) <= 0.0f) {
         r.block = TradeBlock::WontBuy;
         return r;
     }
-    int n = many ? slot.count : std::min(sellLot(slot.item), slot.count);
-    if (sellTotal(slot.item, n) < 1) {
+    int n = many ? slot.count : std::min(sellLot(slot.item, q), slot.count);
+    if (sellTotal(slot.item, n, q) < 1) {
         r.block = TradeBlock::TooFew;
         return r;
     }
     const int purse = this->purse();
-    if (sellTotal(slot.item, n) > purse) {  // as many as the purse covers
+    if (sellTotal(slot.item, n, q) > purse) {  // as many as the purse covers
         r.block = TradeBlock::Broke;
-        while (n > 0 && sellTotal(slot.item, n) > purse) --n;
-        if (n <= 0 || sellTotal(slot.item, n) < 1) return r;
+        while (n > 0 && sellTotal(slot.item, n, q) > purse) --n;
+        if (n <= 0 || sellTotal(slot.item, n, q) < 1) return r;
     }
     // Whole lots only: items that wouldn't add a coin stay with the player.
-    while (n > 1 && sellTotal(slot.item, n - 1) == sellTotal(slot.item, n)) --n;
-    const int coins = sellTotal(slot.item, n);
+    while (n > 1 && sellTotal(slot.item, n - 1, q) == sellTotal(slot.item, n, q)) --n;
+    const int coins = sellTotal(slot.item, n, q);
     wallet = std::min(kMaxCoins, wallet + coins);
-    state_->sold[r.item] += n;
+    state_->sold[stockKey(r.item, q)] += n;
     state_->coins -= coins;
     slot.count -= n;
     if (slot.count <= 0) slot.clear();

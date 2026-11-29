@@ -69,6 +69,7 @@ CraftingPanel::Layout CraftingPanel::layout(const ui::Canvas& canvas, UiRect pan
         l.details = {x, l.list.bottom() + u * 6, w, detailsH};
     }
     l.button = {l.details.right() - u * kButtonW, l.details.bottom() - u * kButtonH, u * kButtonW, u * kButtonH};
+    l.quick = {l.button.x - u * (kButtonW + 4), l.button.y, u * kButtonW, u * kButtonH};
 
     // Group headings, and tier lines inside groups that span tiers.
     const auto groupOf = [&](std::size_t i) { return recipes[i]->group.empty() ? std::string("Other") : recipes[i]->group; };
@@ -152,7 +153,10 @@ CraftingPanel::Request CraftingPanel::handleInput(const engine::Input& input, co
         }
     }
     const RecipeDef* recipe = current(list);
-    if (recipe && l.button.contains(ctx.mouse.x, ctx.mouse.y)) {
+    if (!recipe) return {};
+    const bool forgeable = ctx.forgeable && ctx.forgeable(*recipe);
+    if (forgeable && l.button.contains(ctx.mouse.x, ctx.mouse.y)) return {recipe, 1, true};
+    if (l.button.contains(ctx.mouse.x, ctx.mouse.y) || (forgeable && l.quick.contains(ctx.mouse.x, ctx.mouse.y))) {
         const int level = ctx.playerSkills.level(ctx.skills, recipe->skill);
         const CraftCheck check = checkCraft(*recipe, ctx.inventory, level);
         const int times = input.shiftDown() ? std::max(1, std::min(kShiftCraft, check.times)) : 1;
@@ -201,14 +205,21 @@ void CraftingPanel::draw(engine::UiBatch& batch, const Context& ctx, UiRect pane
         batch.rect({track.x, std::min(y, track.bottom() - h), track.w, h}, rgba(Pal::Umber));
     }
     CraftCheck check;
+    const bool forgeable = chosen && ctx.forgeable && ctx.forgeable(*chosen);
     if (chosen) {
         check = checkCraft(*chosen, ctx.inventory, levelOf(*chosen));
         ui::drawSlot(batch, canvas, {l.details.x, l.details.y, u * ui::kSlot, u * ui::kSlot}, ui::SlotLook::Normal);
         const bool ready = check.block == CraftBlock::None;
         const bool hover = l.button.contains(ctx.mouse.x, ctx.mouse.y);
-        const Pal fill = !ready ? Pal::Sand : (hover ? Pal::Yellow : Pal::Butter);
+        Pal fill = !ready ? Pal::Sand : (hover ? Pal::Yellow : Pal::Butter);
+        if (forgeable && ready) fill = hover ? Pal::LavenderLight : Pal::Lavender;  // Forge
         batch.panel(l.button, rgba(fill), rgba(Pal::Black), u);
-        if (ready) batch.rect({l.button.x + u, l.button.bottom() - u * 2, l.button.w - u * 2, u}, rgba(Pal::Ochre));
+        if (ready) batch.rect({l.button.x + u, l.button.bottom() - u * 2, l.button.w - u * 2, u}, rgba(forgeable ? Pal::Violet : Pal::Ochre));
+        if (forgeable) {  // Quick: crafted at once, Common
+            const bool hoverQuick = l.quick.contains(ctx.mouse.x, ctx.mouse.y);
+            batch.panel(l.quick, rgba(!ready ? Pal::Sand : (hoverQuick ? Pal::Yellow : Pal::Butter)), rgba(Pal::Black), u);
+            if (ready) batch.rect({l.quick.x + u, l.quick.bottom() - u * 2, l.quick.w - u * 2, u}, rgba(Pal::Ochre));
+        }
     }
 
     // Pass 2: icons.
@@ -283,7 +294,7 @@ void CraftingPanel::draw(engine::UiBatch& batch, const Context& ctx, UiRect pane
         }
     }
     batch.text(l.details.x + u, l.button.y - u * kSkillLine + u * 2, skillText, s, rgba(skillColor));
-    if (check.block == CraftBlock::None && check.times > 1) {
+    if (check.block == CraftBlock::None && check.times > 1 && !forgeable) {
         batch.text(l.details.x + u, l.button.y + u * 3, "Shift: x" + std::to_string(std::min(kShiftCraft, check.times)), s,
                    rgba(Pal::Umber));
     }
@@ -296,8 +307,15 @@ void CraftingPanel::draw(engine::UiBatch& batch, const Context& ctx, UiRect pane
             ty += u * static_cast<float>(batch.font().lineHeight);
         }
     }
-    const std::string label =
-        ctx.shift && check.times > 1 ? "Craft x" + std::to_string(std::min(kShiftCraft, check.times)) : std::string("Craft");
+    const std::string shiftCount = std::to_string(std::min(kShiftCraft, check.times));
+    std::string label = ctx.shift && check.times > 1 ? "Craft x" + shiftCount : std::string("Craft");
+    if (forgeable) {
+        label = "Forge";
+        const std::string quick = ctx.shift && check.times > 1 ? "Quick x" + shiftCount : std::string("Quick");
+        const float qw = batch.textWidth(quick, s);
+        batch.text(l.quick.x + std::round((l.quick.w - qw) / (2.0f * u)) * u, l.quick.y + u * 3, quick, s,
+                   rgba(check.block == CraftBlock::None ? Pal::Black : Pal::Stone));
+    }
     const float lw = batch.textWidth(label, s);
     batch.text(l.button.x + std::round((l.button.w - lw) / (2.0f * u)) * u, l.button.y + u * 3, label, s,
                rgba(check.block == CraftBlock::None ? Pal::Black : Pal::Stone));

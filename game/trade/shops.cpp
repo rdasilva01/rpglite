@@ -181,6 +181,10 @@ bool ShopDb::parse(std::string_view text, ShopDb& out, std::vector<std::string>&
         if (key == "name") {
             if (rest.empty()) return error("expected 'name <display name>'");
             shop.name = std::string(rest);
+        } else if (key == "named") {  // named <hut|village|town> <display name>
+            const std::optional<int> at = words.size() >= 3 ? whereIndex(words[1]) : std::nullopt;
+            if (!at) return error("expected 'named hut|village|town <display name>'");
+            shop.named[static_cast<std::size_t>(*at)] = std::string(engine::trim(rest.substr(words[1].size())));
         } else if (key == "goods") {
             if (rest.empty()) return error("expected 'goods <what they sell>'");
             shop.goods = std::string(rest);
@@ -243,7 +247,8 @@ bool ShopDb::parse(std::string_view text, ShopDb& out, std::vector<std::string>&
                 shop.buys.push_back(*what);
             }
         } else {
-            error("unknown key '" + std::string(key) + "' (shop name goods runs weight markup pays purse tiers sells buys values)");
+            error("unknown key '" + std::string(key) +
+                  "' (shop name named goods runs weight markup pays purse tiers sells buys values)");
         }
     });
     for (const ShopDef& shop : out.shops_) {

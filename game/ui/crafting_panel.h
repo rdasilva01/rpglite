@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,8 +24,10 @@ class Items;
 // and tier; locked ones greyed. Below it (or beside it, when the panel is wide) the
 // selected recipe: its output, every ingredient with have / need (short ones in Rose), the
 // skill it needs and the XP it gives, and the Craft button. Click a row to select it, the
-// button to craft one (shift: up to five); the wheel scrolls. The game does the crafting:
-// handleInput only asks for it.
+// button to craft one (shift: up to five); the wheel scrolls. A recipe that can be forged
+// (Context::forgeable: the anvil's weapons and tools) has two buttons: Forge (the forging
+// minigame) and Quick (crafted at once, Common). The game does the crafting: handleInput
+// only asks for it.
 class CraftingPanel {
 public:
     static constexpr int kRow = 18;          // a recipe row: its icon and name
@@ -42,6 +45,7 @@ public:
         ui::Canvas canvas;
         engine::Vec2 mouse;  // in pixels
         bool shift = false;  // the Craft button says how many a shift-click makes
+        std::function<bool(const RecipeDef&)> forgeable{};  // the recipe can be forged (empty: none can)
     };
 
     // One line of the list: a group heading, a tier line inside a group that spans tiers,
@@ -57,6 +61,7 @@ public:
     };
     struct Layout {
         engine::UiRect panel, list, details, button;
+        engine::UiRect quick;  // left of the button: Quick, when the button is Forge
         std::vector<Entry> entries;  // every heading and recipe in order
         std::vector<Line> visible;   // the ones that fit, from the scroll position on
         int maxScroll = 0;
@@ -76,6 +81,7 @@ public:
     struct Request {
         const RecipeDef* recipe = nullptr;
         int times = 0;
+        bool forge = false;  // forge it (the minigame) instead of crafting it at once
     };
     // Mouse clicks and the wheel, once per tick. A click on Craft returns what to make.
     Request handleInput(const engine::Input& input, const Context& ctx, engine::UiRect panel);
