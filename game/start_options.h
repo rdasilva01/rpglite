@@ -89,12 +89,15 @@ struct RpgOptions {
     // <class>:<step>[:<t>]: hold that class's weapon (or bare hands: unarmed; the roll:
     // dodge) and show its step-th attack (1 = the first) frozen at normalized time t, or
     // replayed over and over without t. --aim: aim the bow. --vitals h,s,m: start with that
-    // much health, stamina and mana. --defeat: fall defeated a moment in.
+    // much health, stamina and mana. --defeat: fall defeated a moment in. --hurt <damage>:
+    // a blow from the front a second in and every 2 s after (the hurt face; with --vitals
+    // the health is held, so it never runs out).
     std::string hand;
     std::string attack;
     bool aim = false;
     std::string vitals;
     bool defeat = false;
+    float hurt = 0.0f;
     // --eat: half a second in, start eating the food in hand (screenshots of the heal).
     bool eat = false;
     // --autofight: attack whatever creature comes close (screenshots of fights).
@@ -161,6 +164,7 @@ struct RpgOptions {
 // The drivers' counters while the game runs.
 struct StartTimers {
     int defeatTicks = 30;       // --defeat waits this many ticks
+    int hurtTicks = 60;         // --hurt: ticks to the next blow
     int hitNearestTicks = 60;   // --hit-nearest waits this many world ticks
     int eatTicks = 30;          // --eat waits this many
     int autofightTicks = 0;

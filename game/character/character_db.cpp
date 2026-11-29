@@ -99,6 +99,7 @@ public:
         const std::string_view key = words[0];
         const std::string_view rest = engine::trim(text.substr(key.size()));
 
+        if (key == "haircolor") return hairColor(words);
         if (key == "race") return start(words, Block::Race);
         if (key == "hairstyle") return start(words, Block::HairStyle);
         if (key == "class") return start(words, Block::Class);
@@ -147,6 +148,19 @@ private:
         if (block == Block::Race) return out_.race(id) != nullptr;
         if (block == Block::HairStyle) return out_.hairStyle(id) != nullptr;
         return out_.outfit(id) != nullptr;
+    }
+
+    // haircolor <material> brows=<color>
+    void hairColor(const std::vector<std::string_view>& words) {
+        if (words.size() != 3) return error("expected 'haircolor <material> brows=<color>'");
+        const Params params = splitParams(std::span(words).subspan(2));
+        if (!params.badWord.empty()) return error("expected key=value, got '" + params.badWord + "'");
+        for (const auto& [k, v] : params.values) {
+            if (k != "brows") return error("haircolor has no '" + std::string(k) + "' (has: brows)");
+            const std::optional<Pal> color = parsePal(v);
+            if (!color) return error("unknown palette color '" + std::string(v) + "'");
+            out_.setBrowColor(std::string(words[1]), *color);
+        }
     }
 
     void start(const std::vector<std::string_view>& words, Block block) {
@@ -463,6 +477,23 @@ std::vector<const OutfitDef*> CharacterDb::roles() const {
         if (o.role) out.push_back(&o);
     }
     return out;
+}
+
+Pal CharacterDb::browColor(std::string_view hairMaterial) const {
+    for (const auto& [material, color] : brows_) {
+        if (material == hairMaterial) return color;
+    }
+    return Pal::Umber;
+}
+
+void CharacterDb::setBrowColor(std::string hairMaterial, Pal color) {
+    for (auto& [material, c] : brows_) {
+        if (material == hairMaterial) {
+            c = color;
+            return;
+        }
+    }
+    brows_.emplace_back(std::move(hairMaterial), color);
 }
 
 std::vector<std::string> CharacterDb::materials() const {

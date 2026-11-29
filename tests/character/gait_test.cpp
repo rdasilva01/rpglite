@@ -122,10 +122,18 @@ Smoothness smoothness(const CharacterBuild& b, std::span<const Leg> legs, float 
     pc.assignModel(b);
     std::vector<std::vector<Vec3>> frames;
     std::vector<float> times;
+    // The face's bones switch their parts on and off by design (a blink shows the closed
+    // eyes at once): they hold still with the head.
+    const HumanoidBones& bn = b.shape.bones;
+    const auto face = [&](std::size_t i) {
+        const int bone = static_cast<int>(i);
+        return bone == bn.eyes || bone == bn.eyesShut || bone == bn.eyesSqueezed || bone == bn.eyesX || bone == bn.browL ||
+               bone == bn.browR || bone == bn.mouth;
+    };
     drive(pc, legs, {}, [&](float t) {
         std::vector<Vec3> points;
         for (std::size_t i = 0; i < b.rig.size(); ++i) {
-            const Mat4& m = pc.boneTransforms()[i];
+            const Mat4& m = face(i) ? pc.boneTransforms()[static_cast<std::size_t>(bn.head)] : pc.boneTransforms()[i];
             points.push_back(engine::transformPoint(m, {}));
             points.push_back(engine::transformPoint(m, Vec3{0.0f, -0.06f, -0.06f} * b.shape.scale));
         }

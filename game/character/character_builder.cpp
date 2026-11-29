@@ -10,6 +10,7 @@
 
 #include "engine/math/mat4.h"
 #include "engine/math/scalar.h"
+#include "game/character/head_shape.h"
 
 namespace rpg {
 namespace {
@@ -59,8 +60,8 @@ struct Body {
     float elbowY = 0.565f, wristY = 0.47f, armR = 0.06f;
     float ankleY = 0.085f, kneeY = 0.22f, thighR = 0.082f;
     Vec3 headC;
-    float headR = 0.35f;
-    Vec3 faceC, faceR;
+    float headR = 0.35f;  // the head's nominal radius: hair and hats reach about this far
+    HeadShape skull;      // the skin of the head
     float top = 1.45f;
 
     // The torso's half width (x) at height y, 0 above or below it; its half depth is
@@ -74,12 +75,8 @@ struct Body {
         const float w = torsoHalfWidth(p.y);
         return w <= 0.0f ? 1.0f : std::hypot(p.x, p.z / kTorsoDepth) - w;
     }
-    // Where the face's surface is at (x, y), pushed `sink` meters inside.
-    Vec3 onFace(float x, float y, float sink) const {
-        const float dx = x / faceR.x, dy = (y - faceC.y) / faceR.y;
-        const float dz = std::sqrt(std::max(0.0f, 1.0f - dx * dx - dy * dy));
-        return {x, y, faceC.z - faceR.z * dz + sink};
-    }
+    // Where the face's skin is at (x, y), pushed `sink` meters inside.
+    Vec3 onFace(float x, float y, float sink) const { return skull.point(skull.frontDir(x, y), -sink); }
 };
 
 Body makeBody(const RaceDef& r) {
@@ -110,8 +107,7 @@ Body makeBody(const RaceDef& r) {
     b.thighR = 0.082f * b.lt;
     b.headR = 0.35f * b.hs;
     b.headC = {0.0f, b.torsoTop + 0.30f * b.hs, 0.0f};
-    b.faceC = b.headC + Vec3{0.0f, -0.06f, -0.09f} * b.hs;
-    b.faceR = Vec3{0.29f, 0.25f, 0.29f} * b.hs;
+    b.skull = HeadShape{b.headC, b.hs};
     b.top = b.headC.y + b.headR;
     return b;
 }
@@ -181,6 +177,7 @@ public:
         style_ = db.hairStyle(a.hairStyle);
         if (!style_ && !db.hairStyles().empty()) style_ = &db.hairStyles().front();
         outfit_ = resolveOutfit(db, a);
+        brows_ = db.browColor(a.hairColor);
         if (race_) b_ = makeBody(*race_);
     }
 
@@ -205,7 +202,7 @@ private:
         const int layer = layerOf_ ? layerOf_(name) : -1;
         return layer >= 0 ? engine::texturedSurface(layer, tile) : flat(fallback);
     }
-    Surface hairSurface() const { return material(a_.hairColor, 0.9f, Pal::Bark); }
+    Surface hairSurface() const { return material(a_.hairColor, 0.6f, Pal::Bark); }
     Surface paint(const Dye& p, float tile = 0.5f) const {
         switch (p.kind) {
             case Dye::Kind::Color: return flat(p.color);
@@ -344,7 +341,7 @@ private:
         }
         const bool hood = wornKind(Slot::Head) == PieceKind::Hood;
         if (!hood && (hasHairPiece(HairPieceKind::Ponytail) || hasHairPiece(HairPieceKind::Braids))) {
-            bones.hair = bone("hair", bones.head, b_.headC + Vec3{0.0f, 0.02f, 0.3f} * b_.hs);
+            bones.hair = bone("hair", bones.head, ponytailRoot());
         }
         const PieceKind back = wornKind(Slot::Back);
         if (back == PieceKind::Cape || back == PieceKind::Cloak) {
@@ -365,6 +362,20 @@ private:
                 bones.tail[static_cast<std::size_t>(i)] = parent;
             }
         }
+
+        // The face's moving parts, each on a bone of its own (poseFace shows, hides and
+        // squashes them). The eyes' bones turn about points inside the head, so a hidden
+        // part collapses out of sight; the open eyes squash toward their lower lid, the
+        // brows turn about their outer ends, the mouth opens down from the smile.
+        const FaceLayout layout = faceLayout();
+        const float inside = b_.headC.z;
+        bones.eyes = bone("eyes", bones.head, {0.0f, layout.eyeY - 0.3f * layout.eyeH, inside});
+        bones.eyesShut = bone("eyes_shut", bones.head, {0.0f, layout.eyeY, inside});
+        bones.eyesSqueezed = bone("eyes_squeezed", bones.head, {0.0f, layout.eyeY, inside});
+        bones.eyesX = bone("eyes_x", bones.head, {0.0f, layout.eyeY, inside});
+        bones.browL = bone("brow_l", bones.head, mirrorX(layout.browPivot));
+        bones.browR = bone("brow_r", bones.head, layout.browPivot);
+        bones.mouth = bone("mouth", bones.head, b_.onFace(0.0f, layout.mouthY, 0.0f));
 
         // Sockets.
         const float forearm = b_.armLen - b_.upperArm;
@@ -846,36 +857,489 @@ private:
     }
 
     // --- head ---
+    //
+    // The head is the skull (HeadShape: wider than tall, full cheeks, a small chin) in skin,
+    // with the face's small parts lying on it and the hair over it: a cap that covers the
+    // crown, the back and the sides down to a hairline around the face, and locks.
     void head() {
         const int head = out_.shape.bones.head;
-        const Body& b = b_;
-        const float s = b.hs;
-        // The face: a flatter oval poking out of the hair's front-lower half.
-        ellipsoid(head, b.faceC, b.faceR, skin(), 0, 20);
-        if (!hasHairPiece(HairPieceKind::Cap)) {  // bald: a skull of skin behind the face
-            ellipsoid(head, b.headC, Vec3{0.33f, 0.33f, 0.33f} * s, skin(), 0, 20);
-        }
+        HeadShell skull;
+        skull.top = [](float) { return 0.0f; };
+        skull.bottom = [](float) { return engine::kPi; };
+        skull.lift = [](float, float) { return 0.0f; };
+        for (int i = 0; i <= 20; ++i) skull.rows.push_back(static_cast<float>(i) / 20.0f);
+        skull.columns = 28;
+        add(head, buildShell(b_.skull, skull, skin()));
+        face();
+    }
 
-        // Eyes: black ovals; colored eyes get an iris in the lower half; a cream glint.
-        const Pal blush = [&] {
-            if (!race_ || race_->blush.empty()) return Pal::Pink;
-            for (std::size_t i = 0; i < race_->skins.size(); ++i) {
-                if (race_->skins[i] == a_.skin && i < race_->blush.size()) return race_->blush[i];
-            }
-            return race_->blush.front();
-        }();
-        bothSides(head, [&](int bone) {
-            const Vec3 eye = b.onFace(0.11f * s, b.headC.y - 0.05f * s, 0.006f * s);
-            ellipsoid(bone, eye, Vec3{0.032f, 0.05f, 0.02f} * s, flat(Pal::Black), kDetail, 8);
+    // --- the face ---
+    //
+    // Small flat parts lying on the skin, none outlined: eyes with a shine (and an iris
+    // where the race has colored eyes), brows in a shade of the hair, a little smile and
+    // blushing cheeks. The parts that move or change sit on the face bones (skeleton()).
+
+    // Where the face's parts go (model space, before the race's scale).
+    struct FaceLayout {
+        float eyeX = 0.0f, eyeY = 0.0f, eyeW = 0.0f, eyeH = 0.0f;  // the right eye's middle, half width and height
+        float browY = 0.0f;                                       // the brows' middle height
+        Vec3 browPivot;                                           // the right brow turns about its outer end
+        float mouthY = 0.0f, mouthW = 0.0f;                       // the smile's middle and half width
+        float cheekX = 0.0f, cheekY = 0.0f;
+    };
+    FaceLayout faceLayout() const {
+        const float s = b_.hs, c = b_.headC.y;
+        FaceLayout f;
+        f.eyeX = 0.128f * s;
+        f.eyeY = c - 0.055f * s;
+        f.eyeW = 0.038f * s;
+        f.eyeH = 0.056f * s;
+        f.browY = f.eyeY + 0.1f * s;
+        f.browPivot = b_.onFace(0.165f * s, f.browY, 0.0f);
+        f.mouthY = c - 0.185f * s;
+        f.mouthW = 0.032f * s;
+        f.cheekX = 0.205f * s;
+        f.cheekY = c - 0.148f * s;
+        return f;
+    }
+
+    // A frame lying on the face at (x, y): x across the face to the right, y up it, z into
+    // the head, its origin on the skin; `roll` turns x toward y.
+    Mat4 faceFrame(float x, float y, float roll = 0.0f) const {
+        const Vec3 dir = b_.skull.frontDir(x, y);
+        const Vec3 n = b_.skull.normal(dir);
+        Vec3 right = engine::normalize(engine::cross(n, {0.0f, 1.0f, 0.0f}));
+        Vec3 up = engine::cross(right, n);
+        if (roll != 0.0f) {
+            const Vec3 r = right * std::cos(roll) + up * std::sin(roll);
+            up = up * std::cos(roll) - right * std::sin(roll);
+            right = r;
+        }
+        const Vec3 o = b_.skull.point(dir);
+        Mat4 m;
+        m.at(0, 0) = right.x, m.at(1, 0) = right.y, m.at(2, 0) = right.z;
+        m.at(0, 1) = up.x, m.at(1, 1) = up.y, m.at(2, 1) = up.z;
+        m.at(0, 2) = -n.x, m.at(1, 2) = -n.y, m.at(2, 2) = -n.z;
+        m.at(0, 3) = o.x, m.at(1, 3) = o.y, m.at(2, 3) = o.z;
+        return m;
+    }
+    // A small flat oval on the face around (x, y): half sizes rx, ry across it, standing
+    // `lift` proud of the skin.
+    void decal(int bone, float x, float y, float rx, float ry, const Surface& s, float lift, int segments = 10) {
+        const float depth = 0.3f * std::min(rx, ry);
+        MeshData m;
+        m.addEllipsoid({}, {rx, ry, depth}, s, segments, std::max(6, segments * 2 / 3));
+        add(bone, m, faceFrame(x, y) * engine::translation({0.0f, 0.0f, depth - lift}), kDetail);
+    }
+    // A stroke drawn on the face through points (x, y), `width` half wide with tapered
+    // ends, standing `lift` proud of the skin.
+    void stroke(int bone, std::initializer_list<Vec2> points, float width, const Surface& s, float lift) {
+        std::vector<LockKnot> knots;
+        const std::size_t n = points.size();
+        std::size_t i = 0;
+        for (const Vec2 p : points) {
+            const Vec3 dir = b_.skull.frontDir(p.x, p.y);
+            const float w = i == 0 || i + 1 == n ? 0.6f * width : width;
+            knots.push_back({b_.skull.point(dir, lift - 0.4f * w), b_.skull.normal(dir), w, 0.4f * w});
+            ++i;
+        }
+        addLock(bone, knots, s, 0.0f, 0.0f, n > 2 ? 6 : 3, 6, kDetail, 1);
+    }
+
+    void face() {
+        const HumanoidBones& bn = out_.shape.bones;
+        const FaceLayout f = faceLayout();
+        const float s = b_.hs;
+        const Surface ink = flat(Pal::Black), shine = flat(Pal::Cream);
+        const float lid = 0.0045f * s;  // how far eyes and strokes stand off the skin
+        for (const float side : {1.0f, -1.0f}) {
+            const float x = side * f.eyeX;
+            // Open: a tall black oval, an iris in its lower half, a big shine up and a small
+            // one down (on the same side for both eyes: the light comes from one side).
+            decal(bn.eyes, x, f.eyeY, f.eyeW, f.eyeH, ink, lid, 10);
             if (a_.eyes != Pal::Black) {
-                ellipsoid(bone, eye + Vec3{0.0f, -0.014f, -0.006f} * s, Vec3{0.024f, 0.03f, 0.018f} * s, flat(a_.eyes),
-                          kDetail, 8);
+                decal(bn.eyes, x, f.eyeY - 0.017f * s, 0.029f * s, 0.034f * s, flat(a_.eyes), lid + 0.0016f * s, 8);
             }
-            ellipsoid(bone, eye + Vec3{0.009f, 0.02f, -0.012f} * s, Vec3{0.012f, 0.013f, 0.012f} * s, flat(Pal::Cream),
-                      kDetail, 6);
-            const Vec3 cheek = b.onFace(0.19f * s, b.headC.y - 0.13f * s, 0.004f * s);
-            ellipsoid(bone, cheek, Vec3{0.045f, 0.025f, 0.02f} * s, flat(blush), kDetail, 8);
+            decal(bn.eyes, x + 0.012f * s, f.eyeY + 0.021f * s, 0.0135f * s, 0.016f * s, shine, lid + 0.0032f * s, 8);
+            decal(bn.eyes, x - 0.013f * s, f.eyeY - 0.025f * s, 0.0065f * s, 0.0065f * s, shine, lid + 0.0032f * s, 6);
+            // Shut: a soft arc where the lower lid was.
+            const float w = 1.05f * f.eyeW;
+            stroke(bn.eyesShut, {{x - w, f.eyeY - 0.006f * s}, {x, f.eyeY - 0.019f * s}, {x + w, f.eyeY - 0.006f * s}},
+                   0.0075f * s, ink, lid);
+            // Squeezed: > <, pointing at the nose.
+            const Vec2 tip{x - side * 0.03f * s, f.eyeY - 0.004f * s};
+            stroke(bn.eyesSqueezed, {tip, {x + side * 0.036f * s, f.eyeY + 0.028f * s}}, 0.0075f * s, ink, lid);
+            stroke(bn.eyesSqueezed, {tip, {x + side * 0.036f * s, f.eyeY - 0.034f * s}}, 0.0075f * s, ink, lid);
+            // Knocked out: X.
+            const float a = 0.033f * s;
+            stroke(bn.eyesX, {{x - a, f.eyeY + a}, {x + a, f.eyeY - a}}, 0.0075f * s, ink, lid);
+            stroke(bn.eyesX, {{x - a, f.eyeY - a}, {x + a, f.eyeY + a}}, 0.0075f * s, ink, lid);
+            // Cheeks.
+            decal(bn.head, side * f.cheekX, f.cheekY, 0.052f * s, 0.03f * s, flat(blush()), 0.003f * s, 8);
+        }
+        // Brows, a little arched.
+        bothSides(bn.browR, [&](int bone) {
+            stroke(bone, {{0.082f * s, f.browY - 0.004f * s}, {0.122f * s, f.browY + 0.006f * s}, {0.166f * s, f.browY - 0.002f * s}},
+                   0.0085f * s, flat(brows_), lid);
         });
+        // The mouth: a small smile, and under it the open mouth (a dark half oval with the
+        // tongue) that the mouth bone opens.
+        stroke(bn.head, {{-f.mouthW, f.mouthY + 0.007f * s}, {0.0f, f.mouthY - 0.004f * s}, {f.mouthW, f.mouthY + 0.007f * s}},
+               0.006f * s, ink, lid);
+        {
+            const float depth = 0.008f * s;
+            const std::vector<Vec2> profile = {{0.0f, 1.0f}, {0.5f, 0.87f}, {0.87f, 0.5f}, {1.0f, 0.0f}, {0.0f, 0.0f}};
+            MeshData m;
+            m.addLathe(profile, ink, 12);
+            // The half oval hangs from the smile's middle: its axis down the face, flat
+            // across it.
+            const Mat4 frame = faceFrame(0.0f, f.mouthY);
+            const Mat4 hang = engine::translation({0.0f, 0.003f * s, depth - lid}) * engine::rotationZ(engine::kPi) *
+                              engine::scaling({1.12f * f.mouthW, 0.056f * s, depth});
+            add(bn.mouth, m, frame * hang, kDetail);
+            decal(bn.mouth, 0.0f, f.mouthY - 0.04f * s, 0.022f * s, 0.011f * s, flat(Pal::Rose), lid + 0.002f * s, 8);
+        }
+    }
+
+    // The cheeks' color: the race's blush for the skin.
+    Pal blush() const {
+        if (!race_ || race_->blush.empty()) return Pal::Pink;
+        for (std::size_t i = 0; i < race_->skins.size(); ++i) {
+            if (race_->skins[i] == a_.skin && i < race_->blush.size()) return race_->blush[i];
+        }
+        return race_->blush.front();
+    }
+
+    // --- hair ---
+    //
+    // The cap: a shell over the crown, the back and the sides, thicker on top, whose lower
+    // edge (the hairline) runs across the forehead, down the temples and the sides of the
+    // face and round the nape, rounded and tucked into the skin.
+    float hairline(float psi) const {
+        const float a = std::fabs(psi);
+        const float front = 0.31f * engine::kPi, side = 0.62f * engine::kPi, nape = 0.86f * engine::kPi;
+        return front + (side - front) * smooth01((a - 0.45f) / 0.75f) + (nape - side) * smooth01((a - 1.35f) / 1.2f);
+    }
+    // How far the cap stands off the skull (meters, before the race's scale), at a point of
+    // it: fuller on the crown (less under a hat) and a little at the back.
+    float hairThickness(float psi, float theta) const {
+        const float crown = smooth01(1.0f - theta / 1.25f);
+        const float back = std::max(0.0f, -std::cos(psi)) * smooth01(theta / 1.2f);
+        return (0.028f + (hatOn() ? 0.004f : 0.026f) * crown * crown + 0.008f * back) * b_.hs;
+    }
+    bool hatOn() const {
+        const PieceKind hat = wornKind(Slot::Head);
+        return hat == PieceKind::Cap || hat == PieceKind::Helmet || hat == PieceKind::StrawHat || hat == PieceKind::WizardHat;
+    }
+    // How much hair lies under clothes on the head at a point: the cap's thickness (as
+    // far down as it reaches), none on a bald head.
+    float underHat(float psi, float theta) const {
+        return hasHairPiece(HairPieceKind::Cap) ? hairThickness(psi, std::min(theta, hairline(psi))) : 0.0f;
+    }
+    // A point on the cap's surface, `extra` further out.
+    Vec3 hairPoint(float psi, float theta, float extra = 0.0f) const {
+        return b_.skull.point(psi, theta, hairThickness(psi, theta) + extra);
+    }
+
+    // A lock through knots on the cap: (psi, theta) on it, `extra` further out (negative:
+    // sunk into it), the half width and half thickness there.
+    struct HairKnot {
+        float psi, theta, extra, width, thick;
+    };
+    LockKnot onCap(const HairKnot& k) const {
+        const float s = b_.hs;
+        const Vec3 dir = headDir(k.psi, k.theta);
+        return {hairPoint(k.psi, k.theta, k.extra * s), b_.skull.normal(dir), k.width * s, k.thick * s};
+    }
+    // Appends a lock, its ink outline fading in from `outlineFrom` to `outlineTo` of the way
+    // from the root (the root lies over other hair: no seam where it leaves it).
+    void addLock(int bone, std::span<const LockKnot> knots, const Surface& s, float outlineFrom = 0.0f,
+                 float outlineTo = 0.0f, int samples = 8, int sides = 8, std::uint8_t flags = 0, int caps = 3) {
+        const LockMesh lock = buildLock(knots, s, samples, sides, caps);
+        const std::size_t first = out_.mesh.vertices.size();
+        add(bone, lock.mesh, {}, flags);
+        for (std::size_t i = 0; i < lock.along.size(); ++i) {
+            const float outline = outlineTo > outlineFrom ? smooth01((lock.along[i] - outlineFrom) / (outlineTo - outlineFrom)) : 1.0f;
+            out_.mesh.vertices[first + i].color.a = static_cast<std::uint8_t>(std::lround(255.0f * (1.0f - outline)));
+        }
+    }
+
+    // The frame of the cap at a point: its outward normal, and the horizontal direction
+    // around the head (toward +psi).
+    Vec3 capNormal(float psi, float theta) const { return b_.skull.normal(headDir(psi, theta)); }
+    static Vec3 aroundOf(Vec3 n) {
+        const Vec3 a = engine::cross({0.0f, 1.0f, 0.0f}, n);
+        return engine::length(a) > 1e-4f ? engine::normalize(a) : Vec3{1.0f, 0.0f, 0.0f};
+    }
+    // A small tie (a band where hair is gathered) around `at`, facing along `axis`.
+    void tieBand(int bone, Vec3 at, Vec3 axis, float radius) {
+        MeshData m;
+        m.addEllipsoid({}, Vec3{radius, 0.45f * radius, radius}, flat(Pal::Rose), 12, 8);
+        add(bone, m, orient(at, axis));
+    }
+
+    void hairCap(const Surface& h, const HairPiece& piece) {
+        constexpr float kLip = 0.1f;
+        HeadShell cap;
+        cap.top = [](float) { return 0.0f; };
+        cap.bottom = [this](float psi) { return hairline(psi); };
+        cap.lift = [this](float psi, float t) {
+            const float theta = t * hairline(psi);
+            return lipLift(t, hairThickness(psi, theta), kLip, 0.006f * b_.hs);
+        };
+        cap.rows = shellRows(12, 5, kLip);
+        cap.columns = 32;
+        const int head = out_.shape.bones.head;
+        add(head, buildShell(b_.skull, cap, h));
+        // Side locks: from the temples down beside the face; below the cheekbones they fall
+        // straight, curling in a little at the ends. With a bob, only the front one, over
+        // the edge of the bob.
+        const float s = b_.hs;
+        const bool bob = hasHairPiece(HairPieceKind::Bob) && !hairHidden(HairPieceKind::Bob);
+        bothSides(head, [&](int bone) {
+            for (const float psi : {1.02f, 1.3f}) {
+                const bool front = psi < 1.1f;
+                if (bob && !front) continue;
+                const float out = bob ? 0.02f : 0.0f;
+                const float drop = (front ? 0.2f : 0.15f) * piece.length * s;
+                const LockKnot root = onCap({psi - 0.04f, 0.95f, -0.03f, 0.042f, 0.014f});
+                const LockKnot upper = onCap({psi, 1.42f, 0.0f + out, 0.05f, 0.017f});
+                const LockKnot mid = onCap({psi + 0.02f, 1.75f, -0.006f + out, 0.044f, 0.016f});
+                // Toward the face's middle line and a little forward: the ends curl in.
+                const Vec3 in{mid.at.x > 0.0f ? -1.0f : 1.0f, 0.0f, -0.6f};
+                LockKnot low = mid, tip = mid;
+                low.at = mid.at + Vec3{0.0f, -0.55f * drop, 0.0f} + in * (0.006f * s);
+                low.width = 0.038f * s;
+                tip.at = mid.at + Vec3{0.0f, -drop, 0.0f} + in * (0.022f * s);
+                tip.width = 0.014f * s;
+                tip.thick = 0.01f * s;
+                const LockKnot knots[] = {root, upper, mid, low, tip};
+                addLock(bone, knots, h, 0.25f, 0.45f);
+            }
+        });
+    }
+
+    // Bangs: rounded locks from the crown down over the forehead, the middle ones longest,
+    // the outer ones sweeping outward.
+    void fringe(const Surface& h, const HairPiece& piece) {
+        const int count = piece.count > 0 ? piece.count : 5;
+        const float front = hairline(0.0f);
+        for (int i = 0; i < count; ++i) {
+            const float u = count > 1 ? static_cast<float>(i) / static_cast<float>(count - 1) * 2.0f - 1.0f : 0.0f;  // -1 .. 1
+            const float psi = 0.78f * u * piece.size;
+            const float reach = (0.38f - 0.1f * u * u) * piece.length;  // radians below the hairline
+            const float lean = 0.12f * u;
+            // A hat or a band presses the roots down (they come out from under it).
+            const float under = hatOn() || wornKind(Slot::Head) == PieceKind::Bandana ? -0.018f : 0.0f;
+            const LockKnot knots[] = {
+                onCap({psi * 0.6f, front - 0.45f, -0.025f + under, 0.06f, 0.016f}),
+                onCap({psi * 0.85f, front - 0.12f, 0.006f + under, 0.075f, 0.02f}),
+                onCap({psi + lean * 0.5f, front + reach * 0.55f, 0.006f, 0.062f, 0.018f}),
+                onCap({psi + lean, front + reach, -0.004f, 0.022f, 0.012f}),
+            };
+            addLock(out_.shape.bones.head, knots, h, 0.42f, 0.56f);
+        }
+    }
+
+    // A tuft on the crown: one thin lock standing up and curling over to the side.
+    void tuft(const Surface& h, const HairPiece& piece) {
+        const float s = b_.hs * piece.size;
+        const float psi = 0.3f, theta = 0.22f;
+        const Vec3 p = hairPoint(psi, theta);
+        const Vec3 n = capNormal(psi, theta);
+        const Vec3 side{1.0f, 0.0f, 0.0f}, back{0.0f, 0.0f, 1.0f};
+        const float l = piece.length;
+        const LockKnot knots[] = {
+            {p - n * (0.03f * s), back, 0.026f * s, 0.011f * s},
+            {p + n * (0.035f * s * l), back, 0.028f * s, 0.011f * s},
+            {p + n * (0.075f * s * l) + side * (0.025f * s * l), back, 0.022f * s, 0.01f * s},
+            {p + n * (0.06f * s * l) + side * (0.065f * s * l), back, 0.006f * s, 0.005f * s},
+        };
+        addLock(out_.shape.bones.head, knots, h, 0.15f, 0.3f, 8, 6);
+    }
+
+    // A bob: hair to the jaw all round the sides and the back, flaring a little and
+    // curling under at its ends, open in front for the face.
+    void bob(const Surface& h, const HairPiece& piece) {
+        constexpr float kLip = 0.2f, kTop = 1.0f;
+        const float s = b_.hs;
+        const float bottom = 2.25f + 0.25f * (piece.length - 1.0f);
+        HeadShell shell;
+        shell.top = [](float) { return kTop; };
+        shell.bottom = [bottom](float psi) {
+            return engine::lerp(kTop, bottom, smooth01((std::fabs(psi) - 0.92f) / 0.2f));
+        };
+        const float size = piece.size;
+        shell.lift = [this, s, bottom, size](float psi, float t) {
+            const float theta = engine::lerp(kTop, bottom, t);
+            const float emerge = engine::lerp(-0.012f, 0.01f, smooth01(t / 0.3f)) * s;
+            const float flare = 0.04f * s * size * smooth01((theta - 1.5f) / 0.8f);
+            return lipLift(t, hairThickness(psi, theta) + emerge + flare, kLip, 0.004f * s);
+        };
+        shell.rows = shellRows(10, 6, kLip);
+        shell.columns = 32;
+        add(out_.shape.bones.head, buildShell(b_.skull, shell, h));
+    }
+
+    // Long hair: a curtain from behind one ear round the back to the other, lying over the
+    // back of the head, then falling straight down behind the shoulders to a hem of soft
+    // points, shorter at the sides.
+    void longHair(const Surface& h, const HairPiece& piece) {
+        const float s = b_.hs;
+        const float backZ = b_.torsoR.z + 0.04f;
+        const float endY = b_.headC.y - (0.32f + 0.36f * piece.length) * s;
+        constexpr int kColumns = 17;
+        constexpr float kEdge = 1.45f;  // the curtain spans psi kEdge .. 2 pi - kEdge, round the back
+        std::vector<CurtainColumn> columns;
+        for (int j = 0; j < kColumns; ++j) {
+            const float u = static_cast<float>(j) / (kColumns - 1);
+            const float psi = engine::lerp(kEdge, engine::kTwoPi - kEdge, u);
+            const float edge = std::min(u, 1.0f - u);  // 0 at the sides .. 0.5 in the middle
+            const float thick = 0.024f * s * piece.size * smooth01(edge / 0.1f);
+            const float hem = endY + 0.1f * s * (1.0f - smooth01(edge / 0.35f)) -
+                              0.035f * s * (0.5f + 0.5f * std::cos(engine::kTwoPi * 3.5f * u));
+            CurtainColumn c;
+            const auto onHead = [&](float theta, float extra) {
+                c.center.push_back(hairPoint(psi, theta, extra));
+                c.out.push_back(capNormal(psi, theta));
+                c.thick.push_back(thick);
+            };
+            onHead(0.8f, -0.04f * s);
+            onHead(1.25f, 0.002f * s);
+            onHead(1.7f, 0.006f * s + thick);
+            const Vec3 top = c.center.back();
+            const float side = std::fabs(top.x) / (0.35f * s);  // 1 at the ears
+            for (const float f : {0.3f, 0.6f, 0.85f, 1.0f}) {
+                const Vec3 at{top.x * (1.0f - 0.25f * f * side), engine::lerp(top.y, hem, f),
+                              engine::lerp(top.z, std::max(backZ + thick, top.z - 0.12f * s), smooth01(f * 1.6f))};
+                c.center.push_back(at);
+                c.out.push_back(engine::normalize(Vec3{at.x, 0.0f, at.z - (backZ - 0.2f * s)}));
+                c.thick.push_back(thick * (f < 0.95f ? 1.0f : 0.8f));
+            }
+            columns.push_back(std::move(c));
+        }
+        add(out_.shape.bones.head, buildCurtain(columns, h, 5));
+    }
+
+    // Where a ponytail or braids are tied (the hair bone's pivot), at the back of the head.
+    Vec3 ponytailRoot() const { return hairPoint(engine::kPi, 1.25f); }
+
+    void ponytail(const Surface& h, const HairPiece& piece, int bone) {
+        const float s = b_.hs, z = piece.size, l = piece.length;
+        const Vec3 p = ponytailRoot();
+        const Vec3 n = capNormal(engine::kPi, 1.25f);
+        const Vec3 back{0.0f, 0.0f, 1.0f}, down{0.0f, -1.0f, 0.0f}, x{1.0f, 0.0f, 0.0f};
+        tieBand(bone, p + n * (0.014f * s), n, 0.058f * s * z);
+        // Out from the tie, then a full tail falling behind the shoulders.
+        const LockKnot knots[] = {
+            {p - n * (0.02f * s), x, 0.046f * s * z, 0.042f * s * z},
+            {p + back * (0.075f * s) - down * (0.01f * s), x, 0.072f * s * z, 0.06f * s * z},
+            {p + back * (0.13f * s) + down * (0.12f * s * l), x, 0.08f * s * z, 0.066f * s * z},
+            {p + back * (0.12f * s) + down * (0.27f * s * l), x, 0.06f * s * z, 0.05f * s * z},
+            {p + back * (0.07f * s) + down * (0.4f * s * l), x, 0.014f * s * z, 0.012f * s * z},
+        };
+        addLock(bone, knots, h, 0.0f, 0.0f, 12, 10);
+    }
+
+    void bun(const Surface& h, const HairPiece& piece) {
+        const float s = b_.hs, z = piece.size;
+        const float psi = engine::kPi, theta = 0.42f;
+        const Vec3 p = hairPoint(psi, theta);
+        const Vec3 n = capNormal(psi, theta);
+        const int head = out_.shape.bones.head;
+        MeshData ball;
+        ball.addEllipsoid({}, Vec3{0.125f, 0.115f, 0.125f} * (s * z), h, 16, 12);
+        add(head, ball, orient(p + n * (0.085f * s * z), n));
+        tieBand(head, p + n * (0.012f * s), n, 0.095f * s * z);
+    }
+
+    // Spikes all over the cap, combed back a little.
+    void spikes(const Surface& h, const HairPiece& piece) {
+        static constexpr Vec2 kSpots[] = {{0.0f, 0.25f},  {0.75f, 0.55f}, {-0.75f, 0.55f}, {1.6f, 0.85f},  {-1.6f, 0.85f},
+                                          {2.5f, 0.85f},  {-2.5f, 0.85f}, {3.14f, 0.55f},  {1.9f, 1.35f}, {-1.9f, 1.35f},
+                                          {3.14f, 1.25f}, {0.0f, 0.75f}};
+        const int count = std::clamp(piece.count > 0 ? piece.count : 9, 1, static_cast<int>(std::size(kSpots)));
+        const float s = b_.hs;
+        for (int i = 0; i < count; ++i) {
+            const Vec2 spot = kSpots[static_cast<std::size_t>(i)];
+            const Vec3 base = hairPoint(spot.x, spot.y);
+            const Vec3 n = capNormal(spot.x, spot.y);
+            const Vec3 axis = engine::normalize(n + Vec3{0.0f, 0.25f, 0.45f});
+            const Vec3 across = aroundOf(n);
+            const float l = 0.17f * s * piece.length;
+            const float w = 0.075f * s * piece.size;
+            const LockKnot knots[] = {
+                {base - n * (0.035f * s), across, w * 0.9f, w * 0.5f},
+                {base + axis * (0.01f * s), across, w, w * 0.55f},
+                {base + axis * (0.55f * l) + Vec3{0.0f, 0.0f, 0.02f * s}, across, w * 0.5f, w * 0.3f},
+                {base + axis * l + Vec3{0.0f, 0.0f, 0.05f * s}, across, 0.0f, 0.0f},
+            };
+            addLock(out_.shape.bones.head, knots, h, 0.12f, 0.25f, 6, 6);
+        }
+    }
+
+    // Two braids from behind the ears down behind the shoulders, tied at the ends.
+    void braids(const Surface& h, const HairPiece& piece, int bone) {
+        const float s = b_.hs, z = piece.size, l = piece.length;
+        bothSides(bone, [&](int b) {
+            const Vec3 start = hairPoint(2.35f, 1.75f, -0.01f * s);
+            for (int i = 0; i < 5; ++i) {
+                const float f = static_cast<float>(i);
+                const float r = (0.064f - 0.006f * f) * s * z;
+                const Vec3 at = start + Vec3{-0.01f * f * s, -0.085f * f * s * l, 0.012f * f * s};
+                ellipsoid(b, at, {r, r * 1.1f, r}, h);
+            }
+            tieBand(b, start + Vec3{-0.05f * s, -0.4f * s * l, 0.06f * s}, {0.0f, 1.0f, 0.0f}, 0.04f * s);
+        });
+    }
+
+    // Two bunches tied at the upper sides of the head, behind the ears: each springs out
+    // sideways, then falls outside the head down past the jaw.
+    void pigtails(const Surface& h, const HairPiece& piece) {
+        const float s = b_.hs, z = piece.size, l = piece.length;
+        bothSides(out_.shape.bones.head, [&](int bone) {
+            const float psi = 1.85f, theta = 1.02f;
+            const Vec3 p = hairPoint(psi, theta);
+            const Vec3 n = capNormal(psi, theta);
+            const Vec3 out = engine::normalize(Vec3{n.x, 0.0f, n.z});
+            const Vec3 up{0.0f, 1.0f, 0.0f}, back{0.0f, 0.0f, 1.0f};
+            const Vec3 across = engine::normalize(back - out * engine::dot(back, out) + up * 0.2f);
+            tieBand(bone, p + n * (0.012f * s), n, 0.05f * s * z);
+            const LockKnot knots[] = {
+                {p - n * (0.02f * s), across, 0.04f * s * z, 0.036f * s * z},
+                {p + out * (0.07f * s) + up * (0.03f * s), across, 0.064f * s * z, 0.052f * s * z},
+                {p + out * (0.15f * s) - up * (0.05f * s * l), across, 0.072f * s * z, 0.056f * s * z},
+                {p + out * (0.17f * s) - up * (0.21f * s * l) + back * (0.02f * s), across, 0.055f * s * z, 0.045f * s * z},
+                {p + out * (0.13f * s) - up * (0.37f * s * l) + back * (0.03f * s), across, 0.012f * s * z, 0.011f * s * z},
+            };
+            addLock(bone, knots, h, 0.0f, 0.0f, 12, 10);
+        });
+    }
+
+    // A crest from the forehead over the crown to the nape, on a bare skull: overlapping
+    // locks flattened sideways, combed back.
+    void mohawk(const Surface& h, const HairPiece& piece) {
+        const float s = b_.hs;
+        constexpr int kCount = 8;
+        for (int i = 0; i < kCount; ++i) {
+            const float f = static_cast<float>(i) / (kCount - 1);
+            const float beta = engine::lerp(-0.7f, 2.15f, f);  // < 0: in front of the crown
+            const float psi = beta < 0.0f ? 0.0f : engine::kPi, theta = std::fabs(beta);
+            const Vec3 dir = headDir(psi, theta);
+            const Vec3 n = b_.skull.normal(dir);
+            const Vec3 base = b_.skull.point(dir);
+            const Vec3 axis = engine::normalize(n + Vec3{0.0f, 0.1f, 0.7f});
+            const float l = (0.13f + 0.05f * std::sin(engine::kPi * f)) * s * piece.length;  // tallest over the crown
+            const float w = 0.075f * s * piece.size;
+            const Vec3 x{1.0f, 0.0f, 0.0f};
+            const LockKnot knots[] = {
+                {base - n * (0.03f * s), x, w * 0.9f, 0.026f * s},
+                {base + axis * (0.015f * s), x, w, 0.028f * s},
+                {base + axis * (0.6f * l) + Vec3{0.0f, 0.0f, 0.025f * s}, x, w * 0.6f, 0.02f * s},
+                {base + axis * l + Vec3{0.0f, 0.0f, 0.06f * s}, x, 0.0f, 0.0f},
+            };
+            addLock(out_.shape.bones.head, knots, h, 0.12f, 0.25f, 6, 6);
+        }
     }
 
     // Hair pieces a hat would hide.
@@ -897,92 +1361,21 @@ private:
         const int head = out_.shape.bones.head;
         const int hairBone = out_.shape.bones.hair >= 0 ? out_.shape.bones.hair : head;
         const Surface h = hairSurface();
-        const Vec3 c = b_.headC;
-        const float s = b_.hs;
-        const Surface tie = flat(Pal::Rose);
         for (const HairPiece& piece : style_->pieces) {
             if (hairHidden(piece.kind)) continue;
-            const float z = piece.size, len = piece.length;
             switch (piece.kind) {
-                case HairPieceKind::Cap:
-                    ellipsoid(head, c, Vec3{b_.headR, b_.headR, b_.headR} * z, h, 0, 20);
-                    break;
-                case HairPieceKind::Tuft:
-                    ellipsoid(head, c + Vec3{0.04f, 0.33f, -0.06f} * s, Vec3{0.11f, 0.07f, 0.09f} * s * z,
-                              engine::rotationZ(0.45f), h);
-                    break;
-                case HairPieceKind::Fringe:
-                    ellipsoid(head, c + Vec3{0.0f, 0.11f, -0.2f} * s, Vec3{0.27f, 0.1f * len, 0.175f} * s * z,
-                              engine::rotationX(0.25f), h);
-                    break;
-                case HairPieceKind::Bob:
-                    bothSides(head, [&](int bone) {
-                        ellipsoid(bone, c + Vec3{0.25f, -0.1f * len, 0.05f} * s, Vec3{0.14f, 0.26f * len, 0.23f} * s * z,
-                                  h);
-                    });
-                    ellipsoid(head, c + Vec3{0.0f, -0.12f * len, 0.12f} * s, Vec3{0.32f, 0.27f * len, 0.25f} * s * z, h);
-                    break;
-                case HairPieceKind::Long:
-                    ellipsoid(head, c + Vec3{0.0f, -0.24f * len, 0.13f} * s, Vec3{0.33f, 0.38f * len, 0.24f} * s * z,
-                              engine::rotationX(-0.08f), h);
-                    break;
-                case HairPieceKind::Ponytail: {
-                    const Vec3 knot = c + Vec3{0.0f, 0.02f, 0.34f} * s;
-                    ellipsoid(hairBone, knot, Vec3{0.055f, 0.055f, 0.05f} * s, tie);
-                    const float l = 0.42f * len * s;
-                    const std::vector<Vec2> profile = {{0.0f, 0.02f}, {0.05f * z, 0.0f},  {0.085f * z, -l * 0.25f},
-                                                       {0.095f * z, -l * 0.5f}, {0.07f * z, -l * 0.78f}, {0.0f, -l}};
-                    MeshData m;
-                    m.addLathe(profile, h, 12);
-                    add(hairBone, m, engine::translation(knot + Vec3{0.0f, -0.01f, 0.04f} * s) * engine::rotationX(-0.38f));
-                    break;
-                }
-                case HairPieceKind::Bun:
-                    ellipsoid(head, c + Vec3{0.0f, 0.31f, 0.1f} * s, Vec3{0.13f, 0.12f, 0.13f} * s * z, h);
-                    ellipsoid(head, c + Vec3{0.0f, 0.23f, 0.1f} * s, Vec3{0.11f, 0.03f, 0.11f} * s, tie);
-                    break;
-                case HairPieceKind::Spikes: {
-                    static constexpr Vec3 kDirs[] = {{0.0f, 1.0f, 0.15f},   {0.55f, 0.75f, 0.1f},  {-0.55f, 0.75f, 0.1f},
-                                                     {0.35f, 0.55f, 0.75f}, {-0.35f, 0.55f, 0.75f}, {0.0f, 0.3f, 0.95f},
-                                                     {0.3f, 0.85f, -0.45f}, {-0.3f, 0.85f, -0.45f}, {0.75f, 0.2f, 0.5f},
-                                                     {-0.75f, 0.2f, 0.5f}};
-                    const int count = std::clamp(piece.count > 0 ? piece.count : 8, 1, static_cast<int>(std::size(kDirs)));
-                    for (int i = 0; i < count; ++i) {
-                        const Vec3 d = engine::normalize(kDirs[i]);
-                        taper(head, c + d * (0.27f * s), d, 0.2f * s * len, 0.1f * s * z, 0.0f, h, {0.0f, 1.0f, 0.0f}, 0.75f);
-                    }
-                    break;
-                }
-                case HairPieceKind::Braids:
-                    bothSides(hairBone, [&](int bone) {
-                        const Vec3 start = c + Vec3{0.22f, -0.12f, 0.2f} * s;
-                        const float l = len * s;
-                        const Vec3 steps[] = {{0.0f, 0.0f, 0.0f}, {0.01f, -0.1f, 0.01f}, {0.015f, -0.2f, 0.01f},
-                                              {0.015f, -0.29f, 0.0f}};
-                        for (int i = 0; i < 4; ++i) {
-                            const float r = (0.07f - 0.008f * static_cast<float>(i)) * s * z;
-                            ellipsoid(bone, start + steps[i] * l, {r, r * 1.05f, r}, h);
-                        }
-                        ellipsoid(bone, start + Vec3{0.015f, -0.36f, 0.0f} * l, Vec3{0.04f, 0.03f, 0.04f} * s, tie);
-                    });
-                    break;
-                case HairPieceKind::Pigtails:
-                    bothSides(head, [&](int bone) {
-                        const Vec3 base = c + Vec3{0.3f, 0.12f, 0.08f} * s;
-                        taper(bone, base, {0.75f, -0.6f, 0.15f}, 0.32f * s * len, 0.11f * s * z, 0.03f * s, h);
-                        ellipsoid(bone, base + Vec3{0.02f, -0.01f, 0.0f}, Vec3{0.05f, 0.05f, 0.05f} * s, tie);
-                    });
-                    break;
-                case HairPieceKind::Mohawk:
-                    for (int i = 0; i < 6; ++i) {
-                        const float a = -0.5f + 0.42f * static_cast<float>(i);  // front (-z) to back
-                        const Vec3 d{0.0f, std::cos(a), std::sin(a)};
-                        ellipsoid(head, c + d * (0.34f * s), Vec3{0.045f, 0.11f * len, 0.07f} * s * z,
-                                  engine::rotationX(a), h);
-                    }
-                    break;
-                case HairPieceKind::Count:
-                    break;
+                case HairPieceKind::Cap: hairCap(h, piece); break;
+                case HairPieceKind::Tuft: tuft(h, piece); break;
+                case HairPieceKind::Fringe: fringe(h, piece); break;
+                case HairPieceKind::Bob: bob(h, piece); break;
+                case HairPieceKind::Long: longHair(h, piece); break;
+                case HairPieceKind::Ponytail: ponytail(h, piece, hairBone); break;
+                case HairPieceKind::Bun: bun(h, piece); break;
+                case HairPieceKind::Spikes: spikes(h, piece); break;
+                case HairPieceKind::Braids: braids(h, piece, hairBone); break;
+                case HairPieceKind::Pigtails: pigtails(h, piece); break;
+                case HairPieceKind::Mohawk: mohawk(h, piece); break;
+                case HairPieceKind::Count: break;
             }
         }
     }
@@ -1186,32 +1579,82 @@ private:
         const int head = out_.shape.bones.head;
         const float s = b_.hs;
         const float length = (f.shape == static_cast<int>(TuskShape::Long) ? 0.1f : 0.065f) * f.size * s;
+        const FaceLayout face = faceLayout();
         bothSides(head, [&](int bone) {
-            const Vec3 base = b_.onFace(0.085f * s, b_.headC.y - 0.2f * s, 0.01f * s);
-            taper(bone, base, {0.15f, 1.0f, -0.35f}, length, 0.026f * s * f.size, 0.0f, paint(f.paint), {0.0f, 0.0f, -1.0f},
+            // From the lower jaw beside the mouth's corners, pointing up.
+            const Vec3 base = b_.onFace(face.mouthW + 0.03f * s, face.mouthY - 0.022f * s, 0.008f * s);
+            taper(bone, base, {0.15f, 1.0f, -0.35f}, length, 0.024f * s * f.size, 0.0f, paint(f.paint), {0.0f, 0.0f, -1.0f},
                   1.0f, kDetail);
         });
     }
 
+    // A beard: a thick curtain along the jaw from ear to ear, starting under the mouth in
+    // front and hanging below the chin to a soft-pointed hem, and a mustache of two locks
+    // over the mouth (which stays free to talk). Braided beards end in a braid.
     void beard(const Feature& f) {
         const int head = out_.shape.bones.head;
-        const Surface h = paint(f.paint, 0.9f);
-        const Vec3 c = b_.headC;
-        const float s = b_.hs * f.size;
+        const Surface h = paint(f.paint, 0.6f);
+        const float s = b_.hs, k = f.size;
         const auto shape = static_cast<BeardShape>(f.shape);
         const bool small = shape == BeardShape::Short;
-        ellipsoid(head, c + Vec3{0.0f, small ? -0.24f : -0.27f, -0.17f} * b_.hs,
-                  Vec3{small ? 0.21f : 0.24f, small ? 0.12f : 0.17f, small ? 0.13f : 0.16f} * s, h);
-        bothSides(head, [&](int bone) {  // mustache
-            ellipsoid(bone, b_.onFace(0.06f * b_.hs, c.y - 0.14f * b_.hs, -0.012f * b_.hs), Vec3{0.075f, 0.033f, 0.035f} * s,
-                      engine::rotationZ(-0.3f), h);
+        const FaceLayout face = faceLayout();
+        const float hemY = b_.headC.y - (small ? 0.3f : 0.4f) * s * k;
+        constexpr int kColumns = 15;
+        constexpr float kEdge = 1.4f;  // from beside one ear round the chin to the other
+        std::vector<CurtainColumn> columns;
+        for (int j = 0; j < kColumns; ++j) {
+            const float u = static_cast<float>(j) / (kColumns - 1);
+            const float psi = engine::lerp(-kEdge, kEdge, u);
+            const float edge = std::min(u, 1.0f - u);
+            const float side = std::fabs(psi) / kEdge;  // 0 in front .. 1 at the ears
+            const float thick = (small ? 0.026f : 0.034f) * s * k * smooth01(edge / 0.12f);
+            const float top = engine::lerp(2.36f, 1.9f, side * side);  // under the mouth in front, up the cheeks
+            CurtainColumn c;
+            const auto onSkin = [&](float theta, float lift) {
+                const Vec3 dir = headDir(psi, theta);
+                c.center.push_back(b_.skull.point(dir, lift));
+                c.out.push_back(b_.skull.normal(dir));
+                c.thick.push_back(thick);
+            };
+            onSkin(top - 0.08f, -thick - 0.004f * s);
+            onSkin(top + 0.08f, 0.6f * thick);
+            onSkin(top + 0.3f, thick + 0.004f * s);
+            const Vec3 jaw = c.center.back();
+            const float hem = hemY + (0.12f * s * k) * side * side - 0.03f * s * k * (0.5f + 0.5f * std::cos(engine::kTwoPi * 2.0f * u));
+            for (const float fall : {0.45f, 1.0f}) {
+                const Vec3 at{jaw.x * (1.0f - 0.2f * fall), engine::lerp(jaw.y, std::min(hem, jaw.y - 0.02f * s), fall),
+                              jaw.z - 0.02f * s * fall};
+                c.center.push_back(at);
+                c.out.push_back(engine::normalize(Vec3{at.x, 0.0f, at.z - b_.headC.z}));
+                c.thick.push_back(thick * (fall < 0.9f ? 1.0f : 0.75f));
+            }
+            columns.push_back(std::move(c));
+        }
+        add(head, buildCurtain(columns, h, 4));
+        // The mustache: from the middle over the mouth out to the cheeks, the ends turned down.
+        bothSides(head, [&](int bone) {
+            const float y = face.mouthY + 0.026f * s;
+            const auto at = [&](float x, float dy, float lift) {
+                const Vec3 dir = b_.skull.frontDir(x * s, y + dy * s);
+                return std::pair{b_.skull.point(dir, lift * s), b_.skull.normal(dir)};
+            };
+            const auto [p0, n0] = at(0.008f, 0.004f, 0.006f);
+            const auto [p1, n1] = at(0.045f, 0.0f, 0.016f);
+            const auto [p2, n2] = at(0.08f, -0.022f, 0.012f);
+            const auto [p3, n3] = at(0.09f, -0.05f, 0.004f);
+            const LockKnot knots[] = {{p0, n0, 0.02f * s * k, 0.012f * s * k},
+                                      {p1, n1, 0.026f * s * k, 0.015f * s * k},
+                                      {p2, n2, 0.02f * s * k, 0.012f * s * k},
+                                      {p3, n3, 0.008f * s * k, 0.006f * s * k}};
+            addLock(bone, knots, h, 0.0f, 0.0f, 6, 6);
         });
         if (shape == BeardShape::Braided) {
-            for (int i = 0; i < 2; ++i) {
-                const float r = (0.06f - 0.01f * static_cast<float>(i)) * s;
-                ellipsoid(head, c + Vec3{0.0f, -0.45f - 0.09f * static_cast<float>(i), -0.22f} * b_.hs, {r, r * 1.1f, r}, h);
+            const Vec3 start = b_.skull.point(headDir(0.0f, 2.6f), 0.02f * s) + Vec3{0.0f, -0.12f * s * k, -0.04f * s};
+            for (int i = 0; i < 3; ++i) {
+                const float r = (0.05f - 0.008f * static_cast<float>(i)) * s * k;
+                ellipsoid(head, start + Vec3{0.0f, -0.075f * static_cast<float>(i) * s * k, 0.0f}, {r, r * 1.1f, r}, h);
             }
-            ellipsoid(head, c + Vec3{0.0f, -0.6f, -0.22f} * b_.hs, Vec3{0.035f, 0.025f, 0.035f} * s, flat(Pal::Rose));
+            tieBand(head, start + Vec3{0.0f, -0.2f * s * k, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.03f * s * k);
         }
     }
 
@@ -1231,14 +1674,27 @@ private:
             add(head, m, engine::translation(center) * engine::scaling(radii));
         };
         switch (p.kind) {
-            case PieceKind::Hood:
-                ellipsoid(head, c + Vec3{0.0f, 0.03f, 0.04f} * s, Vec3{1.0f, 1.0f, 1.0f} * (r + 0.03f * s), main, 0, 20);
-                taper(head, c + Vec3{0.0f, 0.08f, 0.28f} * s, {0.0f, 0.35f, 1.0f}, 0.17f * s * p.length, 0.13f * s, 0.0f,
+            case PieceKind::Hood: {
+                // A shell over the hair, open round the face from the forehead to under the
+                // chin, its edge rolled in; a point at the back.
+                constexpr float kLip = 0.12f;
+                HeadShell hood;
+                hood.top = [](float) { return 0.0f; };
+                hood.bottom = [](float psi) { return engine::lerp(0.78f, 2.95f, smooth01((std::fabs(psi) - 0.98f) / 0.28f)); };
+                hood.lift = [this, s](float psi, float t) {
+                    const float theta = t * engine::lerp(0.78f, 2.95f, smooth01((std::fabs(psi) - 0.98f) / 0.28f));
+                    return lipLift(t, underHat(psi, theta) + 0.03f * s, kLip, 0.01f * s);
+                };
+                hood.rows = shellRows(14, 5, kLip);
+                hood.columns = 32;
+                add(head, buildShell(b_.skull, hood, main));
+                taper(head, c + Vec3{0.0f, 0.12f, 0.31f} * s, {0.0f, 0.3f, 1.0f}, 0.22f * s * p.length, 0.12f * s, 0.0f,
                       main);
                 ellipsoid(body, {0.0f, b_.torsoTop - 0.04f, 0.02f}, {b_.torsoR.x + 0.06f, 0.09f, b_.torsoR.z + 0.06f}, main);
                 ellipsoid(body, {0.0f, b_.torsoTop - 0.09f, 0.02f}, {b_.torsoR.x + 0.065f, 0.025f, b_.torsoR.z + 0.065f},
                           trim);
                 break;
+            }
             case PieceKind::WizardHat: {
                 const float brimY = c.y + 0.2f * s;
                 ellipsoid(head, {0.0f, brimY, 0.0f}, Vec3{0.52f, 0.035f, 0.5f} * s, main, 0, 24);
@@ -1259,13 +1715,34 @@ private:
                           trim);
                 ellipsoid(head, c + Vec3{0.0f, 0.36f, 0.03f} * s, Vec3{0.04f, 0.03f, 0.04f} * s, accent);
                 break;
-            case PieceKind::Bandana:
-                ellipsoid(head, c + Vec3{0.0f, 0.13f, 0.0f} * s, Vec3{r + 0.016f * s, 0.075f * s, r + 0.016f * s}, main, 0, 20);
-                for (const float side : {-1.0f, 1.0f}) {
-                    taper(head, c + Vec3{0.03f * side, 0.12f, 0.34f} * s, {0.4f * side, -0.8f, 0.6f}, 0.14f * s, 0.04f * s, 0.0f,
-                          main, {0.0f, 0.0f, -1.0f}, 0.5f);
+            case PieceKind::Bandana: {
+                // A band round the hair, above the fringe in front and lower behind,
+                // knotted at the back with two short tails.
+                const auto band = [](float psi) { return engine::lerp(0.62f, 1.15f, 0.5f - 0.5f * std::cos(psi)); };
+                HeadShell shell;
+                shell.top = band;
+                shell.bottom = [band](float psi) { return band(psi) + 0.3f; };
+                shell.lift = [this, s, band](float psi, float t) {
+                    const float theta = band(psi) + 0.3f * t;
+                    const float bulge = std::sqrt(std::max(0.0f, std::sin(engine::kPi * t)));
+                    return underHat(psi, theta) + (0.022f * bulge - 0.006f) * s;
+                };
+                for (int i = 0; i <= 8; ++i) shell.rows.push_back(static_cast<float>(i) / 8.0f);
+                shell.columns = 32;
+                add(head, buildShell(b_.skull, shell, main));
+                // The knot, behind one ear (a long curtain of hair covers it).
+                const bool covered = hasHairPiece(HairPieceKind::Long) && !hairHidden(HairPieceKind::Long);
+                if (!covered) {
+                    const float psi = 2.55f, knot = band(psi) + 0.15f;
+                    const Vec3 at = hairPoint(psi, knot, 0.012f * s);
+                    ellipsoid(head, at, Vec3{0.04f, 0.035f, 0.03f} * s, main);
+                    for (const float side : {-1.0f, 1.0f}) {
+                        taper(head, at, {0.4f + 0.3f * side, -0.8f, 0.5f + 0.2f * side}, 0.14f * s, 0.035f * s, 0.0f, main,
+                              {0.0f, 0.0f, -1.0f}, 0.5f);
+                    }
                 }
                 break;
+            }
             case PieceKind::Helmet:
                 dome(c + Vec3{0.0f, 0.03f, 0.02f} * s, Vec3{r + 0.045f * s, 0.36f * s, r + 0.045f * s}, main);
                 ellipsoid(head, c + Vec3{0.0f, 0.04f, 0.02f} * s, Vec3{r + 0.055f * s, 0.035f * s, r + 0.055f * s}, trim, 0, 20);
@@ -1385,6 +1862,7 @@ private:
     const RaceDef* race_ = nullptr;
     const HairStyleDef* style_ = nullptr;
     Outfit outfit_;
+    Pal brows_ = Pal::Umber;
     Body b_;
     CharacterBuild out_;
     std::vector<int> mirror_;  // each bone's mirror image (bothSides)

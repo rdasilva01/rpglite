@@ -442,55 +442,56 @@ material boulder boulder
 
 # --- characters ---------------------------------------------------------------
 # Mapped onto round shapes: u goes around, v from top to bottom, 0.5 m per tile on
-# clothes (about 1.5 cm per pixel) and 0.9 m on hair. Pixel-sized detail only.
-# Hair: bold diagonal strands, one material per hair color.
+# clothes (about 1.5 cm per pixel) and 0.6 m on hair. Pixel-sized detail only.
+# Hair: soft strands along the hair (v runs from the roots down every lock and cap), a
+# few darker and a few lighter, one material per hair color.
 material hair_brown hair_brown
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_blond hair_blond
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_auburn hair_auburn
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_ginger hair_ginger
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_silver hair_silver
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_cream hair_cream
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_slate hair_slate
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_pink hair_pink
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_lavender hair_lavender
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_sky hair_sky
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_mint hair_mint
   fill 0
-  stripes period=4 width=2 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v<0.45:1 v>0.88:2
 
 material hair_dark hair_dark
   fill 0
-  stripes period=4 width=1 dir=/ | ink:1
+  strokes count=40 len=7 dir=v | v>0.7:2
 
 # Clothes: a fine speckled weave per color, and a few patterns.
 material tunic cloth

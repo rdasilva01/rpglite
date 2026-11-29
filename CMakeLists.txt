@@ -80,6 +80,8 @@ add_library(game STATIC
   game/character/appearance.cpp
   game/character/character_anim.cpp
   game/character/character_builder.cpp
+  game/character/head_shape.cpp
+  game/character/face.cpp
   game/character/character_db.cpp
   game/character/character_renderer.cpp
   game/character/lineup.cpp
@@ -193,6 +195,7 @@ if(RPGLITE_BUILD_TESTS)
     tests/anim/rig_test.cpp
     tests/character/characters_test.cpp
     tests/character/gait_test.cpp
+    tests/character/face_test.cpp
     tests/combat/combat_test.cpp
     tests/core/fixed_timestep_test.cpp
     tests/crafting/crafting_test.cpp

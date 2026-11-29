@@ -29,12 +29,27 @@
 #       beard  full|short|braided                 paint default hair
 #     chance: how many of the race have it (villagers roll; the player has it if >= 0.5).
 #
+# haircolor <material> brows=<color>
+#   the flat palette color brows take with that hair color (default Umber): a shade a
+#   little darker than the hair, so they read on every skin
+#
 # hairstyle <id>
 #   name <display name>
 #   piece <kind> [size=1] [length=1] [count=N]
-#       cap        the round mass of hair the face pokes out of (without it: bald)
-#       tuft fringe bob long ponytail bun spikes braids pigtails mohawk
-#     Hats hide the pieces on top (tuft, bun, spikes, mohawk); hoods hide all but the fringe.
+#       cap        the hair over the crown, the back and the sides, its hairline round the
+#                  face, with side locks framing it (length: theirs). Without it: bald
+#       fringe     rounded locks over the forehead (count: how many, default 5)
+#       tuft       a curl standing up on the crown
+#       bob        hair to the jaw all round, curling under at the ends
+#       long       a curtain from ear to ear falling behind the shoulders
+#       ponytail   tied at the back, swaying
+#       bun        a ball on the crown, tied
+#       spikes     combed-back spikes all over the cap (count, default 9)
+#       braids     two braids from behind the ears, swaying
+#       pigtails   two bunches tied high at the sides, falling outside the head
+#       mohawk     a crest of locks from the forehead to the nape (on a bare skull)
+#     Hats hide the pieces on top (tuft, bun, spikes, mohawk) and press the rest down;
+#     hoods hide all but the fringe.
 #
 # class <id>         a playable class: its base outfit, worn with nothing equipped
 # role <id>          a villager role (villager, farmer, vendor, guard, innkeeper, woodcutter, hermit)
@@ -54,10 +69,25 @@
 #     Several lines for one slot are alternatives: villagers pick one, the player the
 #     first. chance: how often villagers wear it at all.
 
+# --- hair colors: the brows each takes -------------------------------------------
+haircolor hair_brown brows=Umber
+haircolor hair_dark brows=Black
+haircolor hair_blond brows=Ochre
+haircolor hair_auburn brows=Umber
+haircolor hair_ginger brows=Clay
+haircolor hair_silver brows=Slate
+haircolor hair_cream brows=Bark
+haircolor hair_slate brows=Violet
+haircolor hair_pink brows=Rose
+haircolor hair_lavender brows=Violet
+haircolor hair_sky brows=Denim
+haircolor hair_mint brows=Forest
+
 # --- hair styles -----------------------------------------------------------------
 hairstyle short
   name Short
-  piece cap
+  piece cap length=0.6
+  piece fringe length=0.6 count=4
   piece tuft
 
 hairstyle bob

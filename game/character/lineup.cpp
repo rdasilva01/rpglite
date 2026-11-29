@@ -67,6 +67,7 @@ void CharacterLineup::build(const CharacterDb& db, const MaterialLookup& layerOf
             e.label = looks[i].first;
             e.position = {-half + kSpacing * static_cast<float>(i), 0.0f, z};
             e.timeOffset = 7.3f * static_cast<float>(entries_.size());
+            e.faceSeed = engine::hashCombine(0x11e0u, static_cast<std::uint32_t>(entries_.size()));
             entries_.push_back(std::move(e));
         }
     }
@@ -123,6 +124,7 @@ void CharacterLineup::collect(float alpha, std::vector<CharacterInstance>& out) 
         if (!e.model || e.model->empty()) continue;
         CharacterMotion motion;
         motion.time = time + e.timeOffset;
+        motion.faceSeed = e.faceSeed;
         const CharacterShape& shape = e.model->shape();
         animateCharacter(shape, e.model->rig(), motion, pose_);
         CharacterInstance c;

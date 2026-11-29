@@ -324,6 +324,7 @@ void Villagers::spawn(std::uint32_t seed, const SettlementPtr& settlement, const
         v->body.facing = yaw;
         v->faceYaw = yaw;
         v->motion.time = 40.0f * dice(7);
+        v->motion.faceSeed = h;
         v->prevBody = v->body;
         v->prevMotion = v->motion;
         villagers_.push_back(std::move(v));
@@ -444,6 +445,10 @@ void Villagers::behave(Villager& v, float dt, Vec3 player, const GroundFn& groun
         }
     };
     v.motion.talk += ((v.mode == Villager::Mode::Talk ? 1.0f : 0.0f) - v.motion.talk) * std::min(1.0f, 5.0f * dt);
+    // The mouth chatters while the line is being said (about as long as it takes to read).
+    const float saying = std::min(v.lineTime - 0.5f, 0.4f + 0.05f * static_cast<float>(v.line.size()));
+    const bool speaking = v.talking() && !v.line.empty() && v.lineAge < saying;
+    v.motion.speak += ((speaking ? 1.0f : 0.0f) - v.motion.speak) * std::min(1.0f, 12.0f * dt);
 
     // Bedtime: whatever they were doing (but talking or sheltering), they head home.
     if (v.asleepAt(hour_) && v.mode != Villager::Mode::Home && v.mode != Villager::Mode::Talk &&

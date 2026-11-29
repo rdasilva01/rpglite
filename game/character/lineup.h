@@ -34,6 +34,7 @@ private:
         std::string label;
         engine::Vec3 position;
         float timeOffset = 0.0f;
+        std::uint32_t faceSeed = 0;  // blinks out of step with the others
     };
     struct Row {
         std::string title;

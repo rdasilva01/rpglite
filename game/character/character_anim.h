@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <span>
 
@@ -33,6 +34,13 @@ struct CharacterMotion {
     float takeoff = 0.0f;        // 1 as a jump leaves the ground, falling to 0 over a moment
     float land = 0.0f;           // a landing's strength (0..1, by fall speed), falling to 0 as it recovers
     float ready = 0.0f;          // 0 relaxed .. 1 the combat stance (feet apart, knees bent, guard up)
+    // The face (face.h): blinks and chatter come from `time` and this seed, so characters
+    // don't blink in lockstep; the rest are moods the driver eases.
+    std::uint32_t faceSeed = 0;
+    float speak = 0.0f;     // 0..1 the mouth chatters: saying a line
+    float frown = 0.0f;     // 0..1 the brows down: determined, in a fight
+    float wince = 0.0f;     // 0..1 just hurt: the eyes squeezed shut
+    float knockout = 0.0f;  // over 0.5: X eyes (defeated)
 };
 
 CharacterMotion blendMotion(const CharacterMotion& from, const CharacterMotion& to, float t);
@@ -83,8 +91,8 @@ struct FeetPlacement {
 // phase, squash and stretch) and a sprint; leans into starts, plants on stops and
 // banks into turns; the jump (a crouch, the stretch of the takeoff, a tuck at the apex,
 // reaching down falling) and the landing; head look, talking, and the secondary sways
-// (ears, tail, wings, cape, ponytail), each a beat behind. `ground` puts the feet on
-// slopes and steps. `feet` (optional) receives where the feet went. Layers on top
+// (ears, tail, wings, cape, ponytail), each a beat behind, and the face (blinks, talk,
+// moods: poseFace). `ground` puts the feet on slopes and steps. `feet` (optional) receives where the feet went. Layers on top
 // (attacks) go through engine::blendPose / addPose, then keepFeet.
 void animateCharacter(const CharacterShape& shape, const engine::Rig& rig, const CharacterMotion& motion,
                       engine::Pose& pose, const FootGround& ground = {}, FeetPlacement* feet = nullptr);

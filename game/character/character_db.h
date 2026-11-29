@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "game/palette.h"
@@ -182,16 +183,21 @@ public:
     // them against data/materials.txt.
     std::vector<std::string> materials() const;
 
+    // The flat color of brows for a hair color (a material): its `haircolor` line, else Umber.
+    Pal browColor(std::string_view hairMaterial) const;
+
     // For tests and code-made data.
     void addRace(RaceDef race) { races_.push_back(std::move(race)); }
     void addHairStyle(HairStyleDef style) { hairStyles_.push_back(std::move(style)); }
     void addOutfit(OutfitDef outfit) { outfits_.push_back(std::move(outfit)); }
+    void setBrowColor(std::string hairMaterial, Pal color);
 
 private:
     friend class CharacterParser;
     std::vector<RaceDef> races_;
     std::vector<HairStyleDef> hairStyles_;
     std::vector<OutfitDef> outfits_;
+    std::vector<std::pair<std::string, Pal>> brows_;  // hair material -> brow color
 };
 
 // The game's character data: data/characters.txt. F5 reloads it.

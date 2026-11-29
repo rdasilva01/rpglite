@@ -21,6 +21,8 @@ constexpr float kSteadyWalk = 0.92f, kSteadyRun = 0.7f;
 constexpr float kHeldArmSwing = 0.3f;  // the share of the walk's swing the arm holding something keeps
 constexpr float kWalkTilt = 0.3f;  // walking, a held item tips forward-down from the rest arm's angle
 constexpr Vec3 kHeldRunArm{0.4f, 0.0f, 0.1f};  // running, the weapon arm sweeps back this much less, and out
+constexpr std::uint32_t kFaceSeed = 0x5eedfaceu;  // the player's blinks
+constexpr float kWinceSeconds = 0.7f;  // the eyes stay squeezed shut after a hit
 
 float wrapAngle(float a) {
     return angleDelta(0.0f, a);
@@ -184,6 +186,7 @@ float PlayerController::hurt(float damage, Vec3 direction, float knockback, bool
     if (!vulnerable() || damage <= 0.0f) return 0.0f;
     const float taken = vitals_.damage(damage);
     flash_ = 1.0f;
+    motion_.wince = 1.0f;
     iframes_ = kHurtIframes;
     recoil_ = 1.0f;
     if (stagger) stagger_ = kStaggerSeconds;
@@ -209,6 +212,7 @@ PlayerLife::Event PlayerController::tickStatus(float dt) {
     iframes_ = std::max(0.0f, iframes_ - dt);
     stagger_ = std::max(0.0f, stagger_ - dt);
     recoil_ = std::max(0.0f, recoil_ - 3.0f * dt);
+    motion_.wince = std::max(0.0f, motion_.wince - dt / kWinceSeconds);
     if (alive()) vitals_.tick(dt);
     return life_.tick(dt);
 }
@@ -217,6 +221,7 @@ void PlayerController::respawn(Vec3 position, float facing) {
     vitals_.restore();
     place(position, facing);
     flash_ = stagger_ = recoil_ = prevRecoil_ = 0.0f;
+    motion_.wince = prevMotion_.wince = 0.0f;
     iframes_ = 1.5f;  // a moment to get bearings
 }
 
@@ -227,6 +232,7 @@ void PlayerController::restore(Vec3 position, float facing, const PlayerVitals& 
     drive_ = {};
     place(position, facing);
     flash_ = stagger_ = recoil_ = prevRecoil_ = iframes_ = 0.0f;
+    motion_.wince = prevMotion_.wince = 0.0f;
     sprinting_ = false;
 }
 
@@ -407,6 +413,11 @@ void PlayerController::collect(float alpha, const PlayerPoseLayers& layers, cons
     motion.walkAmount = b.walkAmount;
     motion.stride = b.stride;
     motion.ready = layers.ready;
+    // The face: determined in a fight (the stance comes up with the first swing), X eyes
+    // once defeated.
+    motion.faceSeed = kFaceSeed;
+    motion.frown = alive() ? engine::clamp(1.6f * layers.ready, 0.0f, 1.0f) : 0.0f;
+    motion.knockout = life_.fall() > 0.0f ? 1.0f : 0.0f;
     const CharacterShape& shape = model_.shape();
     const engine::Rig& rig = model_.rig();
     const HumanoidBones& bones = shape.bones;

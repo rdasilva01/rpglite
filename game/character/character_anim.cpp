@@ -6,6 +6,7 @@
 
 #include "engine/anim/ik.h"
 #include "engine/math/scalar.h"
+#include "game/character/face.h"
 
 namespace rpg {
 namespace {
@@ -257,6 +258,10 @@ CharacterMotion blendMotion(const CharacterMotion& from, const CharacterMotion& 
     m.takeoff = engine::lerp(from.takeoff, to.takeoff, t);
     m.land = engine::lerp(from.land, to.land, t);
     m.ready = engine::lerp(from.ready, to.ready, t);
+    m.speak = engine::lerp(from.speak, to.speak, t);
+    m.frown = engine::lerp(from.frown, to.frown, t);
+    m.wince = engine::lerp(from.wince, to.wince, t);
+    m.knockout = engine::lerp(from.knockout, to.knockout, t);
     return m;
 }
 
@@ -576,6 +581,9 @@ void animateCharacter(const CharacterShape& shape, const engine::Rig& rig, const
         set(pose, b.hair, {-0.3f * move - 0.3f * air + 0.03f * std::sin(t * 1.7f) + 0.25f * land, 0.0f,
                            0.18f * sway + 0.05f * std::sin(t * 1.1f) * still - 0.2f * bank});
     }
+
+    // --- the face ---
+    poseFace(b, faceOf(m), pose);
 }
 
 FeetPlacement feetOf(const CharacterShape& shape, const engine::Rig& rig, const engine::Pose& pose) {

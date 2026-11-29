@@ -40,7 +40,7 @@ constexpr std::string_view kTestOptions[] = {
     "--hair", "--hair-color", "--talk", "--spawn-near-creature", "--crowd", "--hit-nearest", "--hand",
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
-    "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift",
+    "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift", "--hurt",
 };
 
 }  // namespace
@@ -239,6 +239,8 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.move = argv[++i];
         } else if (std::strcmp(arg, "--autofight") == 0) {
             options.autofight = true;  // attack whatever creature comes close
+        } else if (std::strcmp(arg, "--hurt") == 0 && hasValue) {
+            options.hurt = static_cast<float>(std::atof(argv[++i]));  // a blow a second in and every 2 s
         } else if (std::strcmp(arg, "--defeat") == 0) {
             options.defeat = true;  // fall defeated half a second in
         } else if (std::strcmp(arg, "--time") == 0 && hasValue) {
@@ -370,6 +372,8 @@ void RpgApp::talkAtStart() {
     }
     // Vendors: across the counter.
     standBefore({best->body.position.x, best->body.position.z}, best->body.facing, best->resident.stall >= 0 ? 1.9f : 1.5f);
+    // --camera turns the view from right behind the player (0: over the head, at the villager).
+    if (options_.cameraSet) follow_.yaw = player_.body().facing + options_.camera.yaw;
     const ShopDef* shop = trading_.shopOf(*best, villagers_, seed_);
     villagers_.talk(best->resident.id, dialogue_, characters_.db(), shop ? std::string_view(shop->goods) : std::string_view());
     engine::logInfo("--talk: %s (%s): \"%s\"", best->resident.name.c_str(), best->resident.role.c_str(),
@@ -1090,8 +1094,12 @@ void RpgApp::moveDrive() {
     player_.setDrive(drive);
 }
 
-// --defeat and --eat: a moment in, once.
+// --defeat and --eat: a moment in, once. --hurt: a blow from the front every 2 s.
 void RpgApp::tickStartDrivers() {
+    if (options_.hurt > 0.0f && player_.alive() && --timers_.hurtTicks <= 0) {
+        timers_.hurtTicks = 120;
+        hurtPlayer(options_.hurt, -forwardOf(player_.body().facing), 0.0f);
+    }
     if (options_.defeat && timers_.defeatTicks > 0 && --timers_.defeatTicks == 0) {
         hurtPlayer(player_.vitals().health + 1.0f, forwardOf(player_.body().facing), 4.0f);
     }

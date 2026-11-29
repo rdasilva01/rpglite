@@ -24,20 +24,24 @@ inline constexpr std::string_view kSocketHeadTop = "head_top";  // hats and helm
 
 // The humanoid rig's bones by role (-1 where this character has none). The rig:
 //   root (pelvis) -> body (waist) -> chest -> head -> ear_l, ear_r, hair (ponytail, braids)
+//                                                  -> the face: eyes, eyes_shut, eyes_squeezed,
+//                                                     eyes_x, brow_l, brow_r, mouth
 //                                          -> arm_l -> forearm_l, arm_r -> forearm_r
 //                                          -> wing_l, wing_r, cape
 //                 -> leg_l -> shin_l -> foot_l, leg_r -> shin_r -> foot_r
 //                 -> tail_1 -> tail_2 -> tail_3
 // Arms and legs hang straight down at rest (upper arm and forearm, thigh and shin in one
 // line, the feet flat, toes forward); animation splays the arms. Elbows bend forward
-// (forearm x > 0), knees back (shin x < 0). 14 bones, plus ears, hair, cape, wings and a
-// tail: at most 23 (21 with the races in data/characters.txt).
+// (forearm x > 0), knees back (shin x < 0). 14 bones and the face's 7, plus ears, hair,
+// cape, wings and a tail: at most 30 (28 with the races in data/characters.txt). The face
+// bones hold its small parts; poseFace (face.h) shows, hides and squashes them.
 struct HumanoidBones {
     int root = -1, body = -1, chest = -1, head = -1;
     int armL = -1, armR = -1, forearmL = -1, forearmR = -1;
     int legL = -1, legR = -1, shinL = -1, shinR = -1, footL = -1, footR = -1;
     int earL = -1, earR = -1, hair = -1, cape = -1, wingL = -1, wingR = -1;
     std::array<int, 3> tail{-1, -1, -1};
+    int eyes = -1, eyesShut = -1, eyesSqueezed = -1, eyesX = -1, browL = -1, browR = -1, mouth = -1;
 };
 
 // The limbs' measures (meters, rest pose, model space), for animation and IK.
