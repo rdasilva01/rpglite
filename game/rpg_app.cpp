@@ -770,7 +770,7 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
     particlesAlive_ += static_cast<double>(particles_.size());
     renderer_.drawEffects(fx_, frame);
 
-    renderUi(ctx, frame.viewProj, alpha);
+    if (!options_.noHud) renderUi(ctx, frame.viewProj, alpha);
 
     char place[96] = "wilds";
     if (currentSettlement_) {

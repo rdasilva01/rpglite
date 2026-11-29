@@ -16,6 +16,11 @@ struct AppConfig {
     unsigned ticksPerSecond = 60;
     std::uint64_t quitAfterFrames = 0;      // >0: exit after this many frames (smoke runs)
     const char* screenshotPath = nullptr;  // with quitAfterFrames: save the last frame as PNG here
+    // Recording: every frame advances the simulation by exactly fixedFrameNs (not real time), and
+    // frames after recordFromFrame are saved as recordDir/frame_00000.png, 00001... (videos).
+    std::uint64_t fixedFrameNs = 0;
+    const char* recordDir = nullptr;
+    std::uint64_t recordFromFrame = 0;
 };
 
 struct AppContext {

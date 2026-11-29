@@ -100,7 +100,7 @@ int run(const AppConfig& config, App& app) {
         }
 
         const std::uint64_t now = nowNs();
-        const std::uint64_t frameNs = now - lastNs;
+        const std::uint64_t frameNs = config.fixedFrameNs ? config.fixedFrameNs : now - lastNs;
         lastNs = now;
 
         const int ticks = timestep.advance(frameNs);
@@ -119,6 +119,12 @@ int run(const AppConfig& config, App& app) {
             app.render(ctx, timestep.alpha());
             if (lastFrame && config.screenshotPath) {
                 saveScreenshot(window.pixelWidth(), window.pixelHeight(), config.screenshotPath);
+            }
+            if (config.recordDir && frameIndex > config.recordFromFrame) {
+                char path[1024];
+                std::snprintf(path, sizeof(path), "%s/frame_%05llu.png", config.recordDir,
+                              static_cast<unsigned long long>(frameIndex - config.recordFromFrame - 1));
+                saveScreenshot(window.pixelWidth(), window.pixelHeight(), path);
             }
             window.swapBuffers();
         }

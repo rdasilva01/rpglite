@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -39,7 +40,7 @@ constexpr std::string_view kTestOptions[] = {
     "--hair", "--hair-color", "--talk", "--spawn-near-creature", "--crowd", "--hit-nearest", "--hand",
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
-    "--move", "--forge", "--forge-script", "--forge-step", "--learn",
+    "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record",
 };
 
 }  // namespace
@@ -56,6 +57,29 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
         } else if (std::strcmp(arg, "--screenshot") == 0 && hasValue) {
             config.screenshotPath = argv[++i];
         } else if (std::strcmp(arg, "--no-vsync") == 0) {
+            config.vsync = false;
+        } else if (std::strcmp(arg, "--no-hud") == 0) {
+            options.noHud = true;
+        } else if (std::strcmp(arg, "--record") == 0 && hasValue) {
+            // --record <dir>,<fps>,<from seconds>,<seconds>: simulate exactly 1/fps per frame and
+            // save the frames from <from> for <seconds> as <dir>/frame_00000.png..., then exit
+            static std::string recordDir;
+            const std::string value = argv[++i];
+            double fps = 30.0;
+            double from = 2.0;
+            double seconds = 2.0;
+            const std::size_t comma = value.find(',');
+            recordDir = value.substr(0, comma);
+            if (comma != std::string::npos &&
+                std::sscanf(value.c_str() + comma + 1, "%lf,%lf,%lf", &fps, &from, &seconds) < 1) {
+                engine::logError("--record wants <dir>,<fps>,<from>,<seconds>");
+                return false;
+            }
+            fps = std::max(fps, 1.0);
+            config.recordDir = recordDir.c_str();
+            config.fixedFrameNs = static_cast<std::uint64_t>(1e9 / fps + 0.5);
+            config.recordFromFrame = static_cast<std::uint64_t>(from * fps + 0.5);
+            config.quitAfterFrames = config.recordFromFrame + static_cast<std::uint64_t>(seconds * fps + 0.5);
             config.vsync = false;
         } else if (std::strcmp(arg, "--window") == 0 && hasValue) {
             // the window's size in pixels, WxH (default 1600x900): --window 1920x1080
