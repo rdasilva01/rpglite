@@ -36,6 +36,10 @@ struct Canvas {
     int pixelHeight = 0;
 
     static Canvas forWindow(int pixelWidth, int pixelHeight);
+    // The same screen one whole scale smaller (never below 2, nor above this one's): small
+    // labels over the world (interaction prompts, gathering hints) stay crisp and readable
+    // without covering the scene. 2 at 1600x900, 3 at 1080p.
+    Canvas compact() const { return {scale > 2 ? scale - 1 : scale, pixelWidth, pixelHeight}; }
     int width() const { return pixelWidth / scale; }  // in UI pixels
     int height() const { return pixelHeight / scale; }
     // A rect given in UI pixels, in screen pixels.

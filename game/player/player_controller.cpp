@@ -47,7 +47,7 @@ PoseValues PoseValues::mix(const PoseValues& a, const PoseValues& b, float f) {
     PoseValues out;
     for (std::size_t i = 0; i < kCount; ++i) {
         if (a.set[i] && b.set[i]) {
-            const bool offset = i == static_cast<std::size_t>(PoseBone::Offset);
+            const bool offset = i == static_cast<std::size_t>(PoseBone::Offset) || i == static_cast<std::size_t>(PoseBone::Squash);
             const Vec3 d = offset ? b.value[i] - a.value[i] : wrapAngles(b.value[i] - a.value[i]);
             out.value[i] = a.value[i] + d * f;
             out.weight[i] = engine::lerp(a.weight[i], b.weight[i], f);
@@ -99,6 +99,7 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
 
     PlayerTuning tuning;
     tuning.height = height();
+    tuning.sprintStride = kSprintStride;
     tuning.walkSpeed *= drive_.speedScale;
     tuning.sprintSpeed *= drive_.speedScale;
     PlayerInput input;
@@ -120,6 +121,9 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
         const float maxTurn = drive_.turnRate * dt;
         body_.facing += engine::clamp(angleDelta(body_.facing, drive_.facing), -maxTurn, maxTurn);
     }
+    const bool wasOnGround = body_.onGround;
+    const float fallSpeed = -body_.velocity.y;
+    const float facingBefore = body_.facing;
     stepPlayer(body_, input, cameraYaw, dt, ground, colliders, tuning);  // still falls and settles when not in control
 
     if (body_.walkPhase > engine::kTwoPi) {  // wrap both so the blend stays continuous
@@ -135,6 +139,22 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
     motion_.speed = speed();
     motion_.verticalSpeed = body_.velocity.y;
     easeAir(motion_, body_.onGround, dt);
+    // How the moving reads: a run at the normal pace, a sprint, leaning into starts and
+    // stops (not into lunges and rolls), banking into turns, the jump and the landing.
+    const auto ease = [dt](float& v, float target, float rate) { v += (target - v) * std::min(1.0f, rate * dt); };
+    const float now = speed();
+    ease(motion_.run, smoothstep((now - 2.2f) / 2.2f), 14.0f);
+    ease(motion_.sprint, engine::clamp((now - 5.4f) / 3.2f, 0.0f, 1.0f), 10.0f);
+    const float accel = drive_.dash || !body_.onGround ? 0.0f : (now - lastSpeed_) / dt / 40.0f;
+    ease(motion_.accel, engine::clamp(accel, -1.0f, 1.0f), 12.0f);
+    lastSpeed_ = now;
+    ease(motion_.turn, engine::clamp(angleDelta(facingBefore, body_.facing) / dt / 12.0f, -1.0f, 1.0f), 10.0f);
+    motion_.takeoff = input.jump && wasOnGround && !body_.onGround ? 1.0f : std::max(0.0f, motion_.takeoff - dt / 0.28f);
+    if (!wasOnGround && body_.onGround && fallSpeed > 2.5f) {
+        motion_.land = std::max(motion_.land, engine::clamp((fallSpeed - 2.0f) / 11.0f, 0.2f, 1.0f));
+    } else {
+        motion_.land = std::max(0.0f, motion_.land - 5.0f * dt);
+    }
 }
 
 // --- health ------------------------------------------------------------------------------------
@@ -193,7 +213,7 @@ void PlayerController::restore(Vec3 position, float facing, const PlayerVitals& 
 
 void PlayerController::layered(const PoseValues& attack, float weight, engine::Pose& pose, Vec3& grip) const {
     const HumanoidBones& b = model_.shape().bones;
-    const std::array<int, PoseValues::kCount> boneOf = {b.root, b.body, b.head, b.armL, b.armR, b.legL, b.legR, -1, -1};
+    const std::array<int, PoseValues::kCount> boneOf = {b.root, b.body, b.head, b.armL, b.armR, b.legL, b.legR, -1, -1, -1};
     const float scale = model_.shape().scale;
     grip = layers_.grip;
     // The stance adds to the base pose (walking arms keep swinging, a little differently).
@@ -219,6 +239,12 @@ void PlayerController::layered(const PoseValues& attack, float weight, engine::P
             grip += wrapAngles(attack.value[i] - grip) * w;
         } else if (i == static_cast<std::size_t>(PoseBone::Offset)) {
             pose.rootOffset += attack.value[i] * (scale * w);
+        } else if (i == static_cast<std::size_t>(PoseBone::Squash)) {
+            // Squash and stretch of the upper body (carried to the head and arms).
+            if (b.body >= 0 && b.body < static_cast<int>(pose.scale.size())) {
+                Vec3& sc = pose.scale[static_cast<std::size_t>(b.body)];
+                sc += (attack.value[i] - sc) * w;
+            }
         } else if (boneOf[i] >= 0 && boneOf[i] < static_cast<int>(pose.rotation.size())) {
             Vec3& r = pose.rotation[static_cast<std::size_t>(boneOf[i])];
             r += wrapAngles(attack.value[i] - r) * w;
@@ -258,6 +284,7 @@ void PlayerController::collect(float alpha, const PlayerPoseLayers& layers, cons
     CharacterMotion motion = blendMotion(prevMotion_, motion_, alpha);
     motion.walkPhase = b.walkPhase;
     motion.walkAmount = b.walkAmount;
+    motion.ready = layers.ready;
     const CharacterShape& shape = model_.shape();
     const engine::Rig& rig = model_.rig();
     const HumanoidBones& bones = shape.bones;

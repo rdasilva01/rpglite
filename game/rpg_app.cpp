@@ -203,7 +203,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     prevFollow_ = follow_;
 
     engine::logInfo("world seed %u | F1: next view | F5: reload shaders + data | F2: lighting | F3: free camera | "
-                    "F4 (hold): fast-forward time | LMB/RMB: attack, C/Alt: dodge | Tab: inventory and crafting | K: skills | "
+                    "F4 (hold): fast-forward time | LMB/RMB: light/heavy attack, F: guard, C/Alt: dodge | Tab: inventory and crafting | K: skills | "
                     "Esc: release mouse | F6: save | F9: reload the save | F10: quit", seed_);
     return true;
 }
@@ -781,7 +781,7 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
                   static_cast<int>(villagers_.size()), creatureView_.drawn(), creatures_.alive(),
                   static_cast<double>(player_.vitals().health), static_cast<int>(particles_.size()), ui_.lastDrawCalls(),
                   freeCamera_ ? "FREE CAMERA: mouse look, WASD, Space/Ctrl, Shift, F3 back"
-                              : "WASD move, Shift sprint, Space jump, LMB attack, RMB guard/aim/skill, C/Alt dodge, "
+                              : "WASD move, Shift sprint, Space jump, LMB light, RMB heavy/aim, F guard, C/Alt dodge, "
                                 "mouse look, wheel zoom, E interact, Q drop, Tab/I inventory, K skills, 1-8 hotbar, "
                                 "Esc mouse, F1 views, F3 free camera, F4 fast-forward time, F6 save, F9 load save, "
                                 "F10 quit");
@@ -804,6 +804,13 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
     view.cursorReleased = !cursorWanted_ && !windowOpen();
     view.coins = trading_.coins();
     view.holdProgress = holdTarget_ ? holdTime_ / kHoldSeconds : 0.0f;
+    if (!freeCamera_ && player_.alive()) {
+        const ComboView combo = combat_.combo();
+        view.combo = combo.chain;
+        view.comboOpen = combo.open;
+        view.finisher = combo.finisher;
+        view.finisherAge = combo.finisherAge;
+    }
     if (const std::optional<Placement>& preview = workshop_.preview(); preview && !freeCamera_) {
         view.hint = preview->ok() ? std::string("LMB place   RMB turn") : std::string(placeBlockText(preview->block));
         view.hintColor = preview->ok() ? Pal::Cream : Pal::Pink;
@@ -821,7 +828,7 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
     } else {
         if (!freeCamera_) {
             const bool prompt = view.showPrompt && interactions_.target().has_value();
-            gatheringView_.drawUi(batch, canvas, viewProj, gathering_, player_.body().position, kGatherTextDistance,
+            gatheringView_.drawUi(batch, canvas.compact(), viewProj, gathering_, player_.body().position, kGatherTextDistance,
                                   prompt);
         }
         combatView_.drawUi(batch, canvas, viewProj, combat_, player_, creatures_, alpha);
@@ -1470,6 +1477,7 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
     CombatInput harvest;
     const bool harvesting = options_.autoharvest && control && player_.controllable() && autoharvest(intent, harvest);
     if (options_.autofight && control && player_.controllable()) autofightWalk(intent);
+    if (!options_.move.empty() && control) moveDriver(intent);
 
     combat_.equip(handItem());
     CombatInput in;
@@ -1480,7 +1488,11 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
         in.buttons.secondaryDown = input.mouseDown(MouseButton::Right);
         in.aim = in.buttons.secondaryDown;
     }
-    if (control) in.buttons.dodgePressed = input.pressed(Key::C) || input.pressed(Key::LAlt);
+    if (control) {
+        in.buttons.dodgePressed = input.pressed(Key::C) || input.pressed(Key::LAlt);
+        in.buttons.guardPressed = input.pressed(Key::F);
+        in.buttons.guardDown = input.down(Key::F);
+    }
     if (harvesting) {  // --autoharvest: face it and click
         in.move = harvest.move;
         in.buttons.primaryPressed = harvest.buttons.primaryPressed;
@@ -1497,9 +1509,12 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
         in.buttons.secondaryPressed = in.buttons.secondaryDown = false;
         in.aim = false;
     }
-    if (hand && hand->food.edible() && in.buttons.secondaryPressed && !eating_.active() && player_.controllable()) {
-        const Moveset* eat = weapons_.db().moveset("eat");
-        eating_.start(*hand, inventory_.selected, eat && !eat->attacks.empty() ? &eat->attacks.front() : nullptr);
+    if (hand && hand->food.edible()) {  // RMB is the food's, not a heavy punch
+        if (in.buttons.secondaryPressed && !eating_.active() && player_.controllable()) {
+            const Moveset* eat = weapons_.db().moveset("eat");
+            eating_.start(*hand, inventory_.selected, eat && !eat->attacks.empty() ? &eat->attacks.front() : nullptr);
+        }
+        in.buttons.secondaryPressed = in.buttons.secondaryDown = false;
     }
     const Vec3 forward = forwardOf(follow_.yaw);
     const Vec3 right{std::cos(follow_.yaw), 0.0f, -std::sin(follow_.yaw)};
@@ -1525,6 +1540,7 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
         drive.noSprint = true;
         player_.setDrive(drive);
     }
+    if (!options_.move.empty()) moveDrive();  // --move walk
     player_.move(intent, follow_.yaw, dt, ground_, colliders_);
     tickGathering(dt);
     // Damage dealt trains the skill of the weapon that dealt it.

@@ -63,6 +63,7 @@ struct PlayerPoseLayers {
     float attackWeight = 0.0f;
     engine::Vec3 grip;        // the weapon's rest angle in the hand
     bool leftHand = false;    // the weapon is held in the left hand (bows)
+    float ready = 0.0f;       // 0..1 the combat stance (after attacks, with enemies near)
 };
 
 // The player character: body physics (stepPlayer), the model and its animation layers,
@@ -74,6 +75,7 @@ public:
     static constexpr float kHurtIframes = 0.6f;     // seconds the player can't be hurt after a hit
     static constexpr float kStaggerSeconds = 0.35f; // control lost after a hit
     static constexpr float kSprintStamina = 14.0f;  // per second
+    static constexpr float kSprintStride = 2.5f;    // meters per walk cycle at sprint speed
 
     // --- the model ---------------------------------------------------------------------
     void build(const CharacterDb& db, const Appearance& appearance, const MaterialLookup& layerOf);
@@ -153,6 +155,7 @@ private:
     float stagger_ = 0.0f;
     float recoil_ = 0.0f, prevRecoil_ = 0.0f;  // 0..1 the hit recoil, fading
     bool sprinting_ = false;
+    float lastSpeed_ = 0.0f;  // for the animation's acceleration
 
     // The last collected frame.
     engine::Pose pose_;

@@ -869,7 +869,7 @@ HitResult Creatures::hit(std::uint64_t id, const CreatureHit& h, CreatureEvents*
     const float impulse = h.knockback / mass;
     c->body.velocity.x = dir.x * impulse;
     c->body.velocity.z = dir.y * impulse;
-    c->body.velocity.y = std::max(c->body.velocity.y, std::min(4.0f, 1.5f + 0.25f * impulse));
+    c->body.velocity.y = std::max(c->body.velocity.y, std::min(4.0f, 1.5f + 0.25f * impulse) + h.lift / mass);
     c->body.onGround = false;
 
     if (g && g->attacker == c->id) g->attacker = 0;

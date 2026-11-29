@@ -27,6 +27,22 @@ float ActionRunner::normalized() const {
     return t > 0.0f ? engine::clamp(time_ / t, 0.0f, 1.0f) : 1.0f;
 }
 
+float ActionRunner::comboLeft() const {
+    if (chain_.empty()) return 0.0f;
+    if (attack_ >= 0) return 1.0f;
+    return comboWindow_ > 0.0f ? engine::clamp(comboTimer_ / comboWindow_, 0.0f, 1.0f) : 0.0f;
+}
+
+int ActionRunner::nextStep(char input, const Moveset& set) const {
+    if (!chain_.empty() && chain_.size() < kMaxChain) {
+        std::string next = chain_;
+        next.push_back(input);
+        const int step = set.step(next);
+        if (step >= 0) return step;
+    }
+    return set.step(std::string_view(&input, 1));  // a new chain
+}
+
 bool ActionRunner::begin(int attack, bool dodge, const Moveset& set, const Moveset* dodgeSet, float speed,
                          const ActionGate& gate, std::vector<ActionEvent>& events) {
     const Moveset* from = dodge ? dodgeSet : &set;
@@ -47,8 +63,8 @@ bool ActionRunner::begin(int attack, bool dodge, const Moveset& set, const Moves
     charging_ = holding_ = released_ = frozen_ = false;
     held_ = true;
     queued_ = -1;
-    comboNext_ = -1;
-    comboTimer_ = 0.0f;
+    chain_ = dodge ? std::string() : def.chain;  // guards and rolls end the chain
+    comboTimer_ = comboWindow_ = 0.0f;
     ++swing_;
     events.push_back({ActionEvent::Kind::Start, attack_, dodge_, 0.0f, swing_});
     return true;
@@ -56,8 +72,8 @@ bool ActionRunner::begin(int attack, bool dodge, const Moveset& set, const Moves
 
 void ActionRunner::finish(const AttackDef& def, std::vector<ActionEvent>& events) {
     events.push_back({ActionEvent::Kind::End, attack_, dodge_, charge_, swing_});
-    comboNext_ = dodge_ ? -1 : def.next;
-    comboTimer_ = comboNext_ >= 0 ? def.comboWindow / speed_ : 0.0f;
+    comboWindow_ = comboTimer_ = !chain_.empty() ? def.comboWindow / speed_ : 0.0f;
+    if (comboTimer_ <= 0.0f) chain_.clear();
     attack_ = -1;
     dodge_ = false;
     charging_ = holding_ = released_ = false;
@@ -69,8 +85,9 @@ void ActionRunner::cancel(std::vector<ActionEvent>* events) {
     attack_ = -1;
     dodge_ = false;
     charging_ = holding_ = released_ = frozen_ = false;
-    queued_ = comboNext_ = -1;
-    comboTimer_ = 0.0f;
+    queued_ = -1;
+    chain_.clear();
+    comboTimer_ = comboWindow_ = 0.0f;
 }
 
 void ActionRunner::start(int attack, bool dodge, float speed, const Moveset& set, const Moveset* dodgeSet) {
@@ -90,22 +107,37 @@ void ActionRunner::tick(float dt, const ActionButtons& in, const Moveset& set, c
                         const ActionGate& gate, std::vector<ActionEvent>& events) {
     if (frozen_) return;
     const int dodgeAttack = dodgeSet ? dodgeSet->first(AttackInput::Primary) : -1;
+    const int guardAttack = set.first(AttackInput::Guard);
+    const bool chains = set.hasChains();
+    // What a press this tick asks for: a chain step (light wins over heavy when both come
+    // at once), or for movesets without chains (bows) the button's first attack.
+    int asked = -1;
+    if (chains) {
+        if (in.primaryPressed) {
+            asked = nextStep(kLight, set);
+        } else if (in.secondaryPressed) {
+            asked = nextStep(kHeavy, set);
+        }
+    } else if (in.primaryPressed) {
+        asked = set.first(AttackInput::Primary);
+    } else if (in.secondaryPressed && !set.aim) {
+        asked = set.first(AttackInput::Secondary);
+    }
 
     if (attack_ < 0) {
         if (comboTimer_ > 0.0f) {
             comboTimer_ -= dt;
             if (comboTimer_ <= 0.0f) {
                 comboTimer_ = 0.0f;
-                comboNext_ = -1;
+                chain_.clear();
             }
         }
         if (in.dodgePressed && dodgeAttack >= 0) {
             begin(dodgeAttack, true, set, dodgeSet, 1.0f, gate, events);
-        } else if (in.primaryPressed) {
-            const int next = comboNext_ >= 0 ? comboNext_ : set.first(AttackInput::Primary);
-            begin(next, false, set, dodgeSet, speed, gate, events);
-        } else if (in.secondaryPressed && !set.aim) {
-            begin(set.first(AttackInput::Secondary), false, set, dodgeSet, speed, gate, events);
+        } else if (in.guardPressed && guardAttack >= 0) {
+            begin(guardAttack, false, set, dodgeSet, speed, gate, events);
+        } else if (asked >= 0) {
+            begin(asked, false, set, dodgeSet, speed, gate, events);
         }
         return;
     }
@@ -115,22 +147,29 @@ void ActionRunner::tick(float dt, const ActionButtons& in, const Moveset& set, c
         cancel(&events);
         return;
     }
-    // The dodge cuts into anything but a strike in progress.
+    // The dodge and the guard cut into anything but a strike in progress.
     const ActionPhase now = phase();
-    if (in.dodgePressed && !dodge_ && dodgeAttack >= 0 && (now != ActionPhase::Active || holding_)) {
+    const bool interruptible = now != ActionPhase::Active || holding_;
+    if (in.dodgePressed && !dodge_ && dodgeAttack >= 0 && interruptible) {
         if (begin(dodgeAttack, true, set, dodgeSet, 1.0f, gate, events)) return;
     }
+    if (in.guardPressed && guardAttack >= 0 && (dodge_ || attack_ != guardAttack) && interruptible &&
+        now != ActionPhase::Charge) {
+        if (begin(guardAttack, false, set, dodgeSet, speed, gate, events)) return;
+    }
 
-    const bool down = dodge_ ? false : (def->input == AttackInput::Primary ? in.primaryDown : in.secondaryDown);
-    if (!down) held_ = false;
-    // Buffer the next click from the start of the active phase on.
-    if (released_ || now == ActionPhase::Active || now == ActionPhase::Recovery) {
-        if (in.primaryPressed) {
-            queued_ = !dodge_ && def->next >= 0 && def->input == AttackInput::Primary ? def->next
-                                                                                       : set.first(AttackInput::Primary);
-        } else if (in.secondaryPressed && !set.aim && (dodge_ || def->input == AttackInput::Primary || !def->hold)) {
-            queued_ = set.first(AttackInput::Secondary);
+    bool down = false;
+    if (!dodge_) {
+        switch (def->input) {
+            case AttackInput::Primary: down = in.primaryDown; break;
+            case AttackInput::Secondary: down = in.secondaryDown; break;
+            case AttackInput::Guard: down = in.guardDown; break;
         }
+    }
+    if (!down) held_ = false;
+    // Buffer the next input from the start of the active phase on.
+    if ((released_ || now == ActionPhase::Active || now == ActionPhase::Recovery) && asked >= 0 && !holding_) {
+        queued_ = asked;
     }
 
     if (charging_) {

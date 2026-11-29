@@ -134,7 +134,12 @@ void stepPlayer(PlayerState& s, const PlayerInput& input, float cameraYaw, float
     // Walk cycle: phase advances with distance; amount eases toward how fast we're going.
     const float targetAmount = s.onGround ? std::min(1.0f, speed / t.walkSpeed) : 0.0f;
     s.walkAmount += (targetAmount - s.walkAmount) * std::min(1.0f, 10.0f * dt);
-    s.walkPhase += speed * dt * engine::kTwoPi / t.strideLength;
+    float stride = t.strideLength;
+    if (t.sprintStride > 0.0f && t.sprintSpeed > t.walkSpeed) {
+        stride = engine::lerp(t.strideLength, t.sprintStride,
+                              engine::clamp((speed - t.walkSpeed) / (t.sprintSpeed - t.walkSpeed), 0.0f, 1.0f));
+    }
+    s.walkPhase += speed * dt * engine::kTwoPi / stride;
 }
 
 PlayerState blendPlayer(const PlayerState& from, const PlayerState& to, float t) {

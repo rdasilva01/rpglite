@@ -23,6 +23,7 @@ struct PlayerTuning {
     float maxWadeDepth = 1.0f;  // can walk into water this deep, no deeper
     float turnSpeed = 12.0f;    // rad/s the body turns toward its movement
     float strideLength = 1.7f;  // meters per full walk cycle
+    float sprintStride = 0.0f;  // ...at sprint speed, longer strides (0: always strideLength)
     float radius = 0.3f;        // collision circle around the feet
     float height = 1.45f;       // collision height (the game passes the race's height)
 };

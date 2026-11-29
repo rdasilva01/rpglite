@@ -395,6 +395,8 @@ void Villagers::tick(float dt, Vec3 player, const GroundFn& ground, const Collid
         v.motion.walkAmount = v.body.walkAmount;
         v.motion.speed = std::hypot(v.body.velocity.x, v.body.velocity.z);
         v.motion.verticalSpeed = v.body.velocity.y;
+        // A stroll stays a stroll; hurrying home (danger) breaks into a run.
+        v.motion.run += (engine::clamp((v.motion.speed - 2.0f) / 1.6f, 0.0f, 1.0f) - v.motion.run) * std::min(1.0f, 8.0f * dt);
         easeAir(v.motion, v.body.onGround, dt);
     }
 }

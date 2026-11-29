@@ -169,6 +169,8 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
     };
     std::vector<Label> labels;
     std::vector<Icon> iconList;
+    std::optional<Label> finisherLabel;  // drawn at its own (popping) scale
+    int finisherScale = s;
 
     // --- hotbar and health -------------------------------------------------------------
     if (view.showHotbar) {
@@ -211,19 +213,59 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         sideBar(manaShown_, mana_, maxMana_, Pal::Lavender, Pal::LavenderLight, Pal::Cream, engine::kManaChar,
             Pal::Lavender);
 
+        // The combo indicator: three pips centered above the bars (light: a small Sky
+        // square, heavy: a bigger Peach one, a finisher: all Yellow), and the finisher's name.
+        const bool comboShown = !view.combo.empty() && view.comboOpen > 0.0f;
+        const int pipY = hy - 10;  // the pips' middle row
+        if (comboShown) {
+            const float a = engine::clamp(view.comboOpen * 3.0f, 0.0f, 1.0f);
+            const bool finished = view.combo.size() >= 3;
+            const int cx = ui::hotbarX(canvas) + ui::hotbarWidth() / 2;
+            for (int i = 0; i < 3; ++i) {
+                const int px = cx + (i - 1) * 10;
+                if (i >= static_cast<int>(view.combo.size())) {  // still open: a hollow pip
+                    const UiRect r = canvas.rect(px - 2, pipY - 2, 5, 5);
+                    batch.panel(r, rgba(Pal::Cream, 0.35f * a), rgba(Pal::Black, 0.6f * a), u);
+                    continue;
+                }
+                const bool heavy = view.combo[static_cast<std::size_t>(i)] == 'H';
+                const int half = heavy ? 3 : 2;
+                const UiRect r = canvas.rect(px - half, pipY - half, 2 * half + 1, 2 * half + 1);
+                const Pal fill = finished ? Pal::Yellow : (heavy ? Pal::Peach : Pal::Sky);
+                const Pal light = finished ? Pal::Butter : (heavy ? Pal::PeachLight : Pal::SkyLight);
+                batch.panel(r, rgba(fill, a), rgba(Pal::Black, a), u);
+                const UiRect in = r.inset(u);
+                batch.rect({in.x, in.y, in.w, u}, rgba(light, a));
+            }
+        }
+        if (!view.finisher.empty() && view.finisherAge < kFinisherSeconds) {
+            // Pops in a size bigger for a moment, rises a little and fades.
+            const int ts = view.finisherAge < 0.08f ? s + 1 : s;
+            const std::string text = view.finisher + "!";
+            const float w = batch.textWidth(text, ts);
+            const float rise = std::min(4.0f, std::floor(view.finisherAge * 10.0f));
+            const float y = canvas.px(static_cast<float>(pipY - 15) - rise) - (ts > s ? u * 2 : 0.0f);
+            const float alpha = engine::clamp((kFinisherSeconds - view.finisherAge) / 0.4f, 0.0f, 1.0f);
+            const float x = std::round((static_cast<float>(canvas.pixelWidth) - w) / (2.0f * u)) * u;
+            finisherLabel = Label{x, std::round(y / u) * u, text, rgba(Pal::Yellow, alpha), true};
+            finisherScale = ts;
+        }
+        // The item's name and the hint go above the pips, and above a finisher's name.
+        const int lift = finisherLabel ? 24 : (comboShown ? 10 : 0);
+
         // The item in hand, named for a moment after it changes.
         if (!handItem_.empty() && handAge_ < kHandNameSeconds) {
             const std::string name(view.items.db().name(handItem_));
             const float w = batch.textWidth(name, s);
             const float alpha = fadeFor(handAge_, kHandNameSeconds);
             labels.push_back({std::round((static_cast<float>(canvas.pixelWidth) - w) / (2.0f * u)) * u,
-                              canvas.px(static_cast<float>(hy - 14)), name, rgba(Pal::Cream, alpha), true});
+                              canvas.px(static_cast<float>(hy - 14 - lift)), name, rgba(Pal::Cream, alpha), true});
         }
         // What the item in hand does now ("LMB place  RMB turn"), above its name.
         if (!view.hint.empty()) {
             const float w = batch.textWidth(view.hint, s);
             labels.push_back({std::round((static_cast<float>(canvas.pixelWidth) - w) / (2.0f * u)) * u,
-                              canvas.px(static_cast<float>(hy - 26)), view.hint, rgba(view.hintColor), true});
+                              canvas.px(static_cast<float>(hy - 26 - lift)), view.hint, rgba(view.hintColor), true});
         }
         // The wallet, left of the hotbar: the count and a coin, glinting when it changes.
         if (view.coins >= 0) {
@@ -243,56 +285,61 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         }
     }
 
-    // --- interaction prompt: [E] Pick up Stick (icon) ---------------------------------
+    // --- interaction prompt: [E|Pick up Stick] ------------------------------------------
+    // Drawn one UI scale smaller than the rest (ui::Canvas::compact), so it reads at a
+    // glance without covering what it's about: a slim Cream tag whose left end is the key,
+    // and under it the hold action with how long E has been held, when there is one.
+    std::vector<Label> small;  // drawn at the compact scale
+    const ui::Canvas pc = canvas.compact();
     if (view.showPrompt && view.target) {
         const Interactable& t = *view.target;
+        const int ps = pc.scale;
+        const float q = pc.px(1.0f);
         std::string text = t.verb + " " + t.name;
         if (t.count > 1) text += " x" + std::to_string(t.count);
-        const float textW = batch.textWidth(text, s);
-        const UiRect key = ui::keyCapRect(batch, canvas, 0.0f, 0.0f, "E");
-        const float iconW = t.icon.empty() ? 0.0f : u * (kIconSize + 4);
-        const std::string holdText = t.hold.empty() ? std::string() : "Hold: " + t.hold;
-        const float holdW = holdText.empty() ? 0.0f : u * 8 + key.w + batch.textWidth(holdText, s);
-        const float w = std::max(u * 4 + key.w + u * 4 + textW + iconW + u * 5, holdW + u * 6);
-        const float h = u * (t.hold.empty() ? 22 : 33);
+        const std::string holdText = t.hold.empty() ? std::string() : "Hold E: " + t.hold;
+        const float textW = batch.textWidth(text, ps);
+        const float keyW = q * 11;  // the key's cell: 3 + the letter + 3
+        const float holdW = holdText.empty() ? 0.0f : batch.textWidth(holdText, ps) + q * 6;
+        const float w = std::max(q * 1 + keyW + q * 1 + q * 3 + textW + q * 4, holdW);
+        const float h = q * (t.hold.empty() ? 14 : 27);
         float x = 0.0f, y = 0.0f;
         const engine::Vec3 anchor = t.position + engine::Vec3{0.0f, t.promptHeight, 0.0f};
         const std::optional<engine::Vec2> at = projectToScreen(view.viewProj, anchor, canvas.pixelWidth, canvas.pixelHeight);
         if (at && at->x > 0.0f && at->x < static_cast<float>(canvas.pixelWidth) && at->y > 0.0f &&
             at->y < static_cast<float>(canvas.pixelHeight)) {
             x = at->x - 0.5f * w;
-            y = at->y - h;
+            y = at->y - h - q * 2;
         } else {  // off screen: above the hotbar
             x = 0.5f * (static_cast<float>(canvas.pixelWidth) - w);
-            y = canvas.px(static_cast<float>(ui::hotbarY(canvas) - 40));
+            y = canvas.px(static_cast<float>(ui::hotbarY(canvas) - 36));
         }
-        // Keep it on screen and on the UI pixel grid.
-        const float maxX = static_cast<float>(canvas.pixelWidth) - w - u * 4;
-        const float maxY = static_cast<float>(canvas.pixelHeight) - h - u * 4;
-        x = std::round(engine::clamp(x, u * 4, std::max(u * 4, maxX)) / u) * u;
-        y = std::round(engine::clamp(y, u * 4, std::max(u * 4, maxY)) / u) * u;
-        const UiRect box{x, y, w, h};
-        ui::drawPanel(batch, canvas, box);
+        // Keep it on screen and on its pixel grid.
+        const float maxX = static_cast<float>(canvas.pixelWidth) - w - q * 4;
+        const float maxY = static_cast<float>(canvas.pixelHeight) - h - q * 4;
+        x = std::round(engine::clamp(x, q * 4, std::max(q * 4, maxX)) / q) * q;
+        y = std::round(engine::clamp(y, q * 4, std::max(q * 4, maxY)) / q) * q;
+        batch.panel({x, y, w, h}, rgba(Pal::Cream, 0.94f), rgba(Pal::Black), q);
+        // The key: a Butter cell at the left end with a darker lip, an ink line after it.
+        const UiRect key{x + q, y + q, keyW, q * 12};
+        batch.rect(key, rgba(Pal::Butter));
+        batch.rect({key.x, key.bottom() - q, key.w, q}, rgba(Pal::Ochre));
+        batch.rect({key.right(), y + q, q, q * 12}, rgba(Pal::Black));
+        small.push_back({key.x + std::round((keyW - batch.textWidth("E", ps)) / (2.0f * q)) * q, y + q * 3, "E",
+                         rgba(Pal::Black), false});
+        small.push_back({key.right() + q * 4, y + q * 3, text, rgba(Pal::Black), false});
         // A small tail pointing down at the target.
-        batch.rect({std::round((x + 0.5f * w) / u) * u - u, y + h - u, 3 * u, u * 2}, rgba(Pal::Black));
-        batch.rect({std::round((x + 0.5f * w) / u) * u, y + h - u, u, u}, rgba(Pal::Cream));
-        const UiRect keyRect{x + u * 4, y + u * 5, key.w, key.h};
-        ui::drawKeyCapFrame(batch, canvas, keyRect);
-        labels.push_back({keyRect.x + std::round((key.w - batch.textWidth("E", s)) / (2.0f * u)) * u,
-                          keyRect.y + u * 2, "E", rgba(Pal::Black), false});
-        const float textX = keyRect.right() + u * 4;
-        labels.push_back({textX, y + u * 7, text, rgba(Pal::Black), false});
-        if (!t.icon.empty()) {
-            iconList.push_back({{textX + textW + u * 4, y + u * 3, u * kIconSize, u * kIconSize},
-                                view.items.db().iconLayer(t.icon), 1.0f});
-        }
-        if (!t.hold.empty()) {  // the hold action, and how far along holding E is
-            const float lineY = y + u * 20;
-            const UiRect bar{x + u * 4, lineY + u * 1, w - u * 8, u * 9};
+        const float tail = std::round((x + 0.5f * w) / q) * q;
+        batch.rect({tail - q, y + h - q, 3 * q, q * 2}, rgba(Pal::Black));
+        batch.rect({tail, y + h - q, q, q}, rgba(Pal::Cream, 0.94f));
+        if (!t.hold.empty()) {  // the hold action, filling up while E is held
+            const UiRect strip{x + q, y + q * 13, w - q * 2, q * 13};
+            batch.rect({strip.x, strip.y, strip.w, q}, rgba(Pal::Black));
+            const UiRect bar{strip.x, strip.y + q, strip.w, strip.h - q};
             batch.rect(bar, rgba(Pal::PeachLight));
-            const float fill = std::round(bar.w * engine::clamp(view.holdProgress, 0.0f, 1.0f) / u) * u;
+            const float fill = std::round(bar.w * engine::clamp(view.holdProgress, 0.0f, 1.0f) / q) * q;
             if (fill > 0.0f) batch.rect({bar.x, bar.y, fill, bar.h}, rgba(Pal::Butter));
-            labels.push_back({bar.x + u * 2, lineY + u * 2, holdText, rgba(Pal::Umber), false});
+            small.push_back({bar.x + q * 2, bar.y + q * 2, holdText, rgba(Pal::Umber), false});
         }
     }
 
@@ -324,8 +371,9 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
             "Click to play",
             "",
             "WASD move   Shift sprint   Space jump",
-            "LMB attack   RMB guard / aim / skill / eat",
-            "C or Alt dodge   Mouse look   Wheel zoom",
+            "LMB light attack   RMB heavy attack / aim / eat",
+            "Chain three: some light/heavy mixes are combos",
+            "F guard   C or Alt dodge   Mouse look   Wheel zoom",
             "E use, talk, trade (hold: pick up)   Q drop   1-8 hotbar",
             "Tab / I inventory and crafting   K skills",
             "Station in hand: LMB place, RMB turn   Esc release mouse",
@@ -363,6 +411,12 @@ void Hud::draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& vie
         } else {
             batch.text(label.x, label.y, label.text, s, label.color);
         }
+    }
+    for (const Label& label : small) batch.text(label.x, label.y, label.text, pc.scale, label.color);
+    if (finisherLabel) {
+        const Label& f = *finisherLabel;
+        batch.textOutlined(f.x, f.y, f.text, finisherScale, f.color,
+                           {color(Pal::Black).r, color(Pal::Black).g, color(Pal::Black).b, f.color.a});
     }
 }
 

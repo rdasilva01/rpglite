@@ -70,6 +70,7 @@ struct CreatureHit {
     float damage = 1.0f;
     float knockback = 4.0f;  // m/s, away from `source` (lighter creatures fly farther)
     engine::Vec3 source;     // where the blow came from: the attacker's position
+    float lift = 0.0f;       // m/s more thrown upward (launchers; lighter creatures fly higher)
 };
 struct HitResult {
     bool hit = false;     // false: no such creature, or it's already dead

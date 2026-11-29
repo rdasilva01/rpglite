@@ -101,6 +101,7 @@ void PlayerCombat::equip(const ItemDef* item) {
     if (set != set_) {
         runner_.cancel();
         loopAttack_ = -1;
+        loopChain_.clear();
         fadeFrom_ = {};
         fade_ = 0.0f;
     }
@@ -111,6 +112,7 @@ void PlayerCombat::equip(const ItemDef* item) {
 void PlayerCombat::reset() {
     runner_.cancel();
     loopAttack_ = -1;
+    loopChain_.clear();
     hitStop_ = 0.0f;
     aim_ = prevAim_ = 0.0f;
     target_ = 0;
@@ -120,6 +122,7 @@ void PlayerCombat::reset() {
 
 void PlayerCombat::showAttack(int attack, bool dodge, float t) {
     if (!set_ || !db_) return;
+    loopChain_.clear();
     if (t < 0.0f) {  // replayed: the next tick starts it like any attack (facing, aim assist)
         runner_.cancel();
         loopAttack_ = attack;
@@ -132,6 +135,52 @@ void PlayerCombat::showAttack(int attack, bool dodge, float t) {
     poseSwing_ = prevPoseSwing_ = runner_.swing();
     fade_ = 0.0f;
     fadeFrom_ = {};
+}
+
+void PlayerCombat::showChain(std::string chain) {
+    runner_.cancel();
+    loopAttack_ = -1;
+    loopChain_ = std::move(chain);
+    loopPause_ = 0.0f;
+    loopNext_ = 0;
+}
+
+ActionButtons PlayerCombat::replayButtons(float dt) {
+    ActionButtons b;
+    if (loopChain_.empty()) return b;
+    if (runner_.busy()) {
+        // In a step: give the next input once the strike is under way (it's buffered).
+        const ActionPhase p = runner_.phase();
+        if (runner_.dodging() || runner_.queued() >= 0 || loopNext_ == 0 || loopNext_ >= loopChain_.size() ||
+            (p != ActionPhase::Active && p != ActionPhase::Recovery)) {
+            return b;
+        }
+    } else {
+        // Over (or cut short): wait for the combo window to close, a moment more, then again.
+        if (!runner_.chain().empty() || loopNext_ > 0) {
+            loopNext_ = 0;
+            loopPause_ = 0.35f;
+            if (!runner_.chain().empty()) return b;
+        }
+        loopPause_ -= dt;
+        if (loopPause_ > 0.0f) return b;
+    }
+    if (loopChain_[loopNext_++] == kHeavy) {
+        b.secondaryPressed = b.secondaryDown = true;
+    } else {
+        b.primaryPressed = b.primaryDown = true;
+    }
+    return b;
+}
+
+ComboView PlayerCombat::combo() const {
+    ComboView v;
+    v.finisher = finisher_;
+    v.finisherAge = finisherAge_;
+    if (!set_ || !set_->hasChains()) return v;
+    v.chain = runner_.chain();
+    v.open = runner_.comboLeft();
+    return v;
 }
 
 const AttackDef* PlayerCombat::attack() const {
@@ -182,6 +231,7 @@ void PlayerCombat::tick(float dt, const CombatInput& in, PlayerController& playe
     prevPoseT_ = poseT_;
     prevPoseSwing_ = poseSwing_;
     prevAim_ = aim_;
+    prevReady_ = ready_;
     tickFeedback(dt, player, world);
     if (!db_ || !set_) {
         player.setDrive({});
@@ -192,10 +242,12 @@ void PlayerCombat::tick(float dt, const CombatInput& in, PlayerController& playe
     const Moveset* dodge = db_->dodge();
 
     ActionButtons buttons = in.buttons;
+    if (!loopChain_.empty()) buttons = replayButtons(dt);
     if (!player.controllable()) buttons = {};
     if (!player.alive() && runner_.busy()) {
         runner_.cancel();
         loopAttack_ = -1;
+        loopChain_.clear();
     }
     const bool aiming = set.aim && (in.aim || forceAim_) && player.controllable();
     aim_ += ((aiming ? 1.0f : 0.0f) - aim_) * std::min(1.0f, 12.0f * dt);
@@ -239,6 +291,12 @@ void PlayerCombat::tick(float dt, const CombatInput& in, PlayerController& playe
     fade_ = std::max(0.0f, fade_ - (frozen ? 0.0f : dt));
     lastLayer_ = currentLayer(poseT_);
 
+    // The combat stance: while fighting, a while after, and while something hunts the player.
+    sinceAttack_ = runner_.busy() && !runner_.dodging() ? 0.0f : std::min(sinceAttack_ + dt, 1e9f);
+    const bool hunted = std::any_of(bars_.begin(), bars_.end(), [](const HealthBar& b) { return b.hunting; });
+    const bool fighting = player.alive() && !aiming && (sinceAttack_ < kReadySeconds || hunted);
+    ready_ += ((fighting ? 1.0f : 0.0f) - ready_) * std::min(1.0f, (fighting ? 5.0f : 1.5f) * dt);
+
     tickProjectiles(dt, world);
 }
 
@@ -271,7 +329,7 @@ void PlayerCombat::started(const AttackDef& a, bool dodge, const CombatInput& in
     // Aim assist: turn toward the best creature near where the player means to strike.
     const bool aimed = set_ && set_->aim && aim_ > 0.5f;
     // (showAttack's replays keep the player's facing, so screenshots can look from the side.)
-    const float wanted = aimed ? in.cameraYaw : (moving ? yawOf(in.move) : (loopAttack_ >= 0 ? body.facing : in.cameraYaw));
+    const float wanted = aimed ? in.cameraYaw : (moving ? yawOf(in.move) : (replaying() ? body.facing : in.cameraYaw));
     const bool ranged = a.projectile >= 0;
     const float range = ranged ? kShotAssistRange : a.shape.reach * stats_.reach + kAssistMargin;
     const float angle = ranged ? kShotAssistAngle : kAssistAngle;
@@ -296,9 +354,23 @@ void PlayerCombat::released(const AttackDef& a, float charge, const CombatInput&
                             const CombatWorld& world, CombatEvents& out) {
     if (a.projectile >= 0) shoot(a, charge, in, player, world, out);
     if (a.shake > 0.0f) shake_ = std::max(shake_, a.shake);
+    if (a.isFinisher()) {
+        finisher_ = a.finisher;
+        finisherAge_ = 0.0f;
+    }
     if (!world.particles) return;
     const PlayerState& body = player.body();
     const Vec3 forward = forwardOf(body.facing);
+    if (a.isFinisher()) {  // a flourish: a ring of sparkles around the chest, thrown forward
+        const Vec3 chest = body.position + Vec3{0.0f, player.height() * 0.5f, 0.0f};
+        engine::Particle p = spark(chest, Pal::Butter, 0.07f, 0.42f);
+        p.gravity = -0.5f;
+        p.drag = 4.0f;
+        world.particles->ring(p, 18, 0.25f, 4.5f, ++effects_);
+        p.color = paint(Pal::Yellow);
+        p.size = 0.05f;
+        world.particles->burst(p, 12, forward + Vec3{0.0f, 0.3f, 0.0f}, 0.8f, 2.0f, 6.0f, ++effects_);
+    }
     if (a.shape.kind == HitShape::Kind::Slam) {
         const float radius = a.shape.reach * stats_.reach;
         const Vec3 center = body.position + forward * (a.shape.width * stats_.reach) + Vec3{0.0f, 0.08f, 0.0f};
@@ -387,8 +459,15 @@ void PlayerCombat::shoot(const AttackDef& a, float charge, const CombatInput& in
 
     const float damage = stats_.damage * a.damage * engine::lerp(1.0f, a.chargeDamage, charge) * world.damageScale;
     const float knockback = a.knockback * engine::lerp(1.0f, a.chargeKnockback, charge);
-    projectiles_.spawn(*p, a.projectile, from, dir * speed, damage, knockback, runner_.swing(), target_, a.slow,
-                       stats_.weapon);
+    // Volleys fan out around the aim (homing bolts curve back in on the target).
+    const int shots = std::max(1, a.shots);
+    for (int i = 0; i < shots; ++i) {
+        const float turn = shots > 1 ? a.spread * (static_cast<float>(i) / static_cast<float>(shots - 1) - 0.5f) : 0.0f;
+        const float c = std::cos(turn), s = std::sin(turn);
+        const Vec3 d{dir.x * c + dir.z * s, dir.y, -dir.x * s + dir.z * c};
+        projectiles_.spawn(*p, a.projectile, from, d * speed, damage, knockback,
+                           runner_.swing() + static_cast<std::uint32_t>(i) * 7919u, target_, a.slow, stats_.weapon);
+    }
     if (world.particles) {
         const bool bolt = p->look == ProjectileDef::Look::Bolt;
         engine::Particle puff = spark(from, bolt ? Pal::LavenderLight : Pal::Cream, bolt ? 0.08f : 0.05f, 0.3f);
@@ -402,35 +481,45 @@ void PlayerCombat::strikeActive(const AttackDef& a, PlayerController& player, co
     const PlayerState& body = player.body();
     scratch_.clear();
     attackTargets(*world.creatures, a.shape, stats_.reach, body.position, player.height() * kChest, body.facing, scratch_);
-    const float damage =
-        stats_.damage * a.damage * engine::lerp(1.0f, a.chargeDamage, runner_.charge()) * world.damageScale;
-    const float knockback = a.knockback * engine::lerp(1.0f, a.chargeKnockback, runner_.charge());
+    Blow blow;
+    blow.damage = stats_.damage * a.damage * engine::lerp(1.0f, a.chargeDamage, runner_.charge()) * world.damageScale;
+    blow.knockback = a.knockback * engine::lerp(1.0f, a.chargeKnockback, runner_.charge());
+    blow.slow = a.slow;
+    blow.launch = a.launch;
+    blow.stagger = a.stagger;
+    blow.hitstop = a.hitstop;
+    blow.finisher = a.isFinisher();
+    blow.weapon = stats_.weapon;
     for (const CreatureTarget& t : scratch_) {
         if (a.shape.pierce > 0 && static_cast<int>(hitIds_.size()) >= a.shape.pierce) break;
         if (std::find(hitIds_.begin(), hitIds_.end(), t.id) != hitIds_.end()) continue;
         hitIds_.push_back(t.id);
         Vec3 dir{t.position.x - body.position.x, 0.0f, t.position.z - body.position.z};
         dir = engine::length(dir) > 1e-3f ? engine::normalize(dir) : forwardOf(body.facing);
-        strike(t, damage, knockback, a.slow, body.position, dir, runner_.swing(), true, a.hitstop, stats_.weapon, world);
+        strike(t, blow, body.position, dir, runner_.swing(), world);
     }
 }
 
-void PlayerCombat::strike(const CreatureTarget& t, float damage, float knockback, float slow, Vec3 from, Vec3 dir,
-                          std::uint32_t swing, bool melee, float hitstop, WeaponClass weapon, const CombatWorld& world) {
-    const DamageRoll roll = rollDamage(damage, swing, t.id);
+void PlayerCombat::strike(const CreatureTarget& t, const Blow& blow, Vec3 from, Vec3 dir, std::uint32_t swing,
+                          const CombatWorld& world) {
+    const bool melee = blow.melee;
+    const DamageRoll roll = rollDamage(blow.damage, swing, t.id);
     CreatureHit hit;
     hit.damage = roll.amount;
-    hit.knockback = knockback * (roll.crit ? 1.25f : 1.0f);
+    hit.knockback = blow.knockback * (roll.crit ? 1.25f : 1.0f);
     hit.source = from;
+    hit.lift = blow.launch;
     const HitResult r = world.creatures->hit(t.id, hit);
     if (!r.hit) return;
-    dealt_.push_back({weapon, std::min(roll.amount, std::max(0.0f, t.health))});
-    float stop = hitstop >= 0.0f ? hitstop : hitstopFor(roll.amount);
+    dealt_.push_back({blow.weapon, std::min(roll.amount, std::max(0.0f, t.health))});
+    float stop = blow.hitstop >= 0.0f ? blow.hitstop : hitstopFor(roll.amount);
     if (roll.crit) stop *= 1.35f;
     if (melee) hitStop_ = std::max(hitStop_, stop);
     world.creatures->freeze(t.id, melee ? stop : 0.05f);
-    if (slow > 0.0f) world.creatures->slow(t.id, slow);
-    shake_ = std::min(1.0f, shake_ + (melee ? 0.14f : 0.06f) + 0.01f * roll.amount + (roll.crit ? 0.15f : 0.0f));
+    if (blow.slow > 0.0f) world.creatures->slow(t.id, blow.slow);
+    if (blow.stagger > 0.0f && !r.killed) world.creatures->stagger(t.id, blow.stagger, from);
+    shake_ = std::min(1.0f, shake_ + (melee ? 0.14f : 0.06f) + 0.01f * roll.amount + (roll.crit ? 0.15f : 0.0f) +
+                                (blow.finisher ? 0.12f : 0.0f));
 
     DamageNumber n;
     n.position = t.position + Vec3{0.0f, t.height + 0.15f, 0.0f};
@@ -446,6 +535,10 @@ void PlayerCombat::strike(const CreatureTarget& t, float damage, float knockback
                            2.5f, 6.0f, ++effects_);
     world.particles->burst(spark(at, roll.crit ? Pal::Yellow : Pal::Butter, 0.05f, 0.28f), roll.crit ? 10 : 5,
                            Vec3{0.0f, 1.0f, 0.0f}, 1.4f, 1.5f, 4.0f, ++effects_);
+    if (blow.finisher) {  // a finisher's hit bursts brighter
+        world.particles->burst(spark(at, Pal::Yellow, 0.08f, 0.4f), 10, -dir + Vec3{0.0f, 0.6f, 0.0f}, 1.6f, 3.0f, 7.5f,
+                               ++effects_);
+    }
     if (r.killed) {  // a soft puff where it fell
         engine::Particle puff;
         puff.position = t.position + Vec3{0.0f, 0.3f * t.height, 0.0f};
@@ -473,16 +566,23 @@ void PlayerCombat::tickProjectiles(float dt, const CombatWorld& world) {
         const Creature* c = world.creatures->find(h.creature);
         if (!c) continue;
         const CreatureTarget t{c->id, c->species, c->body.position, c->radius, c->height, c->health, c->maxHealth, 0.0f};
-        strike(t, h.damage, h.knockback, h.slow, h.position - h.direction * 2.0f, h.direction, h.swing, false, -1.0f,
-               h.weapon, world);
+        Blow blow;
+        blow.damage = h.damage;
+        blow.knockback = h.knockback;
+        blow.slow = h.slow;
+        blow.melee = false;
+        blow.weapon = h.weapon;
+        strike(t, blow, h.position - h.direction * 2.0f, h.direction, h.swing, world);
         const ProjectileDef* def = db_->projectile(h.def);
         if (def && def->burst > 0.0f) {  // the blast hurts the others close by, less
             scratch_.clear();
             world.creatures->near(h.position, def->burst, scratch_);
             for (const CreatureTarget& o : scratch_) {
                 if (o.id == h.creature) continue;
-                strike(o, h.damage * 0.5f, h.knockback * 0.6f, h.slow, h.position, h.direction, h.swing + 7919u, false,
-                       -1.0f, h.weapon, world);
+                Blow splash = blow;
+                splash.damage *= 0.5f;
+                splash.knockback *= 0.6f;
+                strike(o, splash, h.position, h.direction, h.swing + 7919u, world);
             }
         }
         if (world.particles && def && def->look == ProjectileDef::Look::Bolt) {
@@ -543,6 +643,7 @@ void PlayerCombat::touchBar(std::uint64_t id, float health) {
 
 void PlayerCombat::tickFeedback(float dt, const PlayerController& player, const CombatWorld& world) {
     shake_ = std::max(0.0f, shake_ - 2.2f * dt);
+    finisherAge_ = std::min(finisherAge_ + dt, 1e9f);
     for (Shockwave& w : shockwaves_) w.age += dt;
     std::erase_if(shockwaves_, [](const Shockwave& w) { return w.age >= w.life; });
     for (DamageNumber& n : numbers_) n.age += dt;
@@ -666,6 +767,7 @@ PlayerDrive PlayerCombat::drive(const CombatInput& in, const PlayerController& p
     d.noJump = true;
     d.face = true;
     d.facing = runner_.dodging() ? yawOf(dashDir_) : (aiming ? in.cameraYaw : faceYaw_);
+    if (runner_.frozen()) d.facing = player.body().facing;  // a screenshot's pose: keep the facing
     d.turnRate = runner_.dodging() ? 40.0f : (phase == ActionPhase::Windup || phase == ActionPhase::Charge ? 20.0f : 9.0f);
     d.speedScale = a->move;
     if (phase == ActionPhase::Recovery) {  // free to move again as it ends
@@ -673,7 +775,7 @@ PlayerDrive PlayerCombat::drive(const CombatInput& in, const PlayerController& p
         d.speedScale = engine::lerp(a->move, 1.0f, engine::clamp((runner_.time() - runner_.activeEnd()) / recovery, 0.0f, 1.0f));
     }
     // Lunges and rolls carry the player from mid-windup to the end of the active phase.
-    if (a->lunge != 0.0f && phase != ActionPhase::Charge && !runner_.holding()) {
+    if (a->lunge != 0.0f && phase != ActionPhase::Charge && !runner_.holding() && !runner_.frozen()) {
         const float t0 = runner_.windup() * 0.5f, t1 = runner_.activeEnd();
         const float t = runner_.time();
         if (t >= t0 && t < t1 && t1 > t0) {
@@ -749,6 +851,7 @@ PlayerPoseLayers PlayerCombat::poseLayers(float alpha) const {
     const float fade = fade_ > 0.0f ? 1.0f - std::max(0.0f, fade_ - alpha * (1.0f / 60.0f)) / kCrossFade : 1.0f;
     layers.attack = fade < 1.0f ? PoseValues::mix(fadeFrom_, current, engine::clamp(fade, 0.0f, 1.0f)) : current;
     layers.attackWeight = 1.0f;
+    layers.ready = ready(alpha);
     return layers;
 }
 

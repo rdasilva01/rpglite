@@ -21,6 +21,14 @@ struct CharacterMotion {
     float lookYaw = 0.0f;        // head turn relative to the body, radians (+ = to the character's left)
     float lookPitch = 0.0f;      // + = looking down
     float talk = 0.0f;           // 0..1 while talking: gestures and nods
+    // How the moving reads (0 by default: a calm walk, as villagers stroll).
+    float run = 0.0f;            // 0 walking .. 1 a running gait (the player at its normal pace, villagers hurrying)
+    float sprint = 0.0f;         // 0..1 sprinting, on top of the run
+    float accel = 0.0f;          // -1..1 speeding up (+) or braking (-), eased: leans into starts, plants on stops
+    float turn = 0.0f;           // -1..1 turning left (+) or right, eased: banks into turns
+    float takeoff = 0.0f;        // 1 as a jump leaves the ground, falling to 0 over a moment
+    float land = 0.0f;           // a landing's strength (0..1, by fall speed), falling to 0 as it recovers
+    float ready = 0.0f;          // 0 relaxed .. 1 the combat stance (feet apart, knees bent, guard up)
 };
 
 CharacterMotion blendMotion(const CharacterMotion& from, const CharacterMotion& to, float t);
@@ -28,9 +36,16 @@ CharacterMotion blendMotion(const CharacterMotion& from, const CharacterMotion& 
 // Eases `motion.air` toward the ground state over one tick.
 void easeAir(CharacterMotion& motion, bool onGround, float dt);
 
-// The base pose of a humanoid built by buildCharacter: idle breathing, the walk cycle,
-// jump and fall, head look, talking, and the secondary sways (ears, tail, wings, cape,
-// ponytail). Layers on top (attacks) go through engine::blendPose / addPose afterwards.
+// The base pose of a humanoid built by buildCharacter: a relaxed idle (breathing, a slow
+// weight shift) or the combat stance, the walk cycle (weight shifting over the standing
+// foot, hip sway and drop, knees bending through the passing pose, the hips dipping as the
+// stride opens so the feet stay planted, arms swinging with a little lag, shoulders
+// against hips, a soft head bob), blending by speed into a run (lean, pumping arms, more
+// twist, a bounce with a flight phase and squash and stretch) and a sprint; leaning into
+// starts, planting on stops and banking into turns; the jump (a quick crouch, the stretch
+// of the takeoff, a tuck at the apex, reaching down while falling) and the landing squash;
+// head look, talking, and the secondary sways (ears, tail, wings, cape, ponytail). Layers
+// on top (attacks) go through engine::blendPose / addPose afterwards.
 void animateCharacter(const CharacterShape& shape, const engine::Rig& rig, const CharacterMotion& motion,
                       engine::Pose& pose);
 

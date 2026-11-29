@@ -251,6 +251,8 @@ private:
     void applyCraftingOptions(engine::AppContext& ctx);
     bool autoharvest(PlayerIntent& intent, CombatInput& in);
     void autofightWalk(PlayerIntent& intent);
+    void moveDriver(PlayerIntent& intent);
+    void moveDrive();
     void autofightClick(CombatInput& in);
     void tickStartDrivers();
     void tickHitNearest();

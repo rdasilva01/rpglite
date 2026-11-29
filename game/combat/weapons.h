@@ -16,8 +16,10 @@ namespace rpg {
 
 // What an attack's pose keys may move. Arm and leg angles are the humanoid rig's bone
 // rotations (radians in memory, degrees in the file); Grip turns the held weapon in the
-// hand (the wrist); Offset moves the whole body (meters at human scale: crouches, rolls).
-enum class PoseBone : std::uint8_t { Root, Body, Head, ArmL, ArmR, LegL, LegR, Grip, Offset, Count };
+// hand (the wrist); Offset moves the whole body (meters at human scale: crouches, rolls);
+// Squash scales the upper body (factors: x wide, y tall, z deep; 1 1 1 is none), for
+// squash and stretch.
+enum class PoseBone : std::uint8_t { Root, Body, Head, ArmL, ArmR, LegL, LegR, Grip, Offset, Squash, Count };
 std::string_view poseBoneName(PoseBone bone);  // "root", "body", "head", "arm_l", ...
 
 // One bone's keyframes over an attack's normalized time (0..1 over windup + active +
@@ -39,7 +41,15 @@ using PoseTracks = std::vector<PoseTrack>;
 // The track for a bone, or null.
 const PoseTrack* findTrack(const PoseTracks& tracks, PoseBone bone);
 
-enum class AttackInput : std::uint8_t { Primary, Secondary };
+// The button an attack is on: LMB (light), RMB (heavy, or the bow's aim) or F (guard).
+enum class AttackInput : std::uint8_t { Primary, Secondary, Guard };
+
+// Melee chains: every attack of a chain has its place, the inputs that lead to it, 'L'
+// (light, LMB) and 'H' (heavy, RMB), one to kMaxChain of them. A third input finishes a
+// combo only where the moveset defines that sequence; otherwise it starts a new chain.
+inline constexpr std::size_t kMaxChain = 3;
+inline constexpr char kLight = 'L';
+inline constexpr char kHeavy = 'H';
 
 // Where an attack's active frames land, from the attacker's chest and facing.
 struct HitShape {
@@ -54,11 +64,12 @@ struct HitShape {
 struct AttackDef {
     std::string name;
     AttackInput input = AttackInput::Primary;
+    std::string chain;         // its place in a chain ("L", "LH", "LLH"...); empty: not a chain step
+    std::string finisher;      // a combo finisher's name, shown when it lands ("Cyclone Slash")
     // Seconds at attack speed 1 (a weapon's speed divides them).
     float windup = 0.1f, active = 0.1f, recovery = 0.2f;
-    int next = -1;             // the combo's next attack (index in the moveset), -1: none
-    float link = 0.0f;         // seconds into recovery a buffered click starts `next`
-    float comboWindow = 0.0f;  // seconds after the end in which a click still starts `next`
+    float link = 0.0f;         // seconds into recovery a buffered input starts the chain's next step
+    float comboWindow = 0.0f;  // seconds after the end in which an input still continues the chain
     float damage = 1.0f;       // times the weapon's damage
     HitShape shape;
     int projectile = -1;       // shoots this (index into WeaponDb::projectiles) when the active phase starts
@@ -75,16 +86,23 @@ struct AttackDef {
     bool armored = false;      // being hit doesn't interrupt it
     float hitstop = -1.0f;     // seconds of freeze on impact; negative: from the damage
     float slow = 0.0f;         // seconds the targets hit move at half speed
+    float launch = 0.0f;       // m/s the targets hit are thrown upward (launchers)
+    float stagger = 0.0f;      // seconds the targets hit reel (can't attack)
+    int shots = 1;             // projectiles per shot, fanned out over `spread`
+    float spread = 0.0f;       // radians, the whole fan
     float shake = 0.0f;        // camera shake when the active phase starts (slams), 0..1
     PoseTracks pose;
 
     float total() const { return windup + active + recovery; }
     bool dealsDamage() const { return shape.kind != HitShape::Kind::None || projectile >= 0; }
+    bool isFinisher() const { return chain.size() == kMaxChain; }
 };
 
 enum class Hand : std::uint8_t { Right, Left };
 
 // One weapon class's attacks (or "unarmed", or "dodge": the roll every class shares).
+// Melee classes and the staff fight in chains of light and heavy steps (`chain`); the bow
+// shoots with LMB and aims with RMB; a guard, where there is one, is on F.
 struct Moveset {
     std::string name;
     std::vector<AttackDef> attacks;
@@ -96,6 +114,11 @@ struct Moveset {
 
     int find(std::string_view attack) const;  // -1 if there's none
     int first(AttackInput input) const;       // the first attack on that button, -1 if none
+    // The chain step at that place ("L", "LH", "HHH"), -1 if there's none.
+    int step(std::string_view chain) const;
+    bool hasChains() const;
+    // The sequences that finish a combo, in file order ("LLL", "LLH", "HHH").
+    std::vector<std::string> combos() const;
 };
 
 // Flying attacks: arrows and magic bolts.

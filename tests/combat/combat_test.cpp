@@ -28,29 +28,76 @@ namespace {
 
 constexpr float kDt = 1.0f / 60.0f;
 
-// Small movesets for the rules, so tuning the game's data doesn't break these tests.
+// Small movesets for the rules, so tuning the game's data doesn't break these tests. The
+// sword's combos are LLL, LLH and HHH; HHL and LHL aren't.
 const char* kTestWeapons = R"(
 moveset sword
   grip -90 0 0
 attack a
-  input primary
+  chain L
   timing 100 100 200
-  next b
   combo 50 300
   arc 60 2
   stamina 10
+  knockback 0.5
   key 0 arm_r 0 0 0
   key 0.5 arm_r 90 0 0
 attack b
-  input primary
+  chain LL
   timing 100 100 200
+  combo 50 300
   thrust 3 0.3 2
   damage 2
+  knockback 0.5
 attack guard
-  input secondary
+  input guard
   timing 50 0 100
   hold
   guard 0.75 200
+attack c
+  chain H
+  timing 150 100 250
+  combo 50 300
+  arc 90 2
+  damage 1.5
+  stamina 15
+attack hh
+  chain HH
+  timing 150 100 250
+  combo 50 300
+  arc 90 2
+attack lh
+  chain LH
+  timing 120 100 200
+  combo 50 300
+  arc 60 2
+attack hl
+  chain HL
+  timing 100 100 200
+  combo 50 300
+  arc 60 2
+attack lll
+  chain LLL
+  finisher Triple Cut
+  timing 100 120 300
+  combo 50 300
+  arc 180 2.5
+  damage 3
+  stamina 30
+  launch 3
+attack rising_cleave
+  chain LLH
+  timing 150 120 300
+  combo 50 300
+  arc 45 2.5
+  damage 3
+attack hhh
+  chain HHH
+  finisher Skyfall
+  timing 200 120 350
+  combo 50 300
+  slam 2 1
+  damage 4
 
 moveset axe
 attack heavy
@@ -79,10 +126,23 @@ attack shot
 
 moveset staff
 attack bolt
-  input primary
+  chain L
   timing 50 20 100
+  combo 50 300
   shoot bolt
   mana 30
+attack bolt2
+  chain LL
+  timing 50 20 100
+  combo 50 300
+  shoot bolt
+  mana 5
+attack volley
+  chain LLL
+  timing 50 20 100
+  shoot bolt
+  shots 3 40
+  mana 5
 
 projectile arrow
   speed 10 30
@@ -171,6 +231,40 @@ bool has(const std::vector<ActionEvent>& events, ActionEvent::Kind kind, int att
                        [&](const ActionEvent& e) { return e.kind == kind && e.attack == attack; });
 }
 
+int attackIndex(const Moveset& set, std::string_view name) {
+    const int i = set.find(name);
+    REQUIRE(i >= 0);
+    return i;
+}
+
+// Gives the inputs of `inputs` ('L', 'H') one at a time, each as soon as it counts (the
+// attack before it is striking, or over), like a player clicking in rhythm, and runs until
+// everything is over (the combo window closed too). The names of the attacks started, in order.
+std::vector<std::string> play(const Moveset& set, std::string_view inputs, ActionRunner& r,
+                              const ActionGate& gate = {}) {
+    std::vector<std::string> started;
+    std::vector<ActionEvent> events;
+    std::size_t next = 0;
+    for (int tick = 0; tick < 1200; ++tick) {
+        ActionButtons b;
+        const ActionPhase p = r.phase();
+        const bool counts = !r.busy() || ((p == ActionPhase::Active || p == ActionPhase::Recovery) && r.queued() < 0);
+        if (next < inputs.size() && counts) {
+            (inputs[next] == 'H' ? b.secondaryPressed : b.primaryPressed) = true;
+            ++next;
+        }
+        events.clear();
+        r.tick(kDt, b, set, nullptr, 1.0f, gate, events);
+        for (const ActionEvent& e : events) {
+            if (e.kind == ActionEvent::Kind::Start) started.push_back(set.attacks[static_cast<std::size_t>(e.attack)].name);
+        }
+        if (next >= inputs.size() && !r.busy() && r.chain().empty()) break;  // the window closed too
+    }
+    return started;
+}
+
+using Names = std::vector<std::string>;
+
 struct Arena {
     Creatures creatures;
     PlayerController player;
@@ -221,7 +315,7 @@ TEST_CASE("weapons: the data file parses, with a moveset for every class and amm
     const bool ok = WeaponDb::parse(*text, db, errors);
     for (const std::string& e : errors) MESSAGE(e);
     REQUIRE(ok);
-    for (const char* name : {"sword", "axe", "spear", "dagger", "hammer", "bow", "staff", "unarmed", "dodge"}) {
+    for (const char* name : {"sword", "axe", "spear", "dagger", "hammer", "bow", "staff", "pickaxe", "unarmed", "dodge"}) {
         INFO(name);
         const Moveset* m = db.moveset(name);
         REQUIRE(m);
@@ -234,15 +328,13 @@ TEST_CASE("weapons: the data file parses, with a moveset for every class and amm
     CHECK(db.forWeapon(WeaponClass::None) == db.moveset("unarmed"));
     CHECK(db.forWeapon(WeaponClass::Bow)->aim);
     CHECK(db.forWeapon(WeaponClass::Bow)->hand == Hand::Left);
-    // Combos chain and the last link stops; the sword's third hit is the thrust.
+    CHECK_FALSE(db.forWeapon(WeaponClass::Bow)->hasChains());
+    // The sword's guard is on F, and its LLL finisher is a thrust.
     const Moveset& sword = *db.moveset("sword");
-    const int first = sword.first(AttackInput::Primary);
-    const int second = sword.attacks[static_cast<std::size_t>(first)].next;
-    REQUIRE(second >= 0);
-    const int third = sword.attacks[static_cast<std::size_t>(second)].next;
-    REQUIRE(third >= 0);
-    CHECK(sword.attacks[static_cast<std::size_t>(third)].shape.kind == HitShape::Kind::Thrust);
-    CHECK(sword.attacks[static_cast<std::size_t>(sword.first(AttackInput::Secondary))].guard > 0.0f);
+    REQUIRE(sword.first(AttackInput::Guard) >= 0);
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.first(AttackInput::Guard))].guard > 0.0f);
+    REQUIRE(sword.step("LLL") >= 0);
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.step("LLL"))].shape.kind == HitShape::Kind::Thrust);
 
     // Every projectile's ammo is a real item, and every weapon item has a moveset.
     const std::optional<std::string> itemsText = engine::readTextFile(RPGLITE_ASSET_DIR "/data/items.txt");
@@ -258,6 +350,130 @@ TEST_CASE("weapons: the data file parses, with a moveset for every class and amm
         CHECK(db.moveset(weaponClassName(item.weapon)));
         CHECK(item.damage > 0.0f);
     }
+}
+
+TEST_CASE("weapons: every melee class and the staff chain light and heavy steps into their own combos") {
+    const std::optional<std::string> text = engine::readTextFile(RPGLITE_ASSET_DIR "/data/weapons.txt");
+    REQUIRE(text);
+    WeaponDb db;
+    std::vector<std::string> errors;
+    REQUIRE(WeaponDb::parse(*text, db, errors));
+    // Which three-input sequences finish a combo, per class.
+    const std::vector<std::pair<const char*, Names>> tables = {
+        {"sword", {"LLL", "LLH", "HHH"}},   {"axe", {"LLL", "LLH", "HHH"}},     {"spear", {"LLL", "LHH", "HHH"}},
+        {"dagger", {"LLL", "LLH", "HLL"}},  {"hammer", {"LLL", "HHL", "HHH"}},  {"pickaxe", {"LLL", "LLH", "HHH"}},
+        {"unarmed", {"LLL", "LLH", "HHH"}}, {"staff", {"LLL", "LLH", "HHH"}},
+    };
+    for (const auto& [name, combos] : tables) {
+        INFO(name);
+        const Moveset* m = db.moveset(name);
+        REQUIRE(m);
+        // Every one- and two-input step exists: a chain can go anywhere for two hits.
+        for (const char* step : {"L", "H", "LL", "LH", "HL", "HH"}) {
+            INFO(step);
+            CHECK(m->step(step) >= 0);
+        }
+        Names defined = m->combos();
+        std::sort(defined.begin(), defined.end());
+        Names wanted = combos;
+        std::sort(wanted.begin(), wanted.end());
+        CHECK(defined == wanted);
+        for (const std::string& combo : combos) {
+            INFO(combo);
+            const AttackDef& f = m->attacks[static_cast<std::size_t>(m->step(combo))];
+            CHECK_FALSE(f.finisher.empty());
+            // A finisher is clearly stronger than the step before it: more damage, a bigger
+            // reach or more of them hit, and more hit-stop or shake.
+            const AttackDef& before = m->attacks[static_cast<std::size_t>(m->step(combo.substr(0, 2)))];
+            const float reach = [](const AttackDef& a) {
+                return a.shape.kind == HitShape::Kind::Arc ? a.shape.reach * (0.5f + a.shape.angle) : a.shape.reach;
+            }(f);
+            const float reachBefore = [](const AttackDef& a) {
+                return a.shape.kind == HitShape::Kind::Arc ? a.shape.reach * (0.5f + a.shape.angle) : a.shape.reach;
+            }(before);
+            CHECK((f.damage * static_cast<float>(f.shots) > before.damage * static_cast<float>(before.shots) ||
+                   reach > reachBefore));
+            CHECK(f.damage * static_cast<float>(f.shots) >= before.damage * static_cast<float>(before.shots));
+            CHECK((f.shake > 0.0f || f.hitstop > 0.0f || f.launch > 0.0f));
+        }
+        for (const AttackDef& a : m->attacks) {
+            INFO(a.name);
+            // Heavy steps commit more than light ones at the same place.
+            if (a.chain.empty() || a.chain.back() != kHeavy) continue;
+            std::string light = a.chain;
+            light.back() = kLight;
+            const int l = m->step(light);
+            if (l < 0 || a.isFinisher() || m->attacks[static_cast<std::size_t>(l)].isFinisher()) continue;
+            CHECK(a.windup + a.chargeTime >= m->attacks[static_cast<std::size_t>(l)].windup);
+        }
+    }
+    // Not every mix is a combo: the sword's HHL isn't, the dagger favors light chains and the
+    // hammer heavy ones.
+    CHECK(db.moveset("sword")->step("HHL") < 0);
+    CHECK(db.moveset("dagger")->step("HHH") < 0);
+    CHECK(db.moveset("hammer")->step("HHH") >= 0);
+    CHECK(db.moveset("staff")->attacks[static_cast<std::size_t>(db.moveset("staff")->step("LLL"))].shots >= 3);
+    // The guard is on F for the one-handed classes and bare hands.
+    for (const char* name : {"sword", "axe", "spear", "dagger", "unarmed"}) {
+        INFO(name);
+        CHECK(db.moveset(name)->first(AttackInput::Guard) >= 0);
+    }
+}
+
+TEST_CASE("weapons: chains, finishers and squash keys parse, and bad ones report their lines") {
+    const WeaponDb& db = testWeapons();
+    const Moveset& sword = *db.moveset("sword");
+    CHECK(sword.hasChains());
+    CHECK(sword.step("L") == sword.find("a"));
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.step("H"))].input == AttackInput::Secondary);
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.step("LH"))].input == AttackInput::Secondary);
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.step("HL"))].input == AttackInput::Primary);
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.find("guard"))].input == AttackInput::Guard);
+    CHECK(sword.combos() == Names{"LLL", "LLH", "HHH"});
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.step("LLL"))].finisher == "Triple Cut");
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.step("LLH"))].finisher == "Rising Cleave");  // from its name
+    CHECK(sword.attacks[static_cast<std::size_t>(sword.step("LLL"))].launch == doctest::Approx(3.0f));
+    CHECK(sword.step("HHL") < 0);
+    CHECK(sword.step("") < 0);
+    const Moveset& staff = *db.moveset("staff");
+    CHECK(staff.attacks[static_cast<std::size_t>(staff.step("LLL"))].shots == 3);
+    CHECK(staff.attacks[static_cast<std::size_t>(staff.step("LLL"))].spread == doctest::Approx(engine::radians(40.0f)));
+
+    const char* text = R"(moveset sword
+attack a
+  chain L
+  key 0.5 squash 1.1 0.9 1.1
+attack b
+  chain LX
+attack c
+  chain HLL
+attack d
+  chain LL
+  finisher Too Soon
+attack e
+  chain L
+attack f
+  chain LH
+  input primary
+attack g
+  key 0.5 squash 0 1 1
+)";
+    WeaponDb bad;
+    std::vector<std::string> errors;
+    CHECK_FALSE(WeaponDb::parse(text, bad, errors));
+    const auto mentions = [&](const char* line) {
+        return std::any_of(errors.begin(), errors.end(), [&](const std::string& e) { return e.rfind(line, 0) == 0; });
+    };
+    CHECK_FALSE(mentions("line 4:"));  // squash is a bone
+    CHECK(mentions("line 6:"));        // not L or H
+    CHECK(mentions("line 7:"));        // HLL without H and HL before it
+    CHECK(mentions("line 9:"));        // a finisher name on two steps
+    CHECK(mentions("line 13:"));       // L twice
+    CHECK(mentions("line 16:"));       // a chain step's input comes from its chain
+    CHECK(mentions("line 18:"));       // squash factors must be above 0.2
+    const PoseTrack* squash = findTrack(bad.moveset("sword")->attacks[0].pose, PoseBone::Squash);
+    REQUIRE(squash);
+    CHECK(squash->at(0.5f).y == doctest::Approx(0.9f));  // factors, not degrees
 }
 
 TEST_CASE("weapons: bad lines report their line numbers") {
@@ -326,11 +542,13 @@ TEST_CASE("attack timeline: windup, active and recovery by time, with start, rel
     run(r, 0.2f, {}, set, events);
     CHECK_FALSE(r.busy());
     CHECK(has(events, ActionEvent::Kind::End, 0));
-    // The combo stays open for a while: the next click continues it.
-    CHECK(r.comboNext() == 1);
+    // The chain stays open for a while: the next click continues it.
+    CHECK(r.chain() == "L");
+    CHECK(r.comboLeft() > 0.5f);
     events.clear();
     run(r, 0.1f, press(), set, events);
     CHECK(r.attack() == 1);
+    CHECK(r.chain() == "LL");
 }
 
 TEST_CASE("attack timeline: clicks from the active phase on are buffered and start the next hit at the link") {
@@ -361,9 +579,111 @@ TEST_CASE("attack timeline: the combo resets after its window") {
     run(r, 0.45f, {}, set, events);
     REQUIRE_FALSE(r.busy());
     run(r, 0.35f, {}, set, events);  // past the 300 ms window
-    CHECK(r.comboNext() < 0);
+    CHECK(r.chain().empty());
+    CHECK(r.comboLeft() == 0.0f);
     run(r, kDt, press(), set, events);
     CHECK(r.attack() == 0);  // started over
+    CHECK(r.chain() == "L");
+}
+
+TEST_CASE("combos: each input's step depends on the chain so far, and three in a row finish a combo") {
+    const Moveset& set = *testWeapons().moveset("sword");
+    ActionRunner r;
+    CHECK(play(set, "LLL", r) == Names{"a", "b", "lll"});
+    CHECK(play(set, "LLH", r) == Names{"a", "b", "rising_cleave"});
+    CHECK(play(set, "HHH", r) == Names{"c", "hh", "hhh"});
+    CHECK(play(set, "LH", r) == Names{"a", "lh"});
+    CHECK(play(set, "HL", r) == Names{"c", "hl"});
+}
+
+TEST_CASE("combos: a third input that isn't a combo, or any after a finisher, starts a new chain") {
+    const Moveset& set = *testWeapons().moveset("sword");
+    ActionRunner r;
+    CHECK(play(set, "HHL", r) == Names{"c", "hh", "a"});  // HHL isn't one of the sword's
+    CHECK(play(set, "LHL", r) == Names{"a", "lh", "a"});
+    CHECK(play(set, "LHLL", r) == Names{"a", "lh", "a", "b"});  // ...and the new chain goes on
+    CHECK(play(set, "LLLL", r) == Names{"a", "b", "lll", "a"});  // after a finisher: a new chain
+    CHECK(play(set, "HHHLLH", r) == Names{"c", "hh", "hhh", "a", "b", "rising_cleave"});
+}
+
+TEST_CASE("combos: inputs buffer from the active phase on, early ones are dropped, the window runs out") {
+    const Moveset& set = *testWeapons().moveset("sword");
+    ActionRunner r;
+    std::vector<ActionEvent> events;
+    run(r, kDt, press(), set, events);
+    ActionButtons heavy;
+    heavy.secondaryPressed = heavy.secondaryDown = true;
+    run(r, kDt, heavy, set, events);  // during the windup: too early
+    CHECK(r.queued() < 0);
+    run(r, 0.1f, {}, set, events);
+    REQUIRE(r.phase() == ActionPhase::Active);
+    run(r, kDt, heavy, set, events);  // buffered: LH
+    CHECK(r.queued() == attackIndex(set, "lh"));
+    run(r, kDt, press(), set, events);  // a later input replaces it: LL
+    CHECK(r.queued() == attackIndex(set, "b"));
+    for (int i = 0; i < 60 && r.attack() == 0; ++i) run(r, kDt, {}, set, events);
+    CHECK(r.attack() == attackIndex(set, "b"));
+    CHECK(r.chain() == "LL");
+
+    // Waiting out the window after LL: the next input starts over instead of finishing.
+    run(r, 0.6f, {}, set, events);
+    REQUIRE_FALSE(r.busy());
+    CHECK(r.chain() == "LL");
+    run(r, 0.32f, {}, set, events);
+    CHECK(r.chain().empty());
+    events.clear();
+    run(r, kDt, press(), set, events);
+    CHECK(r.attack() == attackIndex(set, "a"));
+}
+
+TEST_CASE("combos: a step the gate refuses (stamina) doesn't start, and the chain can still go on") {
+    const Moveset& set = *testWeapons().moveset("sword");
+    bool tired = false;
+    const ActionGate gate = [&](const AttackDef& a, bool) { return !(tired && a.stamina >= 30.0f); };
+    std::vector<ActionEvent> events;
+    ActionRunner s;
+    s.tick(kDt, press(), set, nullptr, 1.0f, gate, events);
+    for (int i = 0; i < 30 && s.phase() != ActionPhase::Active; ++i) s.tick(kDt, {}, set, nullptr, 1.0f, gate, events);
+    s.tick(kDt, press(), set, nullptr, 1.0f, gate, events);  // buffered: LL
+    for (int i = 0; i < 60 && (s.busy() || s.chain() != "LL"); ++i) s.tick(kDt, {}, set, nullptr, 1.0f, gate, events);
+    REQUIRE(s.chain() == "LL");
+    REQUIRE_FALSE(s.busy());
+    tired = true;
+    events.clear();
+    s.tick(kDt, press(), set, nullptr, 1.0f, gate, events);  // LLL costs 30: refused
+    CHECK_FALSE(s.busy());
+    CHECK(s.chain() == "LL");  // still open
+    ActionButtons heavy;
+    heavy.secondaryPressed = heavy.secondaryDown = true;
+    s.tick(kDt, heavy, set, nullptr, 1.0f, gate, events);  // LLH is affordable
+    CHECK(s.attack() == attackIndex(set, "rising_cleave"));
+}
+
+TEST_CASE("combos: the dodge and the guard cut into a chain and end it") {
+    const Moveset& set = *testWeapons().moveset("sword");
+    const Moveset* dodge = testWeapons().dodge();
+    ActionRunner r;
+    std::vector<ActionEvent> events;
+    run(r, kDt, press(), set, events, dodge);
+    run(r, 0.25f, {}, set, events, dodge);  // into the recovery of L
+    REQUIRE(r.phase() == ActionPhase::Recovery);
+    ActionButtons roll;
+    roll.dodgePressed = true;
+    run(r, kDt, roll, set, events, dodge);
+    CHECK(r.dodging());
+    CHECK(r.chain().empty());
+    run(r, 0.6f, {}, set, events, dodge);
+    REQUIRE_FALSE(r.busy());
+    run(r, kDt, press(), set, events, dodge);
+    CHECK(r.attack() == attackIndex(set, "a"));  // a new chain, not LL
+
+    ActionRunner g;
+    run(g, kDt, press(), set, events, dodge);  // L's windup
+    ActionButtons guard;
+    guard.guardPressed = guard.guardDown = true;
+    run(g, kDt, guard, set, events, dodge);
+    CHECK(g.attack() == attackIndex(set, "guard"));
+    CHECK(g.chain().empty());
 }
 
 TEST_CASE("attack timeline: charging holds at the end of the windup and strikes on release") {
@@ -403,20 +723,24 @@ TEST_CASE("attack timeline: a guard holds while its button is down; dodges cut i
     ActionRunner r;
     std::vector<ActionEvent> events;
     ActionButtons guard;
-    guard.secondaryPressed = guard.secondaryDown = true;
+    guard.guardPressed = guard.guardDown = true;
     run(r, kDt, guard, set, events, dodge);
-    guard.secondaryPressed = false;
+    guard.guardPressed = false;
     run(r, 0.5f, guard, set, events, dodge);
-    CHECK(r.attack() == 2);
+    const int guardIndex = attackIndex(set, "guard");
+    CHECK(r.attack() == guardIndex);
     CHECK(r.holding());
     CHECK(r.holdTime() > 0.4f);
+    // Attack buttons while guarding don't drop it.
+    run(r, kDt, press(), set, events, dodge);
+    CHECK(r.attack() == guardIndex);
     // A dodge from the guard.
     ActionButtons roll;
     roll.dodgePressed = true;
     events.clear();
     run(r, kDt, roll, set, events, dodge);
     CHECK(r.dodging());
-    CHECK(has(events, ActionEvent::Kind::Cancel, 2));
+    CHECK(has(events, ActionEvent::Kind::Cancel, guardIndex));
     // ...but not out of a strike's active phase.
     ActionRunner s;
     run(s, kDt, press(), set, events, dodge);
@@ -545,9 +869,9 @@ TEST_CASE("defence: a roll's i-frames dodge blows; a fresh guard parries, an old
 
     Arena guarding(WeaponClass::Sword, {{0.0f, -1.0f}});
     ActionButtons guard;
-    guard.secondaryPressed = guard.secondaryDown = true;
+    guard.guardPressed = guard.guardDown = true;
     guarding.tick(guard);
-    guard.secondaryPressed = false;
+    guard.guardPressed = false;
     guarding.tick(guard, 0.1f);  // raised 50 ms ago
     REQUIRE(guarding.combat.guarding());
     guarding.combat.defend(blow, guarding.player, guarding.world);
@@ -652,6 +976,49 @@ TEST_CASE("projectiles: the bow needs arrows and uses one per shot; the staff ne
     staff.tick(press());
     CHECK(staff.combat.runner().busy());
     CHECK(staff.player.vitals().mana == doctest::Approx(70.0f));
+}
+
+TEST_CASE("combos: the staff's LLL is a volley of three bolts; finishers name themselves for the indicator") {
+    Arena staff(WeaponClass::Staff, {{0.0f, -8.0f}});
+    staff.combat.showChain("LLL");
+    int most = 0;
+    std::string chain;
+    for (int i = 0; i < 90; ++i) {
+        staff.tick();
+        most = std::max(most, static_cast<int>(staff.combat.projectiles().size()));
+        if (staff.combat.combo().chain.size() > chain.size()) chain = staff.combat.combo().chain;
+    }
+    CHECK(chain == "LLL");
+    CHECK(most == 5);  // a bolt, a bolt, then three at once
+    const ComboView view = staff.combat.combo();
+    CHECK(view.finisher == "Volley");
+    CHECK(view.finisherAge < 1.5f);
+
+    // The sword's chain shows in the view while it runs and its window lasts.
+    Arena sword(WeaponClass::Sword, {});
+    CHECK(sword.combat.combo().chain.empty());
+    sword.tick(press());
+    CHECK(sword.combat.combo().chain == "L");
+    CHECK(sword.combat.combo().open == doctest::Approx(1.0f));
+    sword.tick({}, 0.45f);
+    CHECK(sword.combat.combo().open < 1.0f);
+    CHECK(sword.combat.combo().open > 0.0f);
+    sword.tick({}, 0.4f);
+    CHECK(sword.combat.combo().chain.empty());
+}
+
+TEST_CASE("combos: a launcher finisher throws what it hits upward; every step hits a creature once") {
+    Arena arena(WeaponClass::Sword, {{0.0f, -1.2f}});
+    arena.combat.showChain("LLL");
+    std::vector<float> healths{arena.health(1)};
+    float highest = 0.0f;
+    for (int i = 0; i < 160; ++i) {
+        arena.tick();
+        if (arena.health(1) != healths.back()) healths.push_back(arena.health(1));
+        if (arena.combat.runner().chain() == "LLL") highest = std::max(highest, arena.creatures.find(1)->body.velocity.y);
+    }
+    CHECK(healths.size() >= 4);  // L, LL and LLL each hit once (then the replay goes on)
+    CHECK(highest > 4.0f);       // launched: more than a plain knockback hop
 }
 
 // --- vitals and defeat ----------------------------------------------------------------------------

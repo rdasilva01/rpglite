@@ -68,6 +68,16 @@ struct HealthBar {
     bool hunting = false;
 };
 
+// The combo indicator's state: the chain so far and how long its window has left, and the
+// last finisher that landed.
+struct ComboView {
+    std::string chain;         // "", "L", "LH", "LLH"
+    float open = 0.0f;         // 0..1: 1 while a step runs, then the combo window running out
+    std::string finisher;      // the last finisher's name ("" for none yet)
+    float finisherAge = 1e9f;  // seconds since it struck
+    static constexpr float kFinisherSeconds = 1.4f;
+};
+
 // --- the player's fighting -----------------------------------------------------------------
 
 // One tick of the player's fighting input.
@@ -119,6 +129,7 @@ public:
     static constexpr float kBarSeconds = 4.0f;      // health bars stay up this long after a hit
     static constexpr float kBarRange = 26.0f;       // hunting creatures show theirs this close
     static constexpr float kCrossFade = 0.09f;      // seconds one attack's pose blends into the next
+    static constexpr float kReadySeconds = 3.0f;    // the combat stance holds this long after an attack
 
     // The weapon data (after loading or reloading it: everything in progress stops).
     void setWeapons(const WeaponDb* db);
@@ -138,6 +149,9 @@ public:
     // Screenshots: start an attack of the held moveset (or the dodge) now, and freeze it at
     // normalized time t (t < 0: replay it over and over instead).
     void showAttack(int attack, bool dodge, float t);
+    // Screenshots: replay a chain ("LLH") over and over, each input buffered like a
+    // player's, with a short pause after the last step.
+    void showChain(std::string chain);
     void forceAim(bool aim) { forceAim_ = aim; }
 
     // --- for views ----------------------------------------------------------------------
@@ -154,11 +168,14 @@ public:
     float aim(float alpha) const { return prevAim_ + (aim_ - prevAim_) * alpha; }
     float shake() const { return shake_; }
     float hitStop() const { return hitStop_; }
+    // 0..1 how far the player is in the combat stance (after attacks, with hunters near).
+    float ready(float alpha) const { return prevReady_ + (ready_ - prevReady_) * alpha; }
     bool guarding() const;
     const Projectiles& projectiles() const { return projectiles_; }
     const std::vector<DamageNumber>& numbers() const { return numbers_; }
     const std::vector<HealthBar>& bars() const { return bars_; }
     const std::vector<Shockwave>& shockwaves() const { return shockwaves_; }
+    ComboView combo() const;
     std::uint64_t target() const { return target_; }
     // Whether the current swing has hit a creature yet.
     bool swingHitCreature() const { return !hitIds_.empty(); }
@@ -175,10 +192,20 @@ private:
     void shoot(const AttackDef& attack, float charge, const CombatInput& in, PlayerController& player,
                const CombatWorld& world, CombatEvents& out);
     void strikeActive(const AttackDef& attack, PlayerController& player, const CombatWorld& world);
+    // What a blow does to what it lands on.
+    struct Blow {
+        float damage = 0.0f, knockback = 0.0f, slow = 0.0f, launch = 0.0f, stagger = 0.0f;
+        float hitstop = -1.0f;  // negative: from the damage
+        bool melee = true;
+        bool finisher = false;
+        WeaponClass weapon = WeaponClass::None;
+    };
     // A blow landing on a creature: damage roll, hit, hit-stop, effects, numbers.
-    void strike(const CreatureTarget& target, float damage, float knockback, float slow, engine::Vec3 from,
-                engine::Vec3 direction, std::uint32_t swing, bool melee, float hitstop, WeaponClass weapon,
-                const CombatWorld& world);
+    void strike(const CreatureTarget& target, const Blow& blow, engine::Vec3 from, engine::Vec3 direction,
+                std::uint32_t swing, const CombatWorld& world);
+    // The replayed chain's next input (showChain), as buttons for this tick.
+    ActionButtons replayButtons(float dt);
+    bool replaying() const { return loopAttack_ >= 0 || !loopChain_.empty(); }
     void tickProjectiles(float dt, const CombatWorld& world);
     void tickFeedback(float dt, const PlayerController& player, const CombatWorld& world);
     PlayerDrive drive(const CombatInput& in, const PlayerController& player, bool aiming) const;
@@ -204,6 +231,13 @@ private:
     float toastWait_ = 0.0f;
     int loopAttack_ = -1;  // showAttack's replay
     bool loopDodge_ = false;
+    std::string loopChain_;  // showChain's replay: its inputs, the next one to give
+    std::size_t loopNext_ = 0;
+    float loopPause_ = 0.0f;
+    std::string finisher_;   // the last finisher that struck, for the combo indicator
+    float finisherAge_ = 1e9f;
+    float ready_ = 0.0f, prevReady_ = 0.0f;  // 0..1 the combat stance, eased
+    float sinceAttack_ = 1e9f;               // seconds since the last attack started
     // Pose blending between ticks and attacks.
     float poseT_ = 0.0f, prevPoseT_ = 0.0f;
     std::uint32_t poseSwing_ = 0, prevPoseSwing_ = 0;

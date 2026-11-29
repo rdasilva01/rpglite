@@ -99,6 +99,10 @@ struct RpgOptions {
     bool eat = false;
     // --autofight: attack whatever creature comes close (screenshots of fights).
     bool autofight = false;
+    // --move walk|run|sprint|zigzag|stop|jump[:<yaw>]: moves the player by itself (screenshots
+    // of how moving looks): toward <yaw> (radians, world; default the way it starts facing).
+    // walk strolls at a villager's pace; run is the normal pace.
+    std::string move;
     // --freeze-after <seconds>: the world stops after this much simulated time (the frame
     // keeps rendering): screenshots of a precise moment. 0: never.
     float freezeAfter = 0.0f;
@@ -145,6 +149,9 @@ struct StartTimers {
     int hitNearestTicks = 60;   // --hit-nearest waits this many world ticks
     int eatTicks = 30;          // --eat waits this many
     int autofightTicks = 0;
+    int autofightInputs = 0;  // the combo inputs given so far
+    int moveTicks = 0;        // --move
+    float moveYaw = 0.0f;
     int autoharvestTicks = 0;
     int autoharvestStart = -1;  // props harvested when it began
     bool reloaded = false;      // --reload-after has pressed F9

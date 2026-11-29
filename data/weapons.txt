@@ -3,6 +3,20 @@
 # moveset of its `weapon` class and its own numbers (damage, speed, reach, tier); anything
 # else in hand fights "unarmed". "dodge" is the roll every class shares (C or Left Alt).
 #
+# Chains and combos. The melee classes, bare hands and the staff fight in chains of light
+# (LMB, "L") and heavy (RMB, "H") steps. Every attack of a chain has its place, the inputs
+# that lead to it: the first input plays the "L" or "H" step, the next one the step at the
+# chain so far plus that input ("L" then RMB: "LH"), so the second hit depends on the
+# first. A third input finishes a combo only where the moveset defines that 3-input
+# sequence (its finisher); otherwise, and after a finisher, it starts a new chain. Every
+# class defines L, H, LL, LH, HL and HH, and its own set of finishers. An input is
+# buffered from the start of the current step's active phase and starts the next step
+# <link> ms into its recovery; after a step ends, an input within its combo <window>
+# still continues the chain, later ones start over. Heavy steps are slower and may
+# charge while their button is held. The guard is on F; the guard and the dodge cut into
+# anything but a strike in progress, and end the chain. Bows don't chain: LMB draws and
+# shoots, RMB aims.
+#
 # moveset <name>          sword axe spear dagger hammer bow staff pickaxe unarmed dodge, and
 #                         eat (not a weapon: its one attack is eating food, RMB)
 #   hand right|left       the hand holding the weapon (default right)
@@ -14,22 +28,33 @@
 #   aim                   the secondary button aims (bows) instead of attacking
 #
 # attack <name>           an attack of the moveset above; its keys follow
-#   input primary|secondary    LMB (primary attacks chain through `next`) or RMB
+#   chain <inputs>        its place in a chain: 1-3 of L and H ("L", "LH", "LLH"). Its
+#                         shorter places must exist too. Three inputs make it a finisher.
+#   finisher <name...>    a finisher's name, shown when it strikes (default: the attack's
+#                         name, "cyclone_slash" -> "Cyclone Slash")
+#   input primary|secondary|guard
+#                         the button of an attack outside chains: LMB (the bow's shot, the
+#                         roll, eating), RMB, or F (guards). Chain steps take theirs from
+#                         the chain (L: LMB, H: RMB)
 #   timing <windup> <active> <recovery>
 #                         milliseconds at attack speed 1; a weapon's speed divides them.
 #                         Hits land during the active phase.
-#   next <attack>         the combo's next attack. A click from the start of the active
-#                         phase on is buffered; it starts `next` <link> ms into the recovery
-#   combo <link> <window> ...or a click up to <window> ms after the attack ended. Later
-#                         clicks start the combo over.
+#   combo <link> <window> a chain step's timing: an input from the start of the active
+#                         phase on starts the next step <link> ms into the recovery, or one
+#                         up to <window> ms after the attack ended. Later ones start over.
 #   damage <x>            times the weapon's damage (default 1)
-#   arc <half-angle> <reach>       hits in a horizontal arc in front (degrees, meters)
+#   arc <half-angle> <reach>       hits in a horizontal arc in front (degrees, meters;
+#                         180: all around, spins)
 #   thrust <length> <thickness> [<pierce>]
 #                         hits along a line from the chest; at most <pierce> targets
-#   slam <radius> <ahead>          hits everything around a point <ahead> m in front
+#   slam <radius> <ahead>          hits everything around a point <ahead> m in front,
+#                         with a shockwave (a frost one when it slows)
 #   pierce <n>            at most n targets per swing (0: no limit)
 #   shoot <projectile>    fires a projectile when the active phase starts
+#   shots <n> [<spread>]  fires n of them at once, fanned out over <spread> degrees
 #   knockback <m/s>       (default 4)
+#   launch <m/s>          throws what it hits upward too (launchers)
+#   stagger <seconds>     what it hits reels for this long (no attacks)
 #   lunge <meters>        moves the player forward (negative: back) from mid-windup to
 #                         the end of the active phase
 #   move <0..1>           movement speed while attacking (default 0.3; 0: rooted)
@@ -51,12 +76,15 @@
 #                         a pose keyframe at t (0..1 of the whole attack). Bones: root
 #                         body head arm_l arm_r leg_l leg_r (degrees, Euler like the rig:
 #                         for an arm x swings it forward, then y turns it toward the
-#                         character's left, z raises it sideways; for the body, head and
-#                         root x leans back and y turns left), grip (the weapon in the
-#                         hand, degrees) and offset (the whole body, meters at human
-#                         scale). Each bone eases between its keys; `linear` makes the way
-#                         into this key linear (spins, rolls). Bones an attack keys
-#                         override the walk; the others keep walking.
+#                         character's left, z raises it sideways; for a leg x swings it
+#                         forward, z splays it; for the body, head and root x leans back
+#                         and y turns left), grip (the weapon in the hand, degrees),
+#                         offset (the whole body, meters at human scale: -z is forward)
+#                         and squash (the upper body's scale: x wide, y tall, z deep;
+#                         1 1 1 is none: squash in anticipation, stretch into a strike).
+#                         Each bone eases between its keys; `linear` makes the way into
+#                         this key linear (spins, rolls, fast strikes). Bones an attack
+#                         keys override the walk; the others keep walking.
 #
 # projectile <name>
 #   look arrow|bolt
@@ -66,136 +94,420 @@
 #   homing <rad/s>        turns toward the target picked when it was shot
 #   burst <m>             also hurts everything this close to where it hits (half damage)
 #   ammo <item>           uses one of these per shot ("No arrows" without)
+#
+# The combo tables (finishers):
+#   sword    LLL Piercing Thrust, LLH Cyclone Slash, HHH Skyfall
+#   axe      LLL Reaping Spin, LLH Splitting Chop, HHH Executioner
+#   spear    LLL Lance Drive, LHH Whirling Sweep, HHH Comet Leap
+#   dagger   LLL Blade Flurry, LLH Shadow Step, HLL Viper Strike
+#   hammer   LLL Whirlwind, HHL Home Run, HHH Earthshaker
+#   pickaxe  LLL Rock Breaker, LLH Deep Strike, HHH Quake Strike
+#   unarmed  LLL Rapid Fists, LLH Rising Uppercut, HHH Spinning Kick
+#   staff    LLL Arcane Volley, LLH Frost Comet, HHH Glacial Burst
 
-# --- swords: a quick three-hit combo, and a guard that parries ----------------------
+# --- swords: quick, balanced chains; F guards and parries ----------------------------------
+# L slash, LL backhand, LLL Piercing Thrust (a lunge through three in a line)
+# H heavy overhead cut, HH turning cut, HHH Skyfall (a leap and a plunge with a shockwave)
+# LH rising slash (pops them up), LLH Cyclone Slash (a full spin), HL quick cut
 moveset sword
   grip -110 0 0
   stance arm_r 8 0 4
   trail Cream
 
 attack slash
-  input primary
+  chain L
   timing 110 90 220
-  next backhand
   combo 90 380
   arc 75 1.75
   knockback 4.5
   lunge 0.35
   move 0.25
-  stamina 9
+  stamina 8
   key 0.00 arm_r 55 -30 15 grip -120 0 0 body 0 -5 0
-  key 0.24 arm_r 85 -105 0 grip -165 0 0 body 0 -35 0 head 0 20 0 arm_l 20 0 -25
-  key 0.48 arm_r 82 70 0 grip -165 0 0 body 0 35 0 head 0 -20 0 arm_l -25 0 -35
-  key 0.75 arm_r 62 52 8 grip -140 0 0 body 0 22 0 head 0 -10 0
-  key 1.00 arm_r 30 10 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10
+  key 0.18 arm_r 82 -100 6 grip -160 0 0 body 0 -34 0 head 0 18 0 arm_l 20 0 -25 offset 0 -0.03 0.02 squash 1.04 0.95 1.04
+  key 0.26 arm_r 86 -110 0 grip -165 0 0 body 0 -38 0 head 0 20 0
+  key 0.40 linear arm_r 82 72 0 grip -165 0 0 body 0 36 0 head 0 -20 0 arm_l -25 0 -35 offset 0 -0.03 -0.05 squash 0.97 1.04 0.97
+  key 0.52 arm_r 70 62 6 grip -150 0 0 body 0 30 0 head 0 -14 0 squash 1 1 1
+  key 1.00 arm_r 30 10 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
 attack backhand
-  input primary
+  chain LL
   timing 95 90 220
-  next thrust
   combo 90 380
   arc 75 1.75
-  knockback 4.5
-  lunge 0.35
+  knockback 5
+  lunge 0.4
   move 0.25
-  stamina 9
+  stamina 8
   key 0.00 arm_r 80 60 0 grip -160 0 0 body 0 30 0
-  key 0.22 arm_r 92 88 0 grip -165 0 0 body 0 40 0 head 0 -25 0 arm_l -20 0 -30
-  key 0.46 arm_r 82 -95 0 grip -165 0 0 body 0 -38 0 head 0 22 0 arm_l 25 0 -20
-  key 0.75 arm_r 60 -65 8 grip -140 0 0 body 0 -22 0 head 0 10 0
-  key 1.00 arm_r 30 -10 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10
+  key 0.16 arm_r 90 92 0 grip -168 0 0 body 0 42 0 head 0 -25 0 arm_l -20 0 -30 offset 0 -0.03 0.02 squash 1.04 0.95 1.04
+  key 0.235 arm_r 92 96 0 grip -168 0 0 body 0 45 0
+  key 0.38 linear arm_r 82 -98 0 grip -165 0 0 body 0 -40 0 head 0 22 0 arm_l 25 0 -20 offset 0 -0.03 -0.05 squash 0.97 1.04 0.97
+  key 0.50 arm_r 66 -70 8 grip -145 0 0 body 0 -28 0 head 0 12 0 squash 1 1 1
+  key 1.00 arm_r 30 -10 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
-attack thrust
-  input primary
-  timing 150 100 320
-  thrust 2.2 0.45 2
+attack piercing_thrust
+  chain LLL
+  finisher Piercing Thrust
+  timing 160 110 360
+  combo 90 400
+  thrust 2.8 0.5 3
+  damage 2.1
+  knockback 9
+  stagger 0.8
+  lunge 1.4
+  move 0.1
+  stamina 14
+  hitstop 110
+  shake 0.3
+  key 0.00 arm_r 50 -20 15 grip -120 0 0 body 0 0 0
+  key 0.20 arm_r 20 -30 50 grip -92 0 0 body 5 -50 0 head 0 32 0 arm_l 35 0 -35 leg_l 15 0 0 leg_r -20 0 0 offset 0 -0.08 0.05 squash 1.06 0.92 1.06
+  key 0.254 arm_r 18 -32 52 grip -90 0 0 body 6 -52 0 head 0 34 0 offset 0 -0.09 0.06
+  key 0.33 linear arm_r 95 4 0 grip -182 0 0 body -18 28 0 head 0 -20 0 arm_l -35 0 -50 leg_l 50 0 0 leg_r -45 0 0 offset 0 -0.12 -0.1 squash 0.93 1.1 0.93
+  key 0.46 arm_r 92 4 0 grip -180 0 0 body -14 24 0 head 0 -16 0 leg_l 45 0 0 leg_r -40 0 0 offset 0 -0.11 -0.08 squash 1 1 1
+  key 0.70 arm_r 70 4 6 grip -160 0 0 body -6 12 0 leg_l 20 0 0 leg_r -15 0 0 offset 0 -0.05 -0.03
+  key 1.00 arm_r 30 0 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack cyclone_slash
+  chain LLH
+  finisher Cyclone Slash
+  timing 130 260 380
+  combo 90 400
+  arc 180 2.1
+  damage 1.9
+  knockback 10
+  lunge 0.6
+  move 0.15
+  stamina 16
+  armored
+  hitstop 100
+  shake 0.4
+  key 0.00 arm_r 60 -40 10 grip -140 0 0
+  key 0.169 root 0 45 0 arm_r 85 -95 0 grip -170 0 0 body 0 30 0 head 0 -20 0 arm_l 10 0 -60 offset 0 -0.1 0 squash 1.08 0.9 1.08
+  key 0.34 linear root 0 -150 0 arm_r 90 -90 0 grip -172 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -75 offset 0 -0.06 0 squash 0.96 1.05 0.96
+  key 0.506 linear root 0 -345 0 arm_r 90 -90 0 grip -172 0 0 arm_l 0 0 -75 offset 0 -0.06 0
+  key 0.62 root 0 -360 0 arm_r 72 -40 12 grip -150 0 0 arm_l 0 0 -40 offset 0 -0.03 0 squash 1 1 1
+  key 1.00 root 0 -360 0 arm_r 30 0 8 grip -115 0 0 body 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack heavy_slash
+  chain H
+  timing 230 100 330
+  combo 110 420
+  arc 55 2.0
+  damage 1.5
+  knockback 7
+  lunge 0.5
+  move 0.15
+  stamina 13
+  hitstop 90
+  key 0.00 arm_r 40 0 15 grip -115 0 0
+  key 0.25 arm_r 170 -25 25 grip -150 0 0 body 12 -25 0 head 8 15 0 arm_l 120 0 -20 offset 0 0.03 0.04 squash 0.95 1.06 0.95
+  key 0.348 arm_r 175 -28 28 grip -155 0 0 body 15 -28 0 head 10 16 0 arm_l 125 0 -22 offset 0 0.04 0.05
+  key 0.44 linear arm_r 55 35 0 grip -175 0 0 body -24 22 0 head -10 -12 0 arm_l 30 0 -40 offset 0 -0.1 -0.08 squash 1.08 0.9 1.08
+  key 0.55 arm_r 45 40 5 grip -172 0 0 body -20 20 0 head -8 -10 0 offset 0 -0.09 -0.06 squash 1 1 1
+  key 1.00 arm_r 30 5 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack reverse_heavy
+  chain HH
+  timing 220 110 360
+  combo 110 420
+  arc 95 2.0
   damage 1.6
-  knockback 7.5
-  lunge 0.9
+  knockback 8
+  lunge 0.5
   move 0.15
   stamina 13
   hitstop 95
-  key 0.00 arm_r 50 -20 15 grip -120 0 0 body 0 0 0
-  key 0.26 arm_r 25 -25 45 grip -95 0 0 body 0 -45 0 head 0 30 0 offset 0 -0.05 0.03 arm_l 30 0 -30
-  key 0.40 arm_r 93 4 0 grip -180 0 0 body 12 25 0 head 0 -18 0 offset 0 -0.04 -0.06 arm_l -30 0 -40
-  key 0.70 arm_r 86 4 0 grip -178 0 0 body 6 18 0 head 0 -12 0 offset 0 -0.02 -0.03
-  key 1.00 arm_r 30 0 8 grip -115 0 0 body 0 0 0 head 0 0 0 offset 0 0 0 arm_l 0 0 -10
+  shake 0.15
+  key 0.00 arm_r 45 40 5 grip -172 0 0 body -12 20 0
+  key 0.24 arm_r 95 100 0 grip -170 0 0 body 5 65 0 head 0 -40 0 arm_l -10 0 -50 leg_l -15 0 0 leg_r 15 0 0 offset 0 -0.06 0.04 squash 1.06 0.93 1.06
+  key 0.319 arm_r 96 105 0 grip -172 0 0 body 6 70 0 head 0 -42 0
+  key 0.42 linear arm_r 85 -100 0 grip -168 0 0 body -10 -50 0 head 0 28 0 arm_l 30 0 -30 leg_l 25 0 0 leg_r -20 0 0 offset 0 -0.08 -0.08 squash 0.95 1.06 0.95
+  key 0.55 arm_r 70 -80 8 grip -150 0 0 body -8 -38 0 head 0 20 0 offset 0 -0.06 -0.05 squash 1 1 1
+  key 1.00 arm_r 30 -5 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack skyfall
+  chain HHH
+  finisher Skyfall
+  timing 300 110 440
+  combo 110 400
+  slam 2.3 1.0
+  damage 2.6
+  knockback 11
+  launch 4
+  lunge 1.3
+  move 0
+  stamina 18
+  armored
+  hitstop 140
+  shake 0.7
+  key 0.00 arm_r 70 -80 8 grip -150 0 0 body 0 -30 0
+  key 0.10 arm_r 40 0 20 grip -120 0 0 body -15 0 0 arm_l 30 0 -30 leg_l 25 0 0 leg_r 25 0 0 offset 0 -0.14 0 squash 1.12 0.86 1.12
+  key 0.26 arm_r 190 0 10 grip -150 0 0 body 18 0 0 head 12 0 0 arm_l 170 0 -10 leg_l 70 0 0 leg_r 40 0 0 offset 0 0.5 -0.1 squash 0.9 1.12 0.9
+  key 0.353 arm_r 195 0 8 grip -150 0 0 body 20 0 0 head 12 0 0 arm_l 175 0 -10 leg_l 75 0 0 leg_r 45 0 0 offset 0 0.42 -0.2 squash 1 1 1
+  key 0.41 linear arm_r 45 0 0 grip -195 0 0 body -38 0 0 head -15 0 0 arm_l 40 0 -10 leg_l 50 0 0 leg_r -30 0 0 offset 0 -0.16 -0.1 squash 1.16 0.84 1.16
+  key 0.52 arm_r 42 0 2 grip -192 0 0 body -34 0 0 head -14 0 0 arm_l 38 0 -10 offset 0 -0.15 -0.08 squash 1.05 0.96 1.05
+  key 0.75 arm_r 40 0 6 grip -170 0 0 body -18 0 0 head -6 0 0 leg_l 20 0 0 leg_r -10 0 0 offset 0 -0.06 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 0 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack rising_slash
+  chain LH
+  timing 140 100 280
+  combo 100 400
+  arc 60 1.9
+  damage 1.4
+  knockback 3
+  launch 3
+  lunge 0.3
+  move 0.2
+  stamina 11
+  hitstop 80
+  key 0.00 arm_r 70 -60 6 grip -150 0 0 body 0 -25 0
+  key 0.20 arm_r 5 -35 35 grip -95 0 0 body -15 -20 0 head -5 12 0 arm_l 25 0 -30 offset 0 -0.12 0 squash 1.07 0.9 1.07
+  key 0.269 arm_r 0 -35 38 grip -92 0 0 body -18 -20 0 offset 0 -0.13 0
+  key 0.38 linear arm_r 175 10 10 grip -175 0 0 body 15 15 0 head 10 -8 0 arm_l -20 0 -45 offset 0 0.08 -0.04 squash 0.93 1.1 0.93
+  key 0.50 arm_r 168 12 12 grip -172 0 0 body 12 12 0 offset 0 0.05 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 0 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack quick_cut
+  chain HL
+  timing 90 80 210
+  combo 90 380
+  arc 70 1.75
+  knockback 4
+  lunge 0.35
+  move 0.25
+  stamina 8
+  key 0.00 arm_r 45 40 5 grip -172 0 0 body -12 20 0
+  key 0.18 arm_r 85 75 0 grip -168 0 0 body 0 38 0 head 0 -20 0 offset 0 -0.03 0.02 squash 1.04 0.96 1.04
+  key 0.237 arm_r 88 80 0 grip -168 0 0 body 0 40 0
+  key 0.37 linear arm_r 84 -90 0 grip -165 0 0 body 0 -36 0 head 0 18 0 arm_l 25 0 -25 offset 0 -0.03 -0.04 squash 0.97 1.04 0.97
+  key 0.50 arm_r 66 -65 8 grip -145 0 0 body 0 -26 0 squash 1 1 1
+  key 1.00 arm_r 30 -10 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
 attack guard
-  input secondary
+  input guard
   timing 80 0 160
   hold
   guard 0.8 200
   move 0.45
   key 0.00 arm_r 20 0 10 grip -110 0 0
-  key 0.33 arm_r 75 45 0 grip -95 0 75 arm_l 55 -40 0 body 0 15 0
-  key 1.00 arm_r 20 0 10 grip -110 0 0 arm_l 0 0 -10 body 0 0 0
+  key 0.33 arm_r 75 45 0 grip -95 0 75 arm_l 55 -40 0 body 0 15 0 offset 0 -0.04 0 squash 1.03 0.97 1.03
+  key 1.00 arm_r 20 0 10 grip -110 0 0 arm_l 0 0 -10 body 0 0 0 offset 0 0 0 squash 1 1 1
 
-# --- axes: slow, wide cleaves that send things flying; RMB charges an overhead chop -----
+# --- axes: slow, wide cleaves and charged chops that send things flying -------------------
+# L cleave, LL return cleave, LLL Reaping Spin (a full turn, all around)
+# H overhead chop (hold to charge), HH chop from the other shoulder, HHH Executioner
+# (a leap into a two-handed chop with a shockwave); LH hooking chop, HL haft bash (makes
+# them reel), LLH Splitting Chop (a huge charged chop: fells trees faster too)
 moveset axe
   grip -60 0 0
   stance arm_r 10 0 6
   trail StoneLight
 
 attack cleave
-  input primary
-  timing 240 110 330
-  next cleave2
+  chain L
+  timing 190 100 310
   combo 110 420
   arc 95 1.9
+  knockback 8
+  lunge 0.45
+  move 0.15
+  stamina 12
+  key 0.00 arm_r 50 -20 20 grip -70 0 0
+  key 0.22 arm_r 98 -110 4 grip -145 0 0 body 0 -42 0 head 0 26 0 arm_l 45 -55 0 offset 0 -0.05 0.03 squash 1.06 0.93 1.06
+  key 0.317 arm_r 100 -118 0 grip -150 0 0 body 0 -48 0 head 0 28 0
+  key 0.44 linear arm_r 85 80 0 grip -150 0 0 body 0 45 0 head 0 -25 0 arm_l -25 0 -45 offset 0 -0.06 -0.06 squash 0.96 1.05 0.96
+  key 0.60 arm_r 62 62 10 grip -122 0 0 body 0 30 0 head 0 -12 0 offset 0 -0.03 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 10 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack cleave2
+  chain LL
+  timing 180 100 340
+  combo 110 420
+  arc 95 1.9
+  damage 1.15
   knockback 9
   lunge 0.45
   move 0.15
-  stamina 15
-  key 0.00 arm_r 50 -20 20 grip -70 0 0
-  key 0.33 arm_r 100 -115 0 grip -150 0 0 body 0 -45 0 head 0 28 0 arm_l 45 -55 0
-  key 0.52 arm_r 85 80 0 grip -150 0 0 body 0 45 0 head 0 -25 0 arm_l -25 0 -45
-  key 0.80 arm_r 60 60 10 grip -120 0 0 body 0 28 0 head 0 -12 0
-  key 1.00 arm_r 30 10 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10
-
-attack cleave2
-  input primary
-  timing 200 110 380
-  arc 95 1.9
-  damage 1.25
-  knockback 10
-  lunge 0.45
-  move 0.15
-  stamina 15
+  stamina 12
   key 0.00 arm_r 85 70 0 grip -150 0 0 body 0 40 0
-  key 0.29 arm_r 98 95 0 grip -155 0 0 body 0 48 0 head 0 -28 0 arm_l -20 0 -40
-  key 0.45 arm_r 82 -95 0 grip -155 0 0 body 0 -45 0 head 0 25 0 arm_l 35 0 -20
-  key 0.80 arm_r 55 -60 10 grip -120 0 0 body 0 -25 0 head 0 10 0
-  key 1.00 arm_r 30 -5 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10
+  key 0.21 arm_r 98 96 0 grip -155 0 0 body 0 50 0 head 0 -28 0 arm_l -20 0 -40 offset 0 -0.05 0.03 squash 1.06 0.93 1.06
+  key 0.29 arm_r 99 100 0 grip -156 0 0 body 0 52 0 head 0 -30 0
+  key 0.41 linear arm_r 82 -98 0 grip -155 0 0 body 0 -48 0 head 0 25 0 arm_l 35 0 -20 offset 0 -0.06 -0.06 squash 0.96 1.05 0.96
+  key 0.60 arm_r 55 -60 10 grip -120 0 0 body 0 -25 0 head 0 10 0 offset 0 -0.03 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 -5 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack reaping_spin
+  chain LLL
+  finisher Reaping Spin
+  timing 160 280 400
+  combo 110 420
+  arc 180 2.2
+  damage 1.9
+  knockback 12
+  lunge 0.5
+  move 0.15
+  stamina 18
+  armored
+  hitstop 110
+  shake 0.4
+  key 0.00 arm_r 55 -60 10 grip -120 0 0 body 0 -25 0
+  key 0.19 root 0 50 0 arm_r 92 -100 0 grip -160 0 0 body 0 35 0 head 0 -22 0 arm_l 30 0 -55 leg_l 15 0 -8 leg_r -15 0 8 offset 0 -0.12 0 squash 1.1 0.88 1.1
+  key 0.36 linear root 0 -150 0 arm_r 92 -95 0 grip -165 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -80 offset 0 -0.08 0 squash 0.96 1.05 0.96
+  key 0.524 linear root 0 -345 0 arm_r 92 -95 0 grip -165 0 0 arm_l 0 0 -80 offset 0 -0.08 0
+  key 0.66 root 0 -360 0 arm_r 65 -45 12 grip -130 0 0 arm_l 0 0 -35 leg_l 0 0 0 leg_r 0 0 0 offset 0 -0.03 0 squash 1 1 1
+  key 1.00 root 0 -360 0 arm_r 30 0 10 grip -70 0 0 body 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack splitting_chop
+  chain LLH
+  finisher Splitting Chop
+  timing 320 120 480
+  combo 110 400
+  charge 700 2.2 1.6
+  arc 30 2.3
+  damage 2.6
+  knockback 12
+  lunge 0.7
+  move 0.05
+  stamina 20
+  armored
+  hitstop 150
+  shake 0.6
+  key 0.00 arm_r 60 -60 10 grip -120 0 0 body 0 -25 0
+  key 0.22 arm_r 175 10 0 grip -165 0 0 body 22 0 0 head 12 0 0 arm_l 165 -20 0 leg_l 20 0 0 leg_r -10 0 0 offset 0 0.05 0.05 squash 0.92 1.1 0.92
+  key 0.348 arm_r 192 12 0 grip -175 0 0 body 28 0 0 head 14 0 0 arm_l 180 -20 0 offset 0 0.07 0.06 squash 0.9 1.12 0.9
+  key 0.40 linear arm_r 50 0 0 grip -140 0 0 body -38 0 0 head -14 0 0 arm_l 45 -10 0 leg_l 45 0 0 leg_r -30 0 0 offset 0 -0.15 -0.1 squash 1.16 0.84 1.16
+  key 0.50 arm_r 46 0 2 grip -138 0 0 body -34 0 0 head -12 0 0 arm_l 42 -10 0 offset 0 -0.14 -0.08 squash 1.04 0.97 1.04
+  key 0.78 arm_r 45 0 5 grip -125 0 0 body -18 0 0 head -6 0 0 arm_l 30 -10 0 leg_l 15 0 0 leg_r -10 0 0 offset 0 -0.05 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
 
 attack chop
-  input secondary
-  timing 300 110 450
-  charge 800 2.2 1.8
+  chain H
+  timing 300 110 420
+  combo 120 420
+  charge 800 2.0 1.6
   arc 32 2.1
   damage 1.5
-  knockback 11
+  knockback 10
   lunge 0.5
   move 0.1
-  stamina 22
+  stamina 16
   armored
-  shake 0.35
+  shake 0.3
   key 0.00 arm_r 40 0 15 grip -70 0 0
-  key 0.35 arm_r 175 10 0 grip -170 0 0 body 18 0 0 head 10 0 0 arm_l 160 -20 0 offset 0 0.02 0.03
-  key 0.42 arm_r 55 0 0 grip -140 0 0 body -28 0 0 head -10 0 0 arm_l 50 -10 0 offset 0 -0.08 -0.05
-  key 0.75 arm_r 50 0 5 grip -130 0 0 body -22 0 0 head -8 0 0 arm_l 40 -10 0 offset 0 -0.06 -0.04
+  key 0.25 arm_r 170 10 0 grip -165 0 0 body 16 0 0 head 8 0 0 arm_l 155 -20 0 offset 0 0.02 0.03 squash 0.94 1.07 0.94
+  key 0.361 arm_r 178 10 0 grip -172 0 0 body 20 0 0 head 10 0 0 arm_l 162 -20 0 offset 0 0.03 0.04
+  key 0.42 linear arm_r 55 0 0 grip -140 0 0 body -30 0 0 head -10 0 0 arm_l 50 -10 0 offset 0 -0.1 -0.06 squash 1.12 0.88 1.12
+  key 0.55 arm_r 50 0 3 grip -132 0 0 body -26 0 0 head -9 0 0 arm_l 44 -10 0 offset 0 -0.08 -0.05 squash 1 1 1
+  key 0.80 arm_r 48 0 6 grip -125 0 0 body -15 0 0 head -5 0 0 arm_l 30 -10 0 offset 0 -0.04 -0.02
   key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
-# --- spears: fast, long thrusts that run through two in a line; RMB lunges -------------
+attack chop2
+  chain HH
+  timing 280 110 440
+  combo 120 420
+  charge 800 2.0 1.6
+  arc 40 2.1
+  damage 1.6
+  knockback 10
+  lunge 0.5
+  move 0.1
+  stamina 16
+  armored
+  shake 0.3
+  key 0.00 arm_r 50 0 3 grip -132 0 0 body -20 0 0
+  key 0.24 arm_r 160 45 0 grip -160 0 20 body 14 35 0 head 6 -20 0 arm_l 140 10 0 offset 0 0.02 0.03 squash 0.94 1.07 0.94
+  key 0.337 arm_r 168 48 0 grip -168 0 22 body 18 40 0 head 8 -22 0 arm_l 150 10 0 offset 0 0.03 0.04
+  key 0.40 linear arm_r 55 -25 0 grip -140 0 -10 body -28 -20 0 head -10 10 0 arm_l 50 -20 0 offset 0 -0.1 -0.06 squash 1.12 0.88 1.12
+  key 0.53 arm_r 50 -28 3 grip -132 0 -8 body -24 -18 0 head -8 8 0 arm_l 44 -20 0 offset 0 -0.08 -0.05 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack executioner
+  chain HHH
+  finisher Executioner
+  timing 380 120 540
+  combo 110 400
+  charge 900 2.2 1.8
+  slam 2.4 1.3
+  damage 3.0
+  knockback 14
+  launch 2.5
+  lunge 1.2
+  move 0
+  stamina 22
+  armored
+  hitstop 160
+  shake 0.8
+  key 0.00 arm_r 50 -28 3 grip -132 0 -8 body -24 -18 0
+  key 0.12 arm_r 60 0 15 grip -100 0 0 body -18 0 0 arm_l 50 0 -15 leg_l 30 0 0 leg_r 30 0 0 offset 0 -0.15 0 squash 1.12 0.86 1.12
+  key 0.28 arm_r 195 0 0 grip -175 0 0 body 26 0 0 head 14 0 0 arm_l 190 0 0 leg_l 75 0 0 leg_r 35 0 0 offset 0 0.55 -0.15 squash 0.9 1.12 0.9
+  key 0.365 arm_r 200 0 0 grip -178 0 0 body 30 0 0 head 15 0 0 arm_l 195 0 0 leg_l 78 0 0 leg_r 40 0 0 offset 0 0.45 -0.25 squash 0.92 1.1 0.92
+  key 0.42 linear arm_r 45 0 0 grip -140 0 0 body -42 0 0 head -16 0 0 arm_l 40 0 0 leg_l 55 0 0 leg_r -35 0 0 offset 0 -0.18 -0.15 squash 1.2 0.82 1.2
+  key 0.52 arm_r 42 0 0 grip -138 0 0 body -38 0 0 head -14 0 0 arm_l 38 0 0 offset 0 -0.17 -0.13 squash 1.06 0.95 1.06
+  key 0.80 arm_r 42 0 6 grip -120 0 0 body -18 0 0 head -6 0 0 arm_l 28 0 -10 leg_l 20 0 0 leg_r -10 0 0 offset 0 -0.05 -0.04 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack hook_chop
+  chain LH
+  timing 260 110 400
+  combo 110 420
+  charge 600 1.8 1.5
+  arc 40 2.0
+  damage 1.5
+  knockback 9
+  lunge 0.45
+  move 0.1
+  stamina 15
+  armored
+  shake 0.2
+  key 0.00 arm_r 85 70 0 grip -150 0 0 body 0 40 0
+  key 0.24 arm_r 150 -50 30 grip -165 0 -20 body 12 -40 0 head 6 22 0 arm_l 60 -30 0 offset 0 0.02 0.03 squash 0.95 1.06 0.95
+  key 0.338 arm_r 158 -55 32 grip -170 0 -22 body 15 -45 0 head 8 24 0 arm_l 64 -30 0 offset 0 0.03 0.04
+  key 0.40 linear arm_r 60 40 0 grip -145 0 15 body -25 30 0 head -8 -14 0 arm_l 20 0 -40 offset 0 -0.09 -0.06 squash 1.1 0.9 1.1
+  key 0.53 arm_r 55 42 3 grip -135 0 12 body -20 26 0 head -6 -12 0 offset 0 -0.07 -0.05 squash 1 1 1
+  key 1.00 arm_r 30 5 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack haft_bash
+  chain HL
+  timing 120 90 260
+  combo 100 400
+  thrust 1.5 0.7 2
+  damage 0.8
+  knockback 11
+  stagger 0.9
+  lunge 0.6
+  move 0.2
+  stamina 10
+  key 0.00 arm_r 50 0 3 grip -132 0 0 body -20 0 0
+  key 0.18 arm_r 55 30 20 grip -100 0 80 arm_l 55 -30 -20 body 8 -15 0 head 0 10 0 offset 0 -0.03 0.06 squash 1.05 0.95 1.05
+  key 0.255 arm_r 52 32 22 grip -100 0 82 arm_l 52 -32 -22 body 10 -18 0 offset 0 -0.03 0.07
+  key 0.35 linear arm_r 92 18 0 grip -95 0 85 arm_l 92 -18 0 body -18 5 0 head -6 0 0 leg_l 35 0 0 leg_r -25 0 0 offset 0 -0.06 -0.1 squash 0.94 1.06 0.94
+  key 0.46 arm_r 88 18 0 grip -95 0 85 arm_l 88 -18 0 body -14 4 0 offset 0 -0.05 -0.08 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack guard
+  input guard
+  timing 90 0 180
+  hold
+  guard 0.65 160
+  move 0.4
+  key 0.00 arm_r 30 0 10 grip -70 0 0
+  key 0.33 arm_r 70 38 0 grip -85 0 80 arm_l 70 -38 0 body 0 10 0 head 6 0 0 offset 0 -0.05 0 squash 1.04 0.96 1.04
+  key 1.00 arm_r 30 0 10 grip -70 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 offset 0 0 0 squash 1 1 1
+
+# --- spears: long thrusts through two in a line, a lunging heavy, and sweeps ---------------
+# L jab, LL second jab, LLL Lance Drive (a long drive through four)
+# H lunge (a dash), HH second lunge, HHH Comet Leap (a leap and a plunge that pops them up)
+# LH shaft sweep, LHH Whirling Sweep (the spear spun all around), HL quick jab
 moveset spear
   grip -40 0 0
   stance arm_r 12 0 8
   trail StoneLight
 
 attack jab
-  input primary
+  chain L
   timing 100 80 200
-  next jab2
   combo 80 360
   thrust 2.8 0.35 2
   damage 0.9
@@ -204,68 +516,191 @@ attack jab
   move 0.3
   stamina 7
   key 0.00 arm_r 30 0 12 grip -120 0 0
-  key 0.26 arm_r 8 -15 30 grip -98 0 0 body 0 -35 0 head 0 25 0 arm_l 35 25 0
-  key 0.45 arm_r 92 5 0 grip -182 0 0 body 5 22 0 head 0 -15 0 arm_l 20 10 -20 offset 0 -0.02 -0.08
-  key 0.75 arm_r 75 5 5 grip -165 0 0 body 0 12 0 head 0 -8 0 offset 0 0 -0.03
+  key 0.20 arm_r 8 -15 30 grip -98 0 0 body 0 -35 0 head 0 25 0 arm_l 35 25 0 offset 0 -0.02 0.04 squash 1.04 0.96 1.04
+  key 0.263 arm_r 6 -16 32 grip -97 0 0 body 0 -37 0 head 0 26 0 arm_l 36 25 0
+  key 0.36 linear arm_r 92 5 0 grip -182 0 0 body 5 22 0 head 0 -15 0 arm_l 20 10 -20 offset 0 -0.03 -0.09 squash 0.95 1.05 0.95
+  key 0.52 arm_r 78 5 5 grip -168 0 0 body 0 12 0 head 0 -8 0 offset 0 -0.01 -0.04 squash 1 1 1
   key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
 attack jab2
-  input primary
+  chain LL
   timing 90 80 220
-  next jab3
   combo 80 360
   thrust 2.8 0.35 2
   knockback 4
   lunge 0.3
   move 0.3
   stamina 7
-  key 0.00 arm_r 60 0 8 grip -150 0 0
-  key 0.24 arm_r 20 -10 25 grip -105 0 0 body 0 -30 0 head 0 22 0 offset 0 -0.06 0
-  key 0.44 arm_r 100 8 0 grip -188 0 0 body 8 25 0 head 0 -15 0 offset 0 -0.06 -0.08
-  key 0.75 arm_r 75 5 5 grip -165 0 0 body 0 12 0 offset 0 -0.02 -0.03
+  key 0.00 arm_r 70 5 5 grip -160 0 0
+  key 0.18 arm_r 20 -10 25 grip -105 0 0 body 0 -30 0 head 0 22 0 offset 0 -0.06 0.03 squash 1.05 0.94 1.05
+  key 0.231 arm_r 18 -10 26 grip -104 0 0 body 0 -32 0 head 0 23 0 offset 0 -0.06 0.03
+  key 0.33 linear arm_r 100 8 0 grip -188 0 0 body 8 25 0 head 0 -15 0 offset 0 -0.07 -0.09 squash 0.95 1.05 0.95
+  key 0.50 arm_r 75 5 5 grip -165 0 0 body 0 12 0 offset 0 -0.02 -0.03 squash 1 1 1
   key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 offset 0 0 0
 
-attack jab3
-  input primary
-  timing 140 100 300
-  thrust 3.0 0.4 2
-  damage 1.4
-  knockback 7
-  lunge 0.6
-  move 0.2
-  stamina 10
-  key 0.00 arm_r 60 0 8 grip -150 0 0
-  key 0.26 arm_r 0 -20 35 grip -92 0 0 body -5 -45 0 head 0 30 0 arm_l 40 35 0 offset 0 -0.04 0.04
-  key 0.44 arm_r 95 5 0 grip -184 0 0 body 15 30 0 head 0 -20 0 arm_l -20 0 -40 offset 0 -0.06 -0.12
-  key 0.75 arm_r 80 5 5 grip -170 0 0 body 8 18 0 head 0 -10 0 offset 0 -0.03 -0.05
-  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+attack lance_drive
+  chain LLL
+  finisher Lance Drive
+  timing 170 120 360
+  combo 90 400
+  thrust 3.8 0.5 4
+  damage 2.1
+  knockback 10
+  stagger 0.8
+  lunge 1.5
+  move 0.1
+  stamina 14
+  hitstop 120
+  shake 0.3
+  key 0.00 arm_r 75 5 5 grip -165 0 0
+  key 0.20 arm_r 0 -20 35 grip -92 0 0 body -5 -50 0 head 0 32 0 arm_l 40 35 0 leg_l 15 0 0 leg_r -20 0 0 offset 0 -0.08 0.06 squash 1.08 0.9 1.08
+  key 0.262 arm_r -2 -22 36 grip -90 0 0 body -6 -52 0 head 0 33 0 arm_l 42 35 0 offset 0 -0.09 0.07
+  key 0.34 linear arm_r 95 5 0 grip -184 0 0 body 15 30 0 head 0 -20 0 arm_l -25 0 -45 leg_l 50 0 0 leg_r -45 0 0 offset 0 -0.12 -0.14 squash 0.92 1.1 0.92
+  key 0.46 arm_r 93 5 0 grip -183 0 0 body 12 27 0 head 0 -18 0 leg_l 45 0 0 leg_r -40 0 0 offset 0 -0.11 -0.12 squash 1 1 1
+  key 0.72 arm_r 70 5 5 grip -160 0 0 body 5 12 0 leg_l 15 0 0 leg_r -12 0 0 offset 0 -0.04 -0.04
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
 
 attack lunge
-  input secondary
+  chain H
   timing 170 150 380
+  combo 110 420
   thrust 3.0 0.45 3
   damage 1.5
   knockback 7
-  lunge 3.6
+  lunge 3.0
+  move 0
+  stamina 16
+  armored
+  hitstop 90
+  key 0.00 arm_r 30 0 12 grip -70 0 0
+  key 0.20 arm_r 0 -20 35 grip -92 0 0 body -12 -40 0 head 5 28 0 arm_l 30 30 0 leg_l 25 0 0 leg_r -25 0 0 offset 0 -0.12 0.05 squash 1.08 0.9 1.08
+  key 0.243 arm_r -2 -20 36 grip -92 0 0 body -13 -42 0 head 5 29 0 offset 0 -0.13 0.06
+  key 0.32 linear arm_r 95 5 0 grip -184 0 0 body 18 25 0 head 0 -18 0 arm_l -30 0 -45 leg_l 45 0 0 leg_r -45 0 0 offset 0 -0.1 -0.1 squash 0.92 1.1 0.92
+  key 0.46 arm_r 95 5 0 grip -184 0 0 body 15 25 0 head 0 -18 0 arm_l -30 0 -45 leg_l 40 0 0 leg_r -40 0 0 offset 0 -0.08 -0.1 squash 1 1 1
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack second_lunge
+  chain HH
+  timing 160 140 380
+  combo 110 420
+  thrust 3.0 0.45 3
+  damage 1.6
+  knockback 8
+  lunge 2.6
+  move 0
+  stamina 15
+  armored
+  hitstop 90
+  key 0.00 arm_r 95 5 0 grip -184 0 0 body 15 25 0
+  key 0.20 arm_r 20 40 30 grip -100 0 0 body -10 40 0 head 0 -26 0 arm_l 50 -10 0 leg_l -20 0 0 leg_r 25 0 0 offset 0 -0.12 0.05 squash 1.08 0.9 1.08
+  key 0.235 arm_r 18 42 31 grip -98 0 0 body -11 42 0 head 0 -27 0 offset 0 -0.13 0.06
+  key 0.31 linear arm_r 96 -5 0 grip -186 0 0 body 16 -25 0 head 0 18 0 arm_l -30 0 -45 leg_l -40 0 0 leg_r 45 0 0 offset 0 -0.1 -0.1 squash 0.92 1.1 0.92
+  key 0.45 arm_r 95 -5 0 grip -185 0 0 body 14 -24 0 head 0 16 0 leg_l -36 0 0 leg_r 40 0 0 offset 0 -0.08 -0.1 squash 1 1 1
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack comet_leap
+  chain HHH
+  finisher Comet Leap
+  timing 320 130 480
+  combo 110 400
+  slam 2.0 1.6
+  damage 2.6
+  knockback 9
+  launch 4.5
+  lunge 3.0
   move 0
   stamina 20
   armored
-  key 0.00 arm_r 30 0 12 grip -70 0 0
-  key 0.24 arm_r 0 -20 35 grip -92 0 0 body -12 -40 0 head 5 28 0 arm_l 30 30 0 leg_l 25 0 0 leg_r -25 0 0 offset 0 -0.1 0.05
-  key 0.36 arm_r 95 5 0 grip -184 0 0 body 18 25 0 head 0 -18 0 arm_l -30 0 -45 leg_l 45 0 0 leg_r -45 0 0 offset 0 -0.1 -0.1
-  key 0.46 arm_r 95 5 0 grip -184 0 0 body 15 25 0 head 0 -18 0 arm_l -30 0 -45 leg_l 40 0 0 leg_r -40 0 0 offset 0 -0.08 -0.1
+  hitstop 140
+  shake 0.65
+  key 0.00 arm_r 95 -5 0 grip -185 0 0 body 14 -24 0
+  key 0.12 arm_r 40 0 20 grip -120 0 0 body -18 0 0 arm_l 30 0 -30 leg_l 30 0 0 leg_r 30 0 0 offset 0 -0.15 0 squash 1.12 0.86 1.12
+  key 0.27 arm_r 175 0 12 grip -200 0 0 body 20 0 0 head 14 0 0 arm_l 150 0 -20 leg_l 70 0 0 leg_r 20 0 0 offset 0 0.6 -0.2 squash 0.9 1.12 0.9
+  key 0.344 arm_r 180 0 10 grip -205 0 0 body 22 0 0 head 14 0 0 arm_l 155 0 -20 leg_l 74 0 0 leg_r 25 0 0 offset 0 0.5 -0.3
+  key 0.42 linear arm_r 60 0 0 grip -195 0 0 body -40 0 0 head -14 0 0 arm_l 50 0 -10 leg_l 55 0 0 leg_r -35 0 0 offset 0 -0.18 -0.2 squash 1.18 0.84 1.18
+  key 0.52 arm_r 58 0 0 grip -193 0 0 body -36 0 0 head -12 0 0 arm_l 48 0 -10 offset 0 -0.17 -0.18 squash 1.05 0.96 1.05
+  key 0.80 arm_r 45 0 6 grip -150 0 0 body -15 0 0 head -5 0 0 leg_l 20 0 0 leg_r -10 0 0 offset 0 -0.05 -0.04 squash 1 1 1
   key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
 
-# --- daggers: a very quick four-hit flurry; RMB hops back out of harm's way ------------
+attack sweep
+  chain LH
+  timing 160 110 320
+  combo 100 400
+  arc 120 2.4
+  damage 1.15
+  knockback 9
+  lunge 0.3
+  move 0.15
+  stamina 11
+  hitstop 80
+  key 0.00 arm_r 70 5 5 grip -160 0 0
+  key 0.20 arm_r 80 -100 10 grip -175 0 40 body 0 -55 0 head 0 30 0 arm_l 40 -40 -20 leg_l -10 0 0 leg_r 15 0 0 offset 0 -0.1 0.03 squash 1.07 0.92 1.07
+  key 0.271 arm_r 80 -105 12 grip -176 0 42 body 0 -58 0 head 0 32 0 offset 0 -0.11 0.03
+  key 0.38 linear arm_r 78 90 5 grip -176 0 42 body 0 50 0 head 0 -28 0 arm_l 10 0 -55 leg_l 20 0 0 leg_r -15 0 0 offset 0 -0.11 -0.05 squash 0.95 1.05 0.95
+  key 0.52 arm_r 65 70 8 grip -160 0 30 body 0 35 0 head 0 -16 0 offset 0 -0.06 -0.03 squash 1 1 1
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack whirling_sweep
+  chain LHH
+  finisher Whirling Sweep
+  timing 180 300 420
+  combo 110 400
+  arc 180 2.8
+  damage 1.9
+  knockback 13
+  lunge 0.4
+  move 0.1
+  stamina 18
+  armored
+  hitstop 110
+  shake 0.45
+  key 0.00 arm_r 65 70 8 grip -160 0 30 body 0 35 0
+  key 0.20 root 0 40 0 arm_r 80 -95 10 grip -176 0 45 body 0 30 0 head 0 -20 0 arm_l 20 0 -60 leg_l 15 0 -10 leg_r -15 0 10 offset 0 -0.14 0 squash 1.1 0.88 1.1
+  key 0.37 linear root 0 -160 0 arm_r 85 -92 6 grip -178 0 48 body 0 0 0 head 0 0 0 arm_l 0 0 -80 offset 0 -0.1 0 squash 0.95 1.05 0.95
+  key 0.533 linear root 0 -350 0 arm_r 85 -92 6 grip -178 0 48 arm_l 0 0 -80 offset 0 -0.1 0
+  key 0.67 root 0 -360 0 arm_r 60 -40 10 grip -150 0 20 arm_l 0 0 -35 leg_l 0 0 0 leg_r 0 0 0 offset 0 -0.03 0 squash 1 1 1
+  key 1.00 root 0 -360 0 arm_r 25 0 10 grip -60 0 0 body 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack quick_jab
+  chain HL
+  timing 90 80 210
+  combo 80 360
+  thrust 2.8 0.35 2
+  damage 1.0
+  knockback 4
+  lunge 0.35
+  move 0.3
+  stamina 7
+  key 0.00 arm_r 95 5 0 grip -184 0 0 body 15 25 0
+  key 0.18 arm_r 25 10 22 grip -108 0 0 body 0 -20 0 head 0 15 0 arm_l 35 25 0 offset 0 -0.04 0.04 squash 1.05 0.95 1.05
+  key 0.238 arm_r 22 10 24 grip -106 0 0 body 0 -22 0 offset 0 -0.04 0.04
+  key 0.34 linear arm_r 96 0 0 grip -186 0 0 body 6 18 0 head 0 -12 0 arm_l 20 10 -20 offset 0 -0.04 -0.09 squash 0.95 1.05 0.95
+  key 0.50 arm_r 76 4 5 grip -166 0 0 body 0 10 0 offset 0 -0.01 -0.03 squash 1 1 1
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack guard
+  input guard
+  timing 90 0 170
+  hold
+  guard 0.7 180
+  move 0.4
+  key 0.00 arm_r 25 0 10 grip -60 0 0
+  key 0.33 arm_r 62 40 0 grip -90 0 85 arm_l 62 -32 0 body 0 12 0 head 4 0 0 offset 0 -0.04 0 squash 1.03 0.97 1.03
+  key 1.00 arm_r 25 0 10 grip -60 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 offset 0 0 0 squash 1 1 1
+
+# --- daggers: very quick light chains, slippery heavies ------------------------------------
+# L cut, LL cut back, LLL Blade Flurry (a leaping spin all around)
+# H backstep slash (hops back out of harm's way, i-frames), HH another, HL dash-in stab,
+# HLL Viper Strike (a long dash through two, they reel); LH backstep backhand,
+# LLH Shadow Step (a backflip slash that pops them up, i-frames)
 moveset dagger
   grip -100 0 0
   stance arm_r 15 0 8 arm_l 10 0 -5
   trail Cream
 
 attack cut
-  input primary
+  chain L
   timing 60 60 130
-  next cut2
   combo 60 300
   arc 60 1.25
   damage 0.8
@@ -274,14 +709,15 @@ attack cut
   move 0.45
   stamina 4
   key 0.00 arm_r 50 -20 15 grip -110 0 0
-  key 0.24 arm_r 75 -80 0 grip -150 0 0 body 0 -25 0 head 0 15 0
-  key 0.48 arm_r 75 55 0 grip -150 0 0 body 0 25 0 head 0 -15 0
-  key 1.00 arm_r 30 10 10 grip -105 0 0 body 0 0 0 head 0 0 0
+  key 0.18 arm_r 75 -80 0 grip -150 0 0 body 0 -25 0 head 0 15 0 offset 0 -0.02 0.01 squash 1.03 0.97 1.03
+  key 0.24 arm_r 76 -84 0 grip -152 0 0 body 0 -27 0 head 0 16 0
+  key 0.40 linear arm_r 75 58 0 grip -152 0 0 body 0 25 0 head 0 -15 0 offset 0 -0.02 -0.03 squash 0.97 1.03 0.97
+  key 0.55 arm_r 60 45 4 grip -140 0 0 body 0 18 0 squash 1 1 1
+  key 1.00 arm_r 30 10 10 grip -105 0 0 body 0 0 0 head 0 0 0 offset 0 0 0
 
 attack cut2
-  input primary
+  chain LL
   timing 55 60 130
-  next stab
   combo 60 300
   arc 60 1.25
   damage 0.8
@@ -290,96 +726,361 @@ attack cut2
   move 0.45
   stamina 4
   key 0.00 arm_r 75 55 0 grip -150 0 0 body 0 20 0
-  key 0.22 arm_r 80 70 0 grip -155 0 0 body 0 30 0 head 0 -18 0
-  key 0.48 arm_r 75 -75 0 grip -155 0 0 body 0 -25 0 head 0 15 0
-  key 1.00 arm_r 30 -10 10 grip -105 0 0 body 0 0 0 head 0 0 0
+  key 0.16 arm_r 80 72 0 grip -155 0 0 body 0 30 0 head 0 -18 0 arm_l -10 0 -25 offset 0 -0.02 0.01 squash 1.03 0.97 1.03
+  key 0.224 arm_r 81 74 0 grip -156 0 0 body 0 32 0
+  key 0.38 linear arm_r 75 -78 0 grip -156 0 0 body 0 -26 0 head 0 15 0 arm_l 20 0 -20 offset 0 -0.02 -0.03 squash 0.97 1.03 0.97
+  key 0.55 arm_r 58 -55 4 grip -140 0 0 body 0 -18 0 squash 1 1 1
+  key 1.00 arm_r 30 -10 10 grip -105 0 0 body 0 0 0 head 0 0 0 arm_l 10 0 -5 offset 0 0 0
 
-attack stab
-  input primary
-  timing 60 60 150
-  next flurry
-  combo 60 300
-  thrust 1.4 0.4 1
-  damage 0.9
-  knockback 2.5
-  lunge 0.3
-  move 0.45
-  stamina 4
-  key 0.00 arm_r 40 -10 15 grip -110 0 0
-  key 0.22 arm_r 20 -15 30 grip -95 0 0 body 0 -25 0
-  key 0.45 arm_r 92 5 0 grip -180 0 0 body 8 20 0 offset 0 0 -0.05
-  key 1.00 arm_r 30 0 10 grip -105 0 0 body 0 0 0 offset 0 0 0
-
-attack flurry
-  input primary
-  timing 90 140 220
-  arc 80 1.4
-  damage 1.5
-  knockback 6
-  lunge 0.5
+attack blade_flurry
+  chain LLL
+  finisher Blade Flurry
+  timing 90 160 240
+  combo 60 320
+  arc 180 1.6
+  damage 1.9
+  knockback 7
+  lunge 0.6
   move 0.3
-  stamina 7
-  hitstop 80
+  stamina 9
+  hitstop 90
+  shake 0.25
   key 0.00 arm_r 60 -40 10 grip -140 0 0
-  key 0.20 linear root 0 30 0 arm_r 90 -90 0 grip -165 0 0 offset 0 0.05 0
-  key 0.51 linear root 0 -330 0 arm_r 90 -90 0 grip -165 0 0 offset 0 0.12 0
-  key 0.70 root 0 -360 0 arm_r 70 -40 10 grip -140 0 0 offset 0 0 0
-  key 1.00 root 0 -360 0 arm_r 30 0 10 grip -105 0 0
+  key 0.15 root 0 30 0 arm_r 85 -80 0 grip -160 0 0 arm_l 20 0 -40 leg_l 25 0 0 leg_r 25 0 0 offset 0 -0.1 0 squash 1.1 0.88 1.1
+  key 0.184 root 0 32 0 arm_r 88 -88 0 grip -163 0 0 offset 0 -0.1 0
+  key 0.35 linear root 0 -150 0 arm_r 90 -90 0 grip -165 0 0 arm_l 0 0 -70 leg_l 50 0 -10 leg_r 30 0 10 offset 0 0.22 0 squash 0.94 1.08 0.94
+  key 0.51 linear root 0 -335 0 arm_r 90 -90 0 grip -165 0 0 arm_l 0 0 -70 offset 0 0.12 0
+  key 0.62 root 0 -360 0 arm_r 70 -40 10 grip -140 0 0 arm_l 10 0 -30 leg_l 25 0 0 leg_r -15 0 0 offset 0 -0.08 0 squash 1.08 0.92 1.08
+  key 0.80 root 0 -360 0 offset 0 -0.02 0 squash 1 1 1 leg_l 5 0 0 leg_r 0 0 0
+  key 1.00 root 0 -360 0 arm_r 30 0 10 grip -105 0 0 arm_l 10 0 -5 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
 
-attack backstep
-  input secondary
-  timing 30 230 140
-  lunge -3.2
-  iframes 20 230
+attack shadow_step
+  chain LLH
+  finisher Shadow Step
+  timing 80 280 200
+  combo 60 320
+  arc 120 1.5
+  damage 1.8
+  knockback 5
+  launch 3
+  lunge -3.0
+  iframes 30 300
   move 0
-  stamina 14
-  key 0.00 body 0 0 0
-  key 0.25 body 22 0 0 head -10 0 0 arm_r 40 0 40 arm_l 40 0 -40 leg_l 35 0 0 leg_r -10 0 0 offset 0 0.14 0
-  key 0.55 body 12 0 0 head -5 0 0 arm_r 30 0 30 arm_l 30 0 -30 leg_l 15 0 0 leg_r 10 0 0 offset 0 0.05 0
-  key 0.70 body -8 0 0 leg_l 20 0 0 leg_r -15 0 0 offset 0 -0.06 0
-  key 1.00 body 0 0 0 head 0 0 0 arm_r 15 0 8 arm_l 10 0 -5 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+  stamina 12
+  hitstop 90
+  shake 0.2
+  key 0.00 arm_r 58 -55 4 grip -140 0 0 body 0 -18 0
+  key 0.12 arm_r 40 -30 30 grip -120 0 0 body -15 0 0 arm_l 30 0 -30 leg_l 30 0 0 leg_r 30 0 0 offset 0 -0.12 0 squash 1.1 0.88 1.1
+  key 0.143 arm_r 38 -32 32 grip -118 0 0 body -16 0 0 offset 0 -0.12 0
+  key 0.26 linear root 90 0 0 arm_r 150 20 20 grip -170 0 0 arm_l 120 0 -30 body 10 0 0 head 10 0 0 leg_l 70 0 0 leg_r 80 0 0 offset 0 0.45 0.1 squash 0.95 1.06 0.95
+  key 0.40 linear root 200 0 0 arm_r 110 0 30 grip -160 0 0 arm_l 100 0 -30 leg_l 85 0 0 leg_r 90 0 0 offset 0 0.6 0.25
+  key 0.56 linear root 330 0 0 arm_r 70 0 30 grip -140 0 0 arm_l 70 0 -30 leg_l 60 0 0 leg_r 50 0 0 offset 0 0.25 0.2
+  key 0.643 linear root 360 0 0 arm_r 40 0 30 arm_l 40 0 -30 leg_l 30 0 0 leg_r 20 0 0 body -10 0 0 offset 0 -0.1 0 squash 1.12 0.88 1.12
+  key 0.80 root 360 0 0 leg_l 10 0 0 leg_r 0 0 0 body -4 0 0 offset 0 -0.03 0 squash 1 1 1
+  key 1.00 root 360 0 0 arm_r 15 0 8 grip -105 0 0 arm_l 10 0 -5 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
 
-# --- hammers: a slow, crushing smash with a shockwave; RMB charges a whirlwind ----------
+attack backstep_slash
+  chain H
+  timing 70 210 170
+  combo 80 340
+  arc 70 1.3
+  knockback 4
+  lunge -2.6
+  iframes 40 250
+  move 0
+  stamina 12
+  key 0.00 arm_r 30 10 10 grip -105 0 0
+  key 0.12 arm_r 60 -60 10 grip -140 0 0 body -10 -20 0 leg_l 15 0 0 leg_r 15 0 0 offset 0 -0.08 0 squash 1.07 0.92 1.07
+  key 0.156 arm_r 62 -65 10 grip -142 0 0 offset 0 -0.08 0
+  key 0.26 linear arm_r 80 60 0 grip -150 0 0 body 22 25 0 head -10 -10 0 arm_l 40 0 -40 leg_l 35 0 0 leg_r -10 0 0 offset 0 0.14 0.05 squash 0.96 1.05 0.96
+  key 0.50 arm_r 50 50 25 grip -140 0 0 body 12 15 0 head -5 0 0 arm_l 30 0 -30 leg_l 15 0 0 leg_r 10 0 0 offset 0 0.05 0 squash 1 1 1
+  key 0.66 body -8 0 0 leg_l 20 0 0 leg_r -15 0 0 offset 0 -0.06 0 squash 1.05 0.95 1.05
+  key 1.00 arm_r 15 0 8 grip -105 0 0 arm_l 10 0 -5 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0 squash 1 1 1
+
+attack backstep_backhand
+  chain LH
+  timing 70 210 170
+  combo 80 340
+  arc 70 1.3
+  damage 1.1
+  knockback 4
+  lunge -2.6
+  iframes 40 250
+  move 0
+  stamina 12
+  key 0.00 arm_r 58 -55 4 grip -140 0 0 body 0 -18 0
+  key 0.12 arm_r 80 70 0 grip -150 0 0 body -10 25 0 leg_l 15 0 0 leg_r 15 0 0 offset 0 -0.08 0 squash 1.07 0.92 1.07
+  key 0.156 arm_r 82 74 0 grip -152 0 0 offset 0 -0.08 0
+  key 0.26 linear arm_r 78 -75 0 grip -152 0 0 body 22 -25 0 head -10 10 0 arm_l 40 0 -40 leg_l -10 0 0 leg_r 35 0 0 offset 0 0.14 0.05 squash 0.96 1.05 0.96
+  key 0.50 arm_r 50 -50 25 grip -140 0 0 body 12 -15 0 head -5 0 0 arm_l 30 0 -30 leg_l 10 0 0 leg_r 15 0 0 offset 0 0.05 0 squash 1 1 1
+  key 0.66 body -8 0 0 leg_l -15 0 0 leg_r 20 0 0 offset 0 -0.06 0 squash 1.05 0.95 1.05
+  key 1.00 arm_r 15 0 8 grip -105 0 0 arm_l 10 0 -5 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0 squash 1 1 1
+
+attack backstep2
+  chain HH
+  timing 90 210 170
+  combo 80 340
+  arc 80 1.3
+  damage 1.1
+  knockback 4
+  lunge -2.6
+  iframes 40 260
+  move 0
+  stamina 12
+  key 0.00 arm_r 50 50 25 grip -140 0 0 body 12 15 0
+  key 0.14 arm_r 30 -40 40 grip -120 0 0 body -12 -25 0 arm_l 40 0 -30 leg_l 15 0 0 leg_r 15 0 0 offset 0 -0.09 0 squash 1.08 0.91 1.08
+  key 0.191 arm_r 28 -42 42 grip -118 0 0 offset 0 -0.09 0
+  key 0.30 linear arm_r 160 10 10 grip -170 0 0 body 25 10 0 head -12 0 0 arm_l 50 0 -50 leg_l 40 0 0 leg_r -15 0 0 offset 0 0.16 0.05 squash 0.95 1.06 0.95
+  key 0.52 arm_r 70 20 25 grip -140 0 0 body 12 5 0 head -5 0 0 leg_l 15 0 0 leg_r 10 0 0 offset 0 0.05 0 squash 1 1 1
+  key 0.68 body -8 0 0 leg_l 20 0 0 leg_r -15 0 0 offset 0 -0.06 0 squash 1.05 0.95 1.05
+  key 1.00 arm_r 15 0 8 grip -105 0 0 arm_l 10 0 -5 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0 squash 1 1 1
+
+attack dash_stab
+  chain HL
+  timing 80 90 200
+  combo 60 320
+  thrust 1.6 0.4 1
+  damage 1.4
+  knockback 3
+  lunge 2.0
+  move 0
+  stamina 7
+  key 0.00 arm_r 50 50 25 grip -140 0 0 body 12 15 0
+  key 0.16 arm_r 20 -15 30 grip -95 0 0 body -15 -25 0 head 5 15 0 arm_l 40 20 0 leg_l 20 0 0 leg_r -20 0 0 offset 0 -0.12 0.03 squash 1.08 0.9 1.08
+  key 0.216 arm_r 18 -16 32 grip -94 0 0 offset 0 -0.12 0.03
+  key 0.33 linear arm_r 95 5 0 grip -182 0 0 body -20 20 0 head 0 -12 0 arm_l -30 0 -40 leg_l 45 0 0 leg_r -40 0 0 offset 0 -0.14 -0.08 squash 0.92 1.08 0.92
+  key 0.46 arm_r 92 5 0 grip -180 0 0 body -16 18 0 leg_l 40 0 0 leg_r -35 0 0 offset 0 -0.12 -0.06 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -105 0 0 body 0 0 0 head 0 0 0 arm_l 10 0 -5 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack viper_strike
+  chain HLL
+  finisher Viper Strike
+  timing 90 110 260
+  combo 60 320
+  thrust 2.0 0.5 2
+  damage 2.4
+  knockback 6
+  stagger 1.2
+  lunge 3.0
+  move 0
+  stamina 10
+  hitstop 110
+  shake 0.3
+  key 0.00 arm_r 92 5 0 grip -180 0 0 body -16 18 0
+  key 0.15 arm_r 30 -30 40 grip -100 0 0 body -28 -35 0 head 10 22 0 arm_l 50 30 0 leg_l 35 0 0 leg_r -30 0 0 offset 0 -0.18 0.04 squash 1.12 0.86 1.12
+  key 0.196 arm_r 28 -32 42 grip -98 0 0 body -30 -36 0 offset 0 -0.18 0.04
+  key 0.30 linear arm_r 100 5 0 grip -186 0 0 body -32 25 0 head 12 -12 0 arm_l -40 0 -55 leg_l 60 0 0 leg_r -55 0 0 offset 0 -0.2 -0.12 squash 0.9 1.1 0.9
+  key 0.435 arm_r 96 5 0 grip -184 0 0 body -28 22 0 head 10 -10 0 leg_l 55 0 0 leg_r -50 0 0 offset 0 -0.19 -0.1 squash 1 1 1
+  key 0.70 arm_r 60 5 10 grip -150 0 0 body -10 8 0 head 0 0 0 leg_l 20 0 0 leg_r -15 0 0 offset 0 -0.06 -0.03
+  key 1.00 arm_r 30 0 10 grip -105 0 0 body 0 0 0 arm_l 10 0 -5 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack guard
+  input guard
+  timing 60 0 140
+  hold
+  guard 0.5 260
+  move 0.5
+  key 0.00 arm_r 15 0 8 grip -105 0 0
+  key 0.33 arm_r 82 48 0 grip -100 0 65 arm_l 55 -30 0 body 0 15 0 offset 0 -0.05 0 squash 1.03 0.97 1.03
+  key 1.00 arm_r 15 0 8 grip -105 0 0 arm_l 10 0 -5 body 0 0 0 offset 0 0 0 squash 1 1 1
+
+# --- hammers: slow, crushing chains that favor the heavy side ------------------------------
+# L swing, LL backswing, LLL Whirlwind (two turns, all around)
+# H overhead smash with a shockwave (hold to charge), HH another from the other side,
+# HHH Earthshaker (a leap into the biggest smash, it pops them up), HHL Home Run (a huge
+# sideways swing that sends them flying); LH uppercut smash, HL low knockback sweep
 moveset hammer
   grip -140 0 0
   stance arm_r 18 0 10
   trail StoneLight
 
+attack swing
+  chain L
+  timing 200 110 330
+  combo 120 440
+  arc 80 1.9
+  knockback 10
+  lunge 0.35
+  move 0.1
+  stamina 13
+  hitstop 90
+  key 0.00 arm_r 30 0 10 grip -140 0 0
+  key 0.22 arm_r 92 -115 6 grip -165 0 0 body 0 -48 0 head 0 28 0 arm_l 55 -60 0 leg_l -10 0 0 leg_r 10 0 0 offset 0 -0.06 0.03 squash 1.07 0.92 1.07
+  key 0.3125 arm_r 94 -122 4 grip -168 0 0 body 0 -52 0 head 0 30 0
+  key 0.43 linear arm_r 82 80 0 grip -168 0 0 body 0 48 0 head 0 -26 0 arm_l -25 0 -45 leg_l 15 0 0 leg_r -12 0 0 offset 0 -0.08 -0.05 squash 0.95 1.05 0.95
+  key 0.60 arm_r 60 62 10 grip -150 0 0 body 0 32 0 head 0 -12 0 offset 0 -0.04 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 10 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack backswing
+  chain LL
+  timing 190 110 360
+  combo 120 440
+  arc 80 1.9
+  damage 1.15
+  knockback 11
+  lunge 0.35
+  move 0.1
+  stamina 13
+  hitstop 95
+  key 0.00 arm_r 70 62 6 grip -155 0 0 body 0 32 0
+  key 0.21 arm_r 95 100 0 grip -168 0 0 body 0 55 0 head 0 -30 0 arm_l -20 0 -40 leg_l 10 0 0 leg_r -10 0 0 offset 0 -0.06 0.03 squash 1.07 0.92 1.07
+  key 0.288 arm_r 96 104 0 grip -170 0 0 body 0 58 0 head 0 -32 0
+  key 0.41 linear arm_r 82 -100 0 grip -170 0 0 body 0 -50 0 head 0 26 0 arm_l 35 0 -20 leg_l -12 0 0 leg_r 15 0 0 offset 0 -0.08 -0.05 squash 0.95 1.05 0.95
+  key 0.60 arm_r 58 -62 10 grip -150 0 0 body 0 -30 0 head 0 12 0 offset 0 -0.04 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 -5 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack whirlwind
+  chain LLL
+  finisher Whirlwind
+  timing 220 720 420
+  combo 120 400
+  arc 180 2.1
+  damage 1.9
+  knockback 12
+  move 0.4
+  stamina 22
+  armored
+  hitstop 100
+  shake 0.4
+  key 0.00 arm_r 58 -62 10 grip -150 0 0 body 0 -30 0
+  key 0.162 root 0 40 0 arm_r 10 0 80 grip -180 0 0 arm_l 0 0 -50 body 0 25 0 offset 0 -0.1 0 squash 1.1 0.88 1.1
+  key 0.42 linear root 0 -330 0 arm_r 5 0 88 grip -182 0 0 arm_l 0 0 -55 body 0 0 0 offset 0 -0.05 0 squash 0.96 1.04 0.96
+  key 0.69 linear root 0 -700 0 arm_r 5 0 88 grip -182 0 0 arm_l 0 0 -55 body 0 0 0 offset 0 -0.05 0
+  key 0.80 root 0 -720 0 arm_r 15 0 50 grip -160 0 0 arm_l 0 0 -30 offset 0 -0.06 0 squash 1.05 0.95 1.05
+  key 1.00 root 0 -720 0 arm_r 30 0 10 grip -140 0 0 arm_l 0 0 -10 offset 0 0 0 squash 1 1 1
+
 attack smash
-  input primary
-  timing 380 100 520
+  chain H
+  timing 340 100 480
+  combo 130 440
+  charge 800 1.8 1.5
   slam 2.0 1.3
   knockback 11
   lunge 0.4
   move 0.05
-  stamina 24
+  stamina 20
   armored
   hitstop 120
   shake 0.55
   key 0.00 arm_r 30 0 10 grip -140 0 0
-  key 0.28 arm_r 190 5 0 grip -160 0 0 body 22 0 0 head 12 0 0 arm_l 170 -10 0 offset 0 0.04 0.04
-  key 0.40 arm_r 55 0 0 grip -190 0 0 body -30 0 0 head -15 0 0 arm_l 45 -10 0 offset 0 -0.12 -0.05
-  key 0.75 arm_r 50 0 5 grip -188 0 0 body -25 0 0 head -10 0 0 arm_l 40 -10 0 offset 0 -0.1 -0.04
-  key 1.00 arm_r 30 0 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+  key 0.26 arm_r 185 5 0 grip -160 0 0 body 20 0 0 head 10 0 0 arm_l 165 -10 0 offset 0 0.04 0.04 squash 0.93 1.08 0.93
+  key 0.37 arm_r 192 5 0 grip -162 0 0 body 24 0 0 head 12 0 0 arm_l 172 -10 0 offset 0 0.05 0.05
+  key 0.42 linear arm_r 55 0 0 grip -190 0 0 body -32 0 0 head -15 0 0 arm_l 45 -10 0 leg_l 25 0 0 leg_r -15 0 0 offset 0 -0.13 -0.05 squash 1.15 0.86 1.15
+  key 0.55 arm_r 50 0 3 grip -188 0 0 body -28 0 0 head -12 0 0 arm_l 42 -10 0 offset 0 -0.11 -0.04 squash 1.02 0.98 1.02
+  key 0.78 arm_r 48 0 5 grip -170 0 0 body -15 0 0 head -6 0 0 arm_l 30 -10 0 leg_l 10 0 0 leg_r -5 0 0 offset 0 -0.05 -0.02 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
 
-attack whirlwind
-  input secondary
-  timing 260 900 400
-  charge 900 1.8 1.5
-  arc 180 2.1
-  damage 0.85
-  knockback 10
-  move 0.4
-  stamina 30
+attack smash2
+  chain HH
+  timing 330 100 500
+  combo 130 440
+  charge 800 1.8 1.5
+  slam 2.0 1.3
+  damage 1.6
+  knockback 12
+  lunge 0.4
+  move 0.05
+  stamina 20
   armored
-  key 0.00 arm_r 30 0 10 grip -140 0 0
-  key 0.17 root 0 40 0 arm_r 10 0 80 grip -180 0 0 arm_l 0 0 -50 body 0 25 0 offset 0 -0.04 0
-  key 0.45 linear root 0 -330 0 arm_r 5 0 88 grip -182 0 0 arm_l 0 0 -55 body 0 0 0 offset 0 -0.04 0
-  key 0.74 linear root 0 -700 0 arm_r 5 0 88 grip -182 0 0 arm_l 0 0 -55 body 0 0 0 offset 0 -0.04 0
-  key 0.85 root 0 -720 0 arm_r 15 0 50 grip -160 0 0 arm_l 0 0 -30 offset 0 0 0
-  key 1.00 root 0 -720 0 arm_r 30 0 10 grip -140 0 0 arm_l 0 0 -10
+  hitstop 125
+  shake 0.55
+  key 0.00 arm_r 50 0 3 grip -188 0 0 body -28 0 0
+  key 0.25 arm_r 175 40 0 grip -160 0 25 body 18 35 0 head 8 -20 0 arm_l 160 15 0 offset 0 0.04 0.04 squash 0.93 1.08 0.93
+  key 0.355 arm_r 182 42 0 grip -162 0 26 body 22 38 0 head 10 -22 0 arm_l 168 15 0 offset 0 0.05 0.05
+  key 0.41 linear arm_r 55 -15 0 grip -190 0 -10 body -32 -15 0 head -15 8 0 arm_l 45 -20 0 leg_l -15 0 0 leg_r 25 0 0 offset 0 -0.13 -0.05 squash 1.15 0.86 1.15
+  key 0.54 arm_r 50 -15 3 grip -188 0 -8 body -28 -12 0 head -12 6 0 arm_l 42 -20 0 offset 0 -0.11 -0.04 squash 1.02 0.98 1.02
+  key 0.78 arm_r 48 0 5 grip -170 0 0 body -15 0 0 head -6 0 0 arm_l 30 -10 0 leg_l 0 0 0 leg_r 8 0 0 offset 0 -0.05 -0.02 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
 
-# --- bows: hold to draw (longer draws fly faster and hit harder); RMB aims ---------------
+attack earthshaker
+  chain HHH
+  finisher Earthshaker
+  timing 420 130 620
+  combo 120 400
+  charge 900 2.0 1.6
+  slam 3.2 1.2
+  damage 3.0
+  knockback 14
+  launch 3
+  lunge 1.0
+  move 0
+  stamina 26
+  armored
+  hitstop 170
+  shake 0.9
+  key 0.00 arm_r 50 -15 3 grip -188 0 -8 body -28 -12 0
+  key 0.12 arm_r 60 0 15 grip -150 0 0 body -20 0 0 arm_l 50 0 -15 leg_l 30 0 0 leg_r 30 0 0 offset 0 -0.17 0 squash 1.15 0.84 1.15
+  key 0.28 arm_r 200 0 0 grip -165 0 0 body 28 0 0 head 15 0 0 arm_l 195 0 0 leg_l 80 0 0 leg_r 40 0 0 offset 0 0.6 -0.1 squash 0.9 1.14 0.9
+  key 0.359 arm_r 205 0 0 grip -168 0 0 body 32 0 0 head 16 0 0 arm_l 200 0 0 leg_l 82 0 0 leg_r 45 0 0 offset 0 0.5 -0.2 squash 0.92 1.1 0.92
+  key 0.41 linear arm_r 50 0 0 grip -195 0 0 body -45 0 0 head -18 0 0 arm_l 45 0 0 leg_l 55 0 0 leg_r -40 0 0 offset 0 -0.2 -0.12 squash 1.22 0.8 1.22
+  key 0.50 arm_r 48 0 0 grip -193 0 0 body -40 0 0 head -16 0 0 arm_l 42 0 0 offset 0 -0.19 -0.1 squash 1.08 0.93 1.08
+  key 0.80 arm_r 45 0 6 grip -170 0 0 body -18 0 0 head -6 0 0 arm_l 28 0 -10 leg_l 20 0 0 leg_r -10 0 0 offset 0 -0.06 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack home_run
+  chain HHL
+  finisher Home Run
+  timing 360 120 480
+  combo 120 400
+  charge 700 1.8 1.6
+  arc 70 2.2
+  damage 2.4
+  knockback 20
+  launch 3.5
+  lunge 0.6
+  move 0
+  stamina 22
+  armored
+  hitstop 150
+  shake 0.6
+  key 0.00 arm_r 50 -15 3 grip -188 0 -8 body -28 -12 0
+  key 0.25 root 0 -25 0 arm_r 80 -150 20 grip -175 0 0 body 5 -70 0 head 0 45 0 arm_l 60 -90 0 leg_l -20 0 0 leg_r 20 0 -10 offset 0 -0.1 0.06 squash 1.1 0.9 1.1
+  key 0.375 root 0 -30 0 arm_r 82 -158 22 grip -178 0 0 body 6 -78 0 head 0 50 0 arm_l 62 -95 0 offset 0 -0.11 0.07
+  key 0.44 linear root 0 25 0 arm_r 85 70 0 grip -175 0 0 body -8 60 0 head 0 -30 0 arm_l -10 0 -50 leg_l 30 0 0 leg_r -25 0 0 offset 0 -0.08 -0.08 squash 0.92 1.08 0.92
+  key 0.56 root 0 35 0 arm_r 75 95 15 grip -165 0 0 body -6 75 0 head 0 -35 0 offset 0 -0.06 -0.06 squash 1 1 1
+  key 0.80 root 0 15 0 arm_r 50 40 12 grip -150 0 0 body 0 30 0 head 0 -12 0 leg_l 10 0 0 leg_r -8 0 0 offset 0 -0.02 -0.02
+  key 1.00 root 0 0 0 arm_r 30 0 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack uppercut_smash
+  chain LH
+  timing 280 100 400
+  combo 120 440
+  charge 600 1.6 1.4
+  arc 50 1.8
+  damage 1.4
+  knockback 6
+  launch 3.5
+  lunge 0.35
+  move 0.05
+  stamina 18
+  armored
+  hitstop 110
+  shake 0.3
+  key 0.00 arm_r 70 62 6 grip -155 0 0 body 0 32 0
+  key 0.25 arm_r -20 -30 30 grip -110 0 0 body -25 -25 0 head -5 15 0 arm_l 0 0 -30 leg_l 25 0 0 leg_r 25 0 0 offset 0 -0.16 0.03 squash 1.12 0.86 1.12
+  key 0.359 arm_r -25 -32 32 grip -108 0 0 body -28 -27 0 head -6 16 0 offset 0 -0.17 0.04
+  key 0.44 linear arm_r 170 10 10 grip -175 0 0 body 20 15 0 head 12 -8 0 arm_l 140 0 -20 leg_l 5 0 0 leg_r -5 0 0 offset 0 0.12 -0.05 squash 0.9 1.12 0.9
+  key 0.56 arm_r 165 12 12 grip -172 0 0 body 16 12 0 head 10 -6 0 arm_l 130 0 -20 offset 0 0.08 -0.04 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack low_sweep
+  chain HL
+  timing 200 100 340
+  combo 120 440
+  arc 100 2.0
+  knockback 14
+  lunge 0.3
+  move 0.1
+  stamina 14
+  hitstop 90
+  key 0.00 arm_r 50 0 3 grip -188 0 0 body -28 0 0
+  key 0.22 arm_r 50 -110 30 grip -175 0 0 body -15 -50 0 head 5 28 0 arm_l 30 -50 0 leg_l 40 0 -10 leg_r -20 0 10 offset 0 -0.18 0.03 squash 1.1 0.88 1.1
+  key 0.3125 arm_r 50 -118 32 grip -176 0 0 body -16 -54 0 head 5 30 0 offset 0 -0.19 0.03
+  key 0.42 linear arm_r 45 85 30 grip -176 0 0 body -16 50 0 head 5 -26 0 arm_l -20 0 -45 offset 0 -0.19 -0.04 squash 1.04 0.96 1.04
+  key 0.58 arm_r 45 65 25 grip -165 0 0 body -10 32 0 head 0 -12 0 offset 0 -0.1 -0.02 squash 1 1 1
+  key 1.00 arm_r 30 10 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+# --- bows: hold to draw (longer draws fly faster and hit harder); RMB aims. No chains. -----
 moveset bow
   hand left
   grip -15 0 0
@@ -400,57 +1101,193 @@ attack shot
   key 0.58 arm_l 92 100 0 grip -90 0 30 arm_r 60 -10 40 body 0 -40 0 head 0 38 0
   key 1.00 arm_l 60 60 0 grip -70 0 15 arm_r 30 0 15 body 0 -20 0 head 0 15 0
 
-# --- staves: a first taste of magic. LMB: a homing bolt; RMB: a frost nova -------------
+# --- staves: spells in chains. Light: a homing bolt; heavy: a frost nova (mana) ------------
+# L bolt, LL bolt from the other side, LLL Arcane Volley (three bolts at once)
+# H frost nova, HH a second nova, HHH Glacial Burst (a huge nova that pops them up)
+# LH a small nova, HL bolt, LLH Frost Comet (a slow, big bolt that bursts and chills)
 moveset staff
   grip 0 0 0
   stance arm_r 22 0 6
   trail Lavender
 
 attack bolt
-  input primary
+  chain L
   timing 140 40 260
-  next bolt
-  combo 60 300
+  combo 60 320
   shoot bolt
   knockback 3
   move 0.45
   mana 8
   key 0.00 arm_r 25 0 6 grip 0 0 0
-  key 0.30 arm_r 15 -10 20 grip 10 0 0 arm_l 30 0 -20 body 0 -15 0
-  key 0.40 arm_r 82 0 0 grip -130 0 0 arm_l 75 -20 -5 body 0 15 0 head 0 -10 0
-  key 0.70 arm_r 70 0 0 grip -110 0 0 arm_l 50 -15 -10 body 0 10 0
+  key 0.24 arm_r 15 -10 20 grip 10 0 0 arm_l 30 0 -20 body 0 -15 0 squash 1.03 0.97 1.03
+  key 0.318 arm_r 14 -12 22 grip 12 0 0 body 0 -17 0
+  key 0.40 linear arm_r 82 0 0 grip -130 0 0 arm_l 75 -20 -5 body 0 15 0 head 0 -10 0 squash 0.97 1.04 0.97
+  key 0.70 arm_r 70 0 0 grip -110 0 0 arm_l 50 -15 -10 body 0 10 0 squash 1 1 1
   key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0
 
+attack bolt2
+  chain LL
+  timing 120 40 260
+  combo 60 320
+  shoot bolt
+  knockback 3
+  move 0.45
+  mana 8
+  key 0.00 arm_r 70 0 0 grip -110 0 0 arm_l 50 -15 -10 body 0 10 0
+  key 0.22 arm_r 40 30 0 grip -40 0 0 arm_l 20 30 -30 body 0 25 0 head 0 -10 0 squash 1.03 0.97 1.03
+  key 0.286 arm_r 38 32 0 grip -38 0 0 body 0 27 0
+  key 0.38 linear arm_r 60 20 10 grip -70 0 0 arm_l 90 15 0 body 0 -20 0 head 0 12 0 squash 0.97 1.04 0.97
+  key 0.70 arm_r 50 10 8 grip -50 0 0 arm_l 60 10 -5 body 0 -10 0 squash 1 1 1
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0
+
+attack volley
+  chain LLL
+  finisher Arcane Volley
+  timing 200 60 320
+  combo 60 320
+  shoot bolt
+  shots 3 50
+  damage 1.2
+  knockback 4
+  move 0.2
+  mana 18
+  shake 0.2
+  key 0.00 arm_r 50 10 8 grip -50 0 0 arm_l 60 10 -5
+  key 0.25 arm_r 150 0 20 grip -160 0 0 arm_l 140 0 -25 body 12 0 0 head 10 0 0 offset 0 0.04 0 squash 0.94 1.07 0.94
+  key 0.345 arm_r 158 0 22 grip -165 0 0 arm_l 148 0 -25 body 15 0 0 head 12 0 0 offset 0 0.05 0
+  key 0.42 linear arm_r 92 -15 0 grip -150 0 0 arm_l 92 15 0 body -12 0 0 head -5 0 0 offset 0 -0.06 -0.04 squash 1.08 0.92 1.08
+  key 0.60 arm_r 85 -12 0 grip -140 0 0 arm_l 85 12 0 body -8 0 0 offset 0 -0.04 -0.02 squash 1 1 1
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 offset 0 0 0
+
+attack frost_comet
+  chain LLH
+  finisher Frost Comet
+  timing 260 60 380
+  combo 60 320
+  shoot comet
+  damage 2.2
+  knockback 8
+  slow 3
+  move 0.1
+  mana 24
+  shake 0.25
+  key 0.00 arm_r 50 10 8 grip -50 0 0 arm_l 60 10 -5
+  key 0.25 arm_r 30 -40 40 grip -20 0 0 arm_l 40 -50 -10 body 0 -45 0 head 0 30 0 offset 0 -0.06 0.04 squash 1.06 0.93 1.06
+  key 0.371 arm_r 28 -45 42 grip -18 0 0 arm_l 40 -55 -10 body 0 -50 0 head 0 32 0 offset 0 -0.07 0.05
+  key 0.44 linear arm_r 95 5 0 grip -150 0 0 arm_l 95 -5 0 body -10 20 0 head 0 -12 0 leg_l 30 0 0 leg_r -25 0 0 offset 0 -0.08 -0.08 squash 0.92 1.08 0.92
+  key 0.62 arm_r 88 5 0 grip -140 0 0 arm_l 85 -5 0 body -6 15 0 leg_l 25 0 0 leg_r -20 0 0 offset 0 -0.06 -0.05 squash 1 1 1
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
 attack nova
-  input secondary
+  chain H
   timing 320 70 460
+  combo 120 420
   slam 3.4 0
   damage 1.2
   knockback 9
   slow 3.5
   move 0
-  mana 30
+  mana 25
   armored
   hitstop 70
   shake 0.4
   key 0.00 arm_r 25 0 6 grip 0 0 0
-  key 0.30 arm_r 160 0 5 grip -150 0 0 arm_l 150 0 -30 body 15 0 0 head 10 0 0 offset 0 0.06 0
-  key 0.39 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -50 body -25 0 0 head -10 0 0 offset 0 -0.14 0
-  key 0.75 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -45 body -20 0 0 head -8 0 0 offset 0 -0.1 0
+  key 0.27 arm_r 160 0 5 grip -150 0 0 arm_l 150 0 -30 body 15 0 0 head 10 0 0 offset 0 0.06 0 squash 0.93 1.08 0.93
+  key 0.376 arm_r 165 0 5 grip -152 0 0 arm_l 155 0 -30 body 17 0 0 head 11 0 0 offset 0 0.07 0
+  key 0.42 linear arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -50 body -25 0 0 head -10 0 0 offset 0 -0.14 0 squash 1.14 0.87 1.14
+  key 0.75 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -45 body -20 0 0 head -8 0 0 offset 0 -0.1 0 squash 1 1 1
   key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 offset 0 0 0
 
-# --- pickaxes: an overhead pick that bites into rock and ore (and, weakly, into foes);
-# clicks during a swing chain the next one; RMB charges a heavier blow -------------------
+attack nova2
+  chain HH
+  timing 300 70 460
+  combo 120 420
+  slam 3.4 0
+  damage 1.3
+  knockback 9
+  slow 3.5
+  move 0
+  mana 25
+  armored
+  hitstop 70
+  shake 0.4
+  key 0.00 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -45 body -20 0 0
+  key 0.26 root 0 -40 0 arm_r 120 0 60 grip -150 0 0 arm_l 120 0 -60 body 10 0 0 head 8 0 0 offset 0 0.05 0 squash 0.94 1.07 0.94
+  key 0.364 root 0 -45 0 arm_r 125 0 62 grip -155 0 0 arm_l 125 0 -62 offset 0 0.06 0
+  key 0.42 linear root 0 0 0 arm_r 30 0 50 grip -40 0 0 arm_l 30 0 -50 body -25 0 0 head -10 0 0 leg_l 20 0 -15 leg_r 20 0 15 offset 0 -0.15 0 squash 1.14 0.87 1.14
+  key 0.75 arm_r 35 0 30 grip -40 0 0 arm_l 30 0 -35 body -18 0 0 head -8 0 0 offset 0 -0.1 0 squash 1 1 1
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack glacial_burst
+  chain HHH
+  finisher Glacial Burst
+  timing 420 90 560
+  combo 120 400
+  slam 5.0 0
+  damage 1.9
+  knockback 13
+  launch 2
+  slow 5
+  move 0
+  mana 40
+  armored
+  hitstop 100
+  shake 0.75
+  key 0.00 arm_r 35 0 30 grip -40 0 0 arm_l 30 0 -35 body -18 0 0
+  key 0.15 arm_r 60 0 20 grip -60 0 0 arm_l 60 0 -20 body -15 0 0 leg_l 20 0 0 leg_r 20 0 0 offset 0 -0.12 0 squash 1.1 0.9 1.1
+  key 0.32 arm_r 175 0 10 grip -170 0 0 arm_l 170 0 -10 body 22 0 0 head 15 0 0 leg_l 30 0 0 leg_r 5 0 0 offset 0 0.35 0 squash 0.9 1.12 0.9
+  key 0.393 arm_r 180 0 10 grip -172 0 0 arm_l 175 0 -10 body 24 0 0 head 16 0 0 offset 0 0.38 0
+  key 0.44 linear arm_r 35 0 40 grip -40 0 0 arm_l 35 0 -40 body -35 0 0 head -14 0 0 leg_l 30 0 -20 leg_r 30 0 20 offset 0 -0.2 0 squash 1.2 0.82 1.2
+  key 0.56 arm_r 35 0 40 grip -40 0 0 arm_l 35 0 -40 body -32 0 0 head -12 0 0 offset 0 -0.19 0 squash 1.06 0.95 1.06
+  key 0.82 arm_r 30 0 20 grip -30 0 0 arm_l 25 0 -25 body -12 0 0 head -5 0 0 leg_l 10 0 0 leg_r 5 0 0 offset 0 -0.05 0 squash 1 1 1
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack small_nova
+  chain LH
+  timing 260 70 400
+  combo 120 420
+  slam 2.6 0
+  knockback 7
+  slow 2.5
+  move 0
+  mana 18
+  hitstop 60
+  shake 0.3
+  key 0.00 arm_r 70 0 0 grip -110 0 0 arm_l 50 -15 -10 body 0 10 0
+  key 0.24 arm_r 90 0 0 grip -175 0 0 arm_l 90 0 0 body -5 0 0 offset 0 -0.04 0 squash 1.05 0.95 1.05
+  key 0.356 arm_r 92 0 0 grip -178 0 0 arm_l 92 0 0 offset 0 -0.05 0
+  key 0.42 linear arm_r 45 0 30 grip -60 0 0 arm_l 45 0 -30 body -20 0 0 head -8 0 0 offset 0 -0.12 0 squash 1.12 0.89 1.12
+  key 0.75 arm_r 40 0 20 grip -50 0 0 arm_l 35 0 -25 body -15 0 0 offset 0 -0.08 0 squash 1 1 1
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 offset 0 0 0
+
+attack bolt3
+  chain HL
+  timing 140 40 260
+  combo 60 320
+  shoot bolt
+  knockback 3
+  move 0.45
+  mana 8
+  key 0.00 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -45 body -20 0 0
+  key 0.24 arm_r 15 -10 20 grip 10 0 0 arm_l 30 0 -20 body 0 -15 0 squash 1.03 0.97 1.03
+  key 0.318 arm_r 14 -12 22 grip 12 0 0 body 0 -17 0
+  key 0.40 linear arm_r 82 0 0 grip -130 0 0 arm_l 75 -20 -5 body 0 15 0 head 0 -10 0 squash 0.97 1.04 0.97
+  key 0.70 arm_r 70 0 0 grip -110 0 0 arm_l 50 -15 -10 body 0 10 0 squash 1 1 1
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0
+
+# --- pickaxes: overhead picks that bite into rock and ore (and, weakly, into foes) ---------
+# L pick, LL pick from the other side, LLL Rock Breaker (a leaping pick: mines harder)
+# H heave (hold to charge), HH another, HHH Quake Strike (a charged slam with a shockwave);
+# LH heave, HL pick, LLH Deep Strike (the heaviest charged pick)
 moveset pickaxe
   grip -60 0 0
   stance arm_r 10 0 6
   trail StoneLight
 
 attack pick
-  input primary
+  chain L
   timing 260 90 330
-  next pick
-  combo 160 300
+  combo 160 320
   arc 40 1.8
   knockback 5
   lunge 0.2
@@ -458,37 +1295,188 @@ attack pick
   stamina 9
   hitstop 70
   key 0.00 arm_r 40 0 15 grip -70 0 0
-  key 0.36 arm_r 168 8 0 grip -162 0 0 body 15 0 0 head 8 0 0 arm_l 150 -20 0 offset 0 0.02 0.03
-  key 0.44 arm_r 62 0 0 grip -138 0 0 body -24 0 0 head -10 0 0 arm_l 52 -10 0 offset 0 -0.07 -0.05
-  key 0.75 arm_r 56 0 5 grip -128 0 0 body -18 0 0 head -6 0 0 arm_l 42 -10 0 offset 0 -0.05 -0.03
+  key 0.30 arm_r 165 8 0 grip -160 0 0 body 14 0 0 head 8 0 0 arm_l 148 -20 0 offset 0 0.02 0.03 squash 0.95 1.06 0.95
+  key 0.382 arm_r 170 8 0 grip -164 0 0 body 16 0 0 head 9 0 0 arm_l 152 -20 0 offset 0 0.02 0.03
+  key 0.45 linear arm_r 62 0 0 grip -138 0 0 body -24 0 0 head -10 0 0 arm_l 52 -10 0 offset 0 -0.07 -0.05 squash 1.1 0.9 1.1
+  key 0.60 arm_r 56 0 5 grip -128 0 0 body -18 0 0 head -6 0 0 arm_l 42 -10 0 offset 0 -0.05 -0.03 squash 1 1 1
   key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
+attack pick2
+  chain LL
+  timing 240 90 340
+  combo 160 320
+  arc 40 1.8
+  knockback 5
+  lunge 0.2
+  move 0.15
+  stamina 9
+  hitstop 70
+  key 0.00 arm_r 56 0 5 grip -128 0 0 body -18 0 0
+  key 0.28 arm_r 160 30 0 grip -158 0 15 body 12 25 0 head 6 -15 0 arm_l 140 0 0 offset 0 0.02 0.03 squash 0.95 1.06 0.95
+  key 0.358 arm_r 165 32 0 grip -162 0 16 body 14 27 0 head 7 -16 0 arm_l 145 0 0 offset 0 0.02 0.03
+  key 0.43 linear arm_r 62 -15 0 grip -138 0 -8 body -24 -12 0 head -10 6 0 arm_l 52 -20 0 offset 0 -0.07 -0.05 squash 1.1 0.9 1.1
+  key 0.58 arm_r 56 -12 5 grip -128 0 -6 body -18 -10 0 head -6 4 0 arm_l 42 -15 0 offset 0 -0.05 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack rock_breaker
+  chain LLL
+  finisher Rock Breaker
+  timing 280 100 400
+  combo 160 320
+  arc 40 1.9
+  damage 2.2
+  knockback 8
+  lunge 0.4
+  move 0.05
+  stamina 14
+  armored
+  hitstop 110
+  shake 0.35
+  key 0.00 arm_r 56 -12 5 grip -128 0 -6 body -18 -10 0
+  key 0.12 arm_r 50 0 15 grip -90 0 0 body -15 0 0 arm_l 40 0 -20 leg_l 25 0 0 leg_r 25 0 0 offset 0 -0.12 0 squash 1.1 0.88 1.1
+  key 0.30 arm_r 185 8 0 grip -168 0 0 body 22 0 0 head 12 0 0 arm_l 168 -15 0 leg_l 45 0 0 leg_r 10 0 0 offset 0 0.3 0 squash 0.92 1.1 0.92
+  key 0.359 arm_r 190 8 0 grip -170 0 0 body 25 0 0 head 13 0 0 arm_l 172 -15 0 offset 0 0.28 -0.03
+  key 0.42 linear arm_r 55 0 0 grip -140 0 0 body -34 0 0 head -14 0 0 arm_l 48 -10 0 leg_l 30 0 0 leg_r -20 0 0 offset 0 -0.13 -0.07 squash 1.16 0.85 1.16
+  key 0.55 arm_r 52 0 3 grip -136 0 0 body -30 0 0 head -12 0 0 arm_l 45 -10 0 offset 0 -0.12 -0.06 squash 1.03 0.97 1.03
+  key 0.80 arm_r 48 0 6 grip -120 0 0 body -15 0 0 head -5 0 0 arm_l 30 -10 0 leg_l 10 0 0 leg_r -5 0 0 offset 0 -0.04 -0.02 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack deep_strike
+  chain LLH
+  finisher Deep Strike
+  timing 330 110 480
+  combo 160 320
+  charge 800 2.2 1.6
+  arc 35 2.0
+  damage 2.4
+  knockback 10
+  lunge 0.5
+  move 0.05
+  stamina 18
+  armored
+  hitstop 130
+  shake 0.45
+  key 0.00 arm_r 56 -12 5 grip -128 0 -6 body -18 -10 0
+  key 0.25 arm_r 182 12 0 grip -176 0 0 body 26 0 0 head 12 0 0 arm_l 168 -20 0 leg_l 15 0 0 leg_r -15 0 0 offset 0 0.04 0.05 squash 0.9 1.12 0.9
+  key 0.359 arm_r 190 12 0 grip -180 0 0 body 30 0 0 head 14 0 0 arm_l 175 -20 0 offset 0 0.05 0.06
+  key 0.42 linear arm_r 50 0 0 grip -140 0 0 body -36 0 0 head -14 0 0 arm_l 45 -10 0 leg_l 40 0 0 leg_r -30 0 0 offset 0 -0.14 -0.08 squash 1.18 0.84 1.18
+  key 0.55 arm_r 48 0 3 grip -136 0 0 body -32 0 0 head -12 0 0 arm_l 42 -10 0 offset 0 -0.12 -0.07 squash 1.03 0.97 1.03
+  key 0.80 arm_r 48 0 6 grip -120 0 0 body -15 0 0 head -5 0 0 arm_l 30 -10 0 leg_l 10 0 0 leg_r -5 0 0 offset 0 -0.04 -0.02 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
 attack heave
-  input secondary
+  chain H
   timing 320 100 450
+  combo 160 360
   charge 800 2.0 1.6
   arc 35 1.9
   damage 1.5
   knockback 9
   lunge 0.4
   move 0.1
-  stamina 20
+  stamina 16
   armored
   shake 0.3
   key 0.00 arm_r 40 0 15 grip -70 0 0
-  key 0.35 arm_r 178 10 0 grip -172 0 0 body 20 0 0 head 10 0 0 arm_l 162 -20 0 offset 0 0.03 0.04
-  key 0.42 arm_r 55 0 0 grip -140 0 0 body -30 0 0 head -12 0 0 arm_l 50 -10 0 offset 0 -0.09 -0.06
-  key 0.75 arm_r 50 0 5 grip -130 0 0 body -22 0 0 head -8 0 0 arm_l 40 -10 0 offset 0 -0.06 -0.04
+  key 0.27 arm_r 175 10 0 grip -170 0 0 body 20 0 0 head 10 0 0 arm_l 160 -20 0 offset 0 0.03 0.04 squash 0.93 1.08 0.93
+  key 0.368 arm_r 180 10 0 grip -174 0 0 body 22 0 0 head 11 0 0 arm_l 164 -20 0 offset 0 0.03 0.04
+  key 0.43 linear arm_r 55 0 0 grip -140 0 0 body -30 0 0 head -12 0 0 arm_l 50 -10 0 offset 0 -0.09 -0.06 squash 1.14 0.87 1.14
+  key 0.56 arm_r 52 0 3 grip -135 0 0 body -26 0 0 head -10 0 0 arm_l 46 -10 0 offset 0 -0.08 -0.05 squash 1 1 1
+  key 0.80 arm_r 50 0 5 grip -130 0 0 body -15 0 0 head -6 0 0 arm_l 35 -10 0 offset 0 -0.04 -0.02
   key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
-# --- bare hands (or anything that isn't a weapon): a one-two punch ---------------------
+attack heave2
+  chain HH
+  timing 310 100 460
+  combo 160 360
+  charge 800 2.0 1.6
+  arc 35 1.9
+  damage 1.6
+  knockback 9
+  lunge 0.4
+  move 0.1
+  stamina 16
+  armored
+  shake 0.3
+  key 0.00 arm_r 52 0 3 grip -135 0 0 body -26 0 0
+  key 0.26 arm_r 168 35 0 grip -165 0 18 body 16 30 0 head 8 -18 0 arm_l 150 0 0 offset 0 0.03 0.04 squash 0.93 1.08 0.93
+  key 0.356 arm_r 174 37 0 grip -170 0 20 body 18 32 0 head 9 -19 0 arm_l 155 0 0 offset 0 0.03 0.04
+  key 0.42 linear arm_r 55 -15 0 grip -140 0 -8 body -30 -12 0 head -12 6 0 arm_l 50 -20 0 offset 0 -0.09 -0.06 squash 1.14 0.87 1.14
+  key 0.55 arm_r 52 -12 3 grip -135 0 -6 body -26 -10 0 head -10 5 0 arm_l 46 -20 0 offset 0 -0.08 -0.05 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack quake_strike
+  chain HHH
+  finisher Quake Strike
+  timing 380 120 540
+  combo 160 360
+  charge 900 2.0 1.6
+  slam 2.4 1.2
+  damage 2.4
+  knockback 11
+  launch 2.5
+  lunge 0.8
+  move 0
+  stamina 22
+  armored
+  hitstop 150
+  shake 0.7
+  key 0.00 arm_r 52 -12 3 grip -135 0 -6 body -26 -10 0
+  key 0.12 arm_r 60 0 15 grip -100 0 0 body -18 0 0 arm_l 50 0 -15 leg_l 28 0 0 leg_r 28 0 0 offset 0 -0.15 0 squash 1.12 0.86 1.12
+  key 0.28 arm_r 195 10 0 grip -175 0 0 body 26 0 0 head 14 0 0 arm_l 185 -15 0 leg_l 70 0 0 leg_r 30 0 0 offset 0 0.45 -0.1 squash 0.9 1.12 0.9
+  key 0.365 arm_r 200 10 0 grip -178 0 0 body 30 0 0 head 15 0 0 arm_l 190 -15 0 leg_l 72 0 0 leg_r 35 0 0 offset 0 0.38 -0.18
+  key 0.43 linear arm_r 50 0 0 grip -145 0 0 body -40 0 0 head -16 0 0 arm_l 45 -10 0 leg_l 50 0 0 leg_r -35 0 0 offset 0 -0.17 -0.12 squash 1.2 0.82 1.2
+  key 0.54 arm_r 48 0 0 grip -142 0 0 body -36 0 0 head -14 0 0 arm_l 42 -10 0 offset 0 -0.16 -0.1 squash 1.05 0.96 1.05
+  key 0.80 arm_r 45 0 6 grip -120 0 0 body -16 0 0 head -6 0 0 arm_l 28 -10 0 leg_l 18 0 0 leg_r -8 0 0 offset 0 -0.05 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack heave_l
+  chain LH
+  timing 300 100 450
+  combo 160 360
+  charge 800 2.0 1.6
+  arc 35 1.9
+  damage 1.5
+  knockback 9
+  lunge 0.4
+  move 0.1
+  stamina 16
+  armored
+  shake 0.3
+  key 0.00 arm_r 56 0 5 grip -128 0 0 body -18 0 0
+  key 0.26 arm_r 170 -25 0 grip -168 0 -15 body 18 -25 0 head 9 15 0 arm_l 150 -30 0 offset 0 0.03 0.04 squash 0.93 1.08 0.93
+  key 0.353 arm_r 176 -27 0 grip -172 0 -16 body 20 -27 0 head 10 16 0 arm_l 155 -30 0 offset 0 0.03 0.04
+  key 0.42 linear arm_r 55 15 0 grip -140 0 8 body -30 12 0 head -12 -6 0 arm_l 50 0 0 offset 0 -0.09 -0.06 squash 1.14 0.87 1.14
+  key 0.55 arm_r 52 12 3 grip -135 0 6 body -26 10 0 head -10 -5 0 arm_l 46 0 0 offset 0 -0.08 -0.05 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack pick3
+  chain HL
+  timing 240 90 340
+  combo 160 320
+  arc 40 1.8
+  knockback 5
+  lunge 0.2
+  move 0.15
+  stamina 9
+  hitstop 70
+  key 0.00 arm_r 52 0 3 grip -135 0 0 body -26 0 0
+  key 0.28 arm_r 165 8 0 grip -160 0 0 body 14 0 0 head 8 0 0 arm_l 148 -20 0 offset 0 0.02 0.03 squash 0.95 1.06 0.95
+  key 0.358 arm_r 170 8 0 grip -164 0 0 body 16 0 0 head 9 0 0 arm_l 152 -20 0 offset 0 0.02 0.03
+  key 0.43 linear arm_r 62 0 0 grip -138 0 0 body -24 0 0 head -10 0 0 arm_l 52 -10 0 offset 0 -0.07 -0.05 squash 1.1 0.9 1.1
+  key 0.58 arm_r 56 0 5 grip -128 0 0 body -18 0 0 head -6 0 0 arm_l 42 -10 0 offset 0 -0.05 -0.03 squash 1 1 1
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+# --- bare hands (or anything that isn't a weapon): punches, kicks and an uppercut ----------
+# L jab, LL cross, LLL Rapid Fists (a lunging straight)
+# H haymaker (hold to charge), HH front kick, HHH Spinning Kick (a roundhouse all around)
+# LH body blow (they reel), HL left jab, LLH Rising Uppercut (a hop that pops them up)
 moveset unarmed
   trail Cream
 
 attack jab
-  input primary
+  chain L
   timing 70 70 150
-  next cross
   combo 70 320
   arc 55 1.1
   knockback 2.5
@@ -496,48 +1484,204 @@ attack jab
   move 0.4
   stamina 4
   key 0.00 arm_r 30 -10 25
-  key 0.22 arm_r 25 -15 35 body 0 -20 0 head 0 12 0
-  key 0.46 arm_r 92 12 0 body 0 18 0 head 0 -10 0
-  key 1.00 arm_r 10 0 10 body 0 0 0 head 0 0 0
+  key 0.18 arm_r 25 -15 35 body 0 -20 0 head 0 12 0 arm_l 40 15 -15 offset 0 -0.02 0.01 squash 1.03 0.97 1.03
+  key 0.241 arm_r 24 -16 36 body 0 -21 0 head 0 12 0
+  key 0.38 linear arm_r 92 12 0 body 0 18 0 head 0 -10 0 offset 0 -0.02 -0.03 squash 0.97 1.03 0.97
+  key 0.55 arm_r 80 10 4 body 0 14 0 squash 1 1 1
+  key 1.00 arm_r 10 0 10 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
 
 attack cross
-  input primary
+  chain LL
   timing 90 80 220
+  combo 70 320
   arc 55 1.2
   damage 1.4
   knockback 5
   lunge 0.35
   move 0.3
   stamina 6
-  key 0.00 arm_l 30 10 -25
-  key 0.25 arm_l 25 15 -35 body 0 22 0 head 0 -14 0 arm_r 40 -20 10
-  key 0.46 arm_l 92 -12 0 body 0 -22 0 head 0 12 0 arm_r 20 0 20 offset 0 0 -0.04
+  key 0.00 arm_l 30 10 -25 arm_r 80 10 4
+  key 0.18 arm_l 25 15 -35 body 0 22 0 head 0 -14 0 arm_r 40 -20 10 offset 0 -0.03 0.01 squash 1.04 0.96 1.04
+  key 0.23 arm_l 24 16 -36 body 0 24 0 head 0 -15 0
+  key 0.36 linear arm_l 92 -12 0 body 0 -22 0 head 0 12 0 arm_r 20 0 20 offset 0 -0.03 -0.05 squash 0.96 1.04 0.96
+  key 0.55 arm_l 80 -10 -4 body 0 -16 0 offset 0 -0.02 -0.03 squash 1 1 1
   key 1.00 arm_l 10 0 -10 body 0 0 0 head 0 0 0 arm_r 10 0 10 offset 0 0 0
+
+attack rapid_fists
+  chain LLL
+  finisher Rapid Fists
+  timing 110 110 300
+  combo 70 340
+  arc 50 1.4
+  damage 2.2
+  knockback 10
+  stagger 0.6
+  lunge 0.8
+  move 0.1
+  stamina 9
+  hitstop 100
+  shake 0.25
+  key 0.00 arm_l 80 -10 -4 body 0 -16 0 arm_r 20 0 20
+  key 0.17 arm_r 20 -25 45 arm_l 60 20 -10 body 0 -40 0 head 0 25 0 leg_l 15 0 0 leg_r -15 0 0 offset 0 -0.07 0.03 squash 1.07 0.92 1.07
+  key 0.212 arm_r 18 -26 46 body 0 -42 0 head 0 26 0 offset 0 -0.08 0.03
+  key 0.30 linear arm_r 95 8 0 arm_l 10 0 -40 body -12 30 0 head 0 -18 0 leg_l 40 0 0 leg_r -35 0 0 offset 0 -0.08 -0.1 squash 0.92 1.08 0.92
+  key 0.42 arm_r 93 8 0 body -10 27 0 head 0 -16 0 leg_l 36 0 0 leg_r -32 0 0 offset 0 -0.07 -0.08 squash 1 1 1
+  key 0.70 arm_r 50 5 10 body -4 10 0 leg_l 12 0 0 leg_r -10 0 0 offset 0 -0.02 -0.02
+  key 1.00 arm_r 10 0 10 arm_l 10 0 -10 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack rising_uppercut
+  chain LLH
+  finisher Rising Uppercut
+  timing 140 110 320
+  combo 70 340
+  arc 50 1.3
+  damage 2.0
+  knockback 4
+  launch 5
+  lunge 0.4
+  move 0.1
+  stamina 10
+  hitstop 110
+  shake 0.3
+  key 0.00 arm_l 80 -10 -4 body 0 -16 0 arm_r 20 0 20
+  key 0.20 arm_r -10 -20 25 arm_l 50 20 -20 body -25 -15 0 head -5 10 0 leg_l 30 0 0 leg_r 30 0 0 offset 0 -0.15 0.02 squash 1.12 0.86 1.12
+  key 0.246 arm_r -12 -20 26 body -26 -16 0 offset 0 -0.16 0.02
+  key 0.34 linear arm_r 170 10 5 arm_l 20 0 -40 body 15 15 0 head 12 -8 0 leg_l 50 0 0 leg_r -10 0 0 offset 0 0.35 -0.05 squash 0.88 1.14 0.88
+  key 0.44 arm_r 172 10 5 body 14 14 0 head 12 -8 0 leg_l 55 0 0 leg_r -5 0 0 offset 0 0.32 -0.05 squash 0.95 1.05 0.95
+  key 0.65 arm_r 80 0 20 body -8 5 0 head 0 0 0 leg_l 20 0 0 leg_r -10 0 0 offset 0 -0.08 0 squash 1.08 0.92 1.08
+  key 1.00 arm_r 10 0 10 arm_l 10 0 -10 body 0 0 0 head 0 0 0 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0 squash 1 1 1
+
+attack haymaker
+  chain H
+  timing 180 90 280
+  combo 90 360
+  charge 500 1.6 1.4
+  arc 70 1.2
+  damage 1.6
+  knockback 7
+  lunge 0.35
+  move 0.2
+  stamina 9
+  hitstop 90
+  key 0.00 arm_r 30 -10 25
+  key 0.24 arm_r 60 -110 40 body 0 -50 0 head 0 30 0 arm_l 60 30 -10 leg_l -10 0 0 leg_r 10 0 0 offset 0 -0.06 0.04 squash 1.07 0.92 1.07
+  key 0.327 arm_r 62 -118 42 body 0 -55 0 head 0 32 0 offset 0 -0.07 0.04
+  key 0.43 linear arm_r 85 60 10 body -10 40 0 head 0 -22 0 arm_l 20 0 -40 leg_l 20 0 0 leg_r -15 0 0 offset 0 -0.07 -0.06 squash 0.95 1.05 0.95
+  key 0.58 arm_r 70 55 15 body -6 30 0 head 0 -14 0 offset 0 -0.04 -0.03 squash 1 1 1
+  key 1.00 arm_r 10 0 10 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+attack front_kick
+  chain HH
+  timing 200 100 300
+  combo 90 360
+  thrust 1.5 0.6 2
+  damage 1.6
+  knockback 10
+  lunge 0.4
+  move 0.1
+  stamina 10
+  hitstop 90
+  key 0.00 arm_r 70 55 15 body -6 30 0
+  key 0.24 leg_r 75 0 0 leg_l -5 0 0 body 15 0 0 head 5 0 0 arm_r 50 0 30 arm_l 50 0 -30 offset 0 -0.02 0.03 squash 1.04 0.96 1.04
+  key 0.333 leg_r 80 0 0 leg_l -6 0 0 body 18 0 0 offset 0 -0.02 0.03
+  key 0.42 linear leg_r 100 0 0 leg_l -15 0 0 body 25 0 0 head 8 0 0 arm_r 30 0 45 arm_l 30 0 -45 offset 0 0.02 -0.08 squash 0.96 1.04 0.96
+  key 0.55 leg_r 95 0 0 leg_l -12 0 0 body 22 0 0 offset 0 0.02 -0.06 squash 1 1 1
+  key 0.75 leg_r 30 0 0 leg_l 0 0 0 body 5 0 0 offset 0 -0.03 -0.02
+  key 1.00 leg_r 0 0 0 leg_l 0 0 0 body 0 0 0 head 0 0 0 arm_r 10 0 10 arm_l 10 0 -10 offset 0 0 0
+
+attack spinning_kick
+  chain HHH
+  finisher Spinning Kick
+  timing 160 260 360
+  combo 90 340
+  arc 180 1.6
+  damage 2.4
+  knockback 13
+  lunge 0.4
+  move 0.1
+  stamina 12
+  armored
+  hitstop 110
+  shake 0.35
+  key 0.00 leg_r 30 0 0 body 5 0 0 arm_r 10 0 10 arm_l 10 0 -10
+  key 0.18 root 0 50 0 body -10 25 0 arm_r 40 0 50 arm_l 40 0 -50 leg_l 20 0 0 leg_r 20 0 0 offset 0 -0.1 0 squash 1.08 0.9 1.08
+  key 0.205 root 0 52 0 offset 0 -0.1 0
+  key 0.36 linear root 0 -150 0 body 15 0 -10 arm_r 30 0 70 arm_l 30 0 -70 leg_r 15 0 70 leg_l 10 0 -5 offset 0 0.12 0 squash 0.96 1.05 0.96
+  key 0.538 linear root 0 -345 0 body 15 0 -10 arm_r 30 0 70 arm_l 30 0 -70 leg_r 15 0 75 leg_l 10 0 -5 offset 0 0.1 0
+  key 0.65 root 0 -360 0 body 0 0 0 arm_r 30 0 30 arm_l 30 0 -30 leg_r 15 0 10 leg_l 10 0 0 offset 0 -0.08 0 squash 1.08 0.92 1.08
+  key 1.00 root 0 -360 0 body 0 0 0 arm_r 10 0 10 arm_l 10 0 -10 leg_r 0 0 0 leg_l 0 0 0 offset 0 0 0 squash 1 1 1
+
+attack body_blow
+  chain LH
+  timing 120 80 240
+  combo 80 340
+  arc 50 1.1
+  damage 1.4
+  knockback 4
+  stagger 0.6
+  lunge 0.3
+  move 0.25
+  stamina 7
+  hitstop 85
+  key 0.00 arm_r 80 10 4 body 0 14 0
+  key 0.22 arm_l 40 40 -60 body -10 35 0 head 0 -20 0 arm_r 50 -20 20 offset 0 -0.09 0.02 squash 1.07 0.92 1.07
+  key 0.273 arm_l 38 42 -62 body -11 37 0 offset 0 -0.1 0.02
+  key 0.38 linear arm_l 70 -25 -20 body -15 -30 0 head 0 15 0 arm_r 30 0 25 offset 0 -0.1 -0.05 squash 0.95 1.05 0.95
+  key 0.55 arm_l 60 -20 -20 body -10 -22 0 offset 0 -0.07 -0.03 squash 1 1 1
+  key 1.00 arm_l 10 0 -10 body 0 0 0 head 0 0 0 arm_r 10 0 10 offset 0 0 0
+
+attack left_jab
+  chain HL
+  timing 70 70 170
+  combo 70 320
+  arc 55 1.1
+  knockback 2.5
+  lunge 0.2
+  move 0.4
+  stamina 4
+  key 0.00 arm_r 70 55 15 body -6 30 0
+  key 0.18 arm_l 25 15 -35 body 0 20 0 head 0 -12 0 arm_r 40 -15 15 offset 0 -0.02 0.01 squash 1.03 0.97 1.03
+  key 0.241 arm_l 24 16 -36 body 0 21 0
+  key 0.38 linear arm_l 92 -12 0 body 0 -18 0 head 0 10 0 arm_r 25 0 20 offset 0 -0.02 -0.03 squash 0.97 1.03 0.97
+  key 0.55 arm_l 80 -10 -4 body 0 -14 0 squash 1 1 1
+  key 1.00 arm_l 10 0 -10 body 0 0 0 head 0 0 0 arm_r 10 0 10 offset 0 0 0
+
+attack guard
+  input guard
+  timing 70 0 150
+  hold
+  guard 0.45 220
+  move 0.5
+  key 0.00 arm_r 10 0 10 arm_l 10 0 -10
+  key 0.33 arm_r 100 45 10 arm_l 100 -45 -10 head 12 0 0 body -6 0 0 offset 0 -0.05 0 squash 1.04 0.96 1.04
+  key 1.00 arm_r 10 0 10 arm_l 10 0 -10 head 0 0 0 body 0 0 0 offset 0 0 0 squash 1 1 1
 
 # --- the dodge roll, whatever is in hand (C or Left Alt) --------------------------------
 moveset dodge
 
 attack roll
   input primary
-  timing 30 330 140
+  timing 30 310 110
   lunge 4.2
-  iframes 20 310
+  iframes 20 300
   move 0
   stamina 18
-  key 0.000 arm_r 0 0 10 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 body 0 0 0
+  key 0.000 arm_r 0 0 10 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 body 0 0 0 head 0 0 0 squash 1 1 1
   key 0.030 linear root 0 0 0 offset 0 0 0
-  key 0.112 linear root -45 0 0 offset 0 0.005 0.226
-  key 0.150 arm_r 70 0 25 arm_l 70 0 -25 leg_l 75 0 5 leg_r 85 0 -5 body -12 0 0 head -10 0 0
-  key 0.195 linear root -90 0 0 offset 0 0.090 0.320
-  key 0.277 linear root -135 0 0 offset 0 0.528 0.226
-  key 0.360 linear root -180 0 0 offset 0 0.680 0.000
-  key 0.443 linear root -225 0 0 offset 0 0.457 -0.226
-  key 0.525 linear root -270 0 0 offset 0 -0.010 -0.320
-  key 0.580 arm_r 70 0 25 arm_l 70 0 -25 leg_l 75 0 5 leg_r 85 0 -5 body -12 0 0 head -10 0 0
-  key 0.607 linear root -315 0 0 offset 0 -0.261 -0.226
-  key 0.690 linear root -360 0 0 offset 0 0 0
-  key 0.800 arm_r 20 0 20 arm_l 20 0 -20 leg_l 20 0 0 leg_r -10 0 0 body -10 0 0 head 0 0 0
-  key 1.000 root -360 0 0 arm_r 0 0 10 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 body 0 0 0
+  key 0.065 body -30 0 0 head -15 0 0 arm_r 60 0 25 arm_l 60 0 -25 leg_l 45 0 0 leg_r 20 0 0 squash 1.08 0.9 1.08
+  key 0.118 linear root -45 0 0 offset 0 0.005 0.226
+  key 0.150 arm_r 100 0 30 arm_l 100 0 -30 leg_l 115 0 6 leg_r 120 0 -6 body -42 0 0 head -32 0 0 squash 0.94 0.86 0.94
+  key 0.204 linear root -90 0 0 offset 0 0.090 0.320
+  key 0.290 linear root -135 0 0 offset 0 0.528 0.226
+  key 0.376 linear root -180 0 0 offset 0 0.680 0.000
+  key 0.462 linear root -225 0 0 offset 0 0.457 -0.226
+  key 0.548 linear root -270 0 0 offset 0 -0.010 -0.320
+  key 0.590 arm_r 100 0 30 arm_l 100 0 -30 leg_l 115 0 6 leg_r 120 0 -6 body -42 0 0 head -32 0 0 squash 0.94 0.86 0.94
+  key 0.634 linear root -315 0 0 offset 0 -0.261 -0.226
+  key 0.720 linear root -360 0 0 offset 0 -0.06 0
+  key 0.760 arm_r 45 0 35 arm_l 45 0 -35 leg_l 40 0 0 leg_r -15 0 0 body -22 0 0 head -5 0 0 squash 1.12 0.86 1.12
+  key 0.880 root -360 0 0 offset 0 0.01 0 arm_r 10 0 18 arm_l 10 0 -18 leg_l 8 0 0 leg_r -4 0 0 body -4 0 0 head 0 0 0 squash 0.97 1.04 0.97
+  key 1.000 root -360 0 0 offset 0 0 0 arm_r 0 0 10 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 body 0 0 0 squash 1 1 1
 
 # --- eating: RMB with food in hand (game/play/eating.h) ---------------------------------
 # Only the timing and the pose count: the bite lands at the end of the active phase, and
@@ -574,3 +1718,12 @@ projectile bolt
   life 1.6
   homing 5
   burst 1.4
+
+projectile comet
+  look bolt
+  speed 13
+  gravity 0
+  radius 0.4
+  life 2.4
+  homing 3.5
+  burst 2.8

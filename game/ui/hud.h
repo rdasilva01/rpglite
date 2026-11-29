@@ -60,7 +60,15 @@ public:
         std::string hint{};            // a line over the hotbar about the item in hand (placing a station)
         Pal hintColor = Pal::Cream;
         int coins = -1;                // the wallet, left of the hotbar (-1: hidden)
+        // The combo indicator above the hotbar: three pips filling with the chain so far
+        // ("LH": a light pip and a heavy one), fading as its window runs out, and the last
+        // finisher's name popping up over them.
+        std::string combo{};
+        float comboOpen = 0.0f;        // 0..1
+        std::string finisher{};
+        float finisherAge = 1e9f;      // seconds since it struck
     };
+    static constexpr float kFinisherSeconds = 1.4f;
     void draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& view) const;
 
     static constexpr float kToastSeconds = 3.0f;

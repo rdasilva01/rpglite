@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "game/combat/weapons.h"
@@ -13,17 +14,24 @@ namespace rpg {
 // An attack runs windup -> active -> recovery (times divided by the weapon's speed).
 // Charge attacks wait at the end of the windup while their button is held (Charge), and
 // strike when it's let go; hold attacks (guards) stay at the start of the active phase
-// while it's held. A click from the start of the active phase on is buffered: the combo's
-// next attack starts `link` seconds into the recovery. After an attack ends, a click within
-// its combo window still continues the combo; later clicks start it over. The dodge (its
-// own moveset) can cut into any phase but an active one. Pure: no input or GL.
+// while it's held.
+//
+// Chains: LMB is a light input (L), RMB a heavy one (H). The first input starts the
+// moveset's "L" or "H" step; each next one the step at the chain so far plus that input
+// ("L" then H: "LH"), up to three. A third input that isn't one of the moveset's combos,
+// or an input after a finisher, starts a new chain instead. An input from the start of
+// the active phase on is buffered and starts its step `link` seconds into the recovery;
+// after an attack ends, an input within its combo window still continues the chain, later
+// ones start over. The guard (F) and the dodge (its own moveset) cut into any phase but an
+// active strike, and end the chain. Pure: no input or GL.
 
 enum class ActionPhase : std::uint8_t { Idle, Windup, Charge, Active, Recovery };
 
 // The buttons, as read for one tick.
 struct ActionButtons {
-    bool primaryPressed = false, primaryDown = false;
-    bool secondaryPressed = false, secondaryDown = false;
+    bool primaryPressed = false, primaryDown = false;      // LMB: light
+    bool secondaryPressed = false, secondaryDown = false;  // RMB: heavy (bows: aim)
+    bool guardPressed = false, guardDown = false;          // F
     bool dodgePressed = false;
 };
 
@@ -70,8 +78,15 @@ public:
     float speed() const { return speed_; }
     std::uint32_t swing() const { return swing_; }
     int queued() const { return queued_; }
-    int comboNext() const { return comboNext_; }
+    // The chain so far: the current attack's place ("LH"), or the last one's while its
+    // combo window is open; empty otherwise.
+    const std::string& chain() const { return chain_; }
     float comboTimer() const { return comboTimer_; }
+    // 0..1 how much of the combo window is left (1 while a chain step is running).
+    float comboLeft() const;
+    // The attack the input would start now (or buffer): the chain's next step, or a new
+    // chain's first. -1 if the moveset has none.
+    int nextStep(char input, const Moveset& set) const;
     // True on ticks the attack's button is still down (charging, holding a guard).
     bool held() const { return held_; }
     // Seconds since the hold phase began (guards: since raised), 0 when not holding.
@@ -103,8 +118,8 @@ private:
     bool held_ = false;      // the starting button is still down
     bool frozen_ = false;
     int queued_ = -1;
-    int comboNext_ = -1;
-    float comboTimer_ = 0.0f;
+    std::string chain_;
+    float comboTimer_ = 0.0f, comboWindow_ = 0.0f;
     std::uint32_t swing_ = 0;
 };
 

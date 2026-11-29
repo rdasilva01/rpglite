@@ -32,6 +32,7 @@ constexpr std::string_view kTestOptions[] = {
     "--hair", "--hair-color", "--talk", "--spawn-near-creature", "--crowd", "--hit-nearest", "--hand",
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
+    "--move",
 };
 
 }  // namespace
@@ -49,6 +50,16 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             config.screenshotPath = argv[++i];
         } else if (std::strcmp(arg, "--no-vsync") == 0) {
             config.vsync = false;
+        } else if (std::strcmp(arg, "--window") == 0 && hasValue) {
+            // the window's size in pixels, WxH (default 1600x900): --window 1920x1080
+            const char* value = argv[++i];
+            int w = 0, h = 0;
+            if (std::sscanf(value, "%dx%d", &w, &h) != 2 || w < 320 || h < 200) {
+                engine::logError("--window expects WIDTHxHEIGHT, got '%s'", value);
+                return false;
+            }
+            config.width = w;
+            config.height = h;
         } else if (std::strcmp(arg, "--gamma-lighting") == 0) {
             options.linearLighting = false;
         } else if (std::strcmp(arg, "--view") == 0 && hasValue) {
@@ -191,6 +202,8 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.eat = true;  // eat the food in hand half a second in
         } else if (std::strcmp(arg, "--freeze-after") == 0 && hasValue) {
             options.freezeAfter = std::strtof(argv[++i], nullptr);  // seconds of simulation, then the world holds still
+        } else if (std::strcmp(arg, "--move") == 0 && hasValue) {
+            options.move = argv[++i];
         } else if (std::strcmp(arg, "--autofight") == 0) {
             options.autofight = true;  // attack whatever creature comes close
         } else if (std::strcmp(arg, "--defeat") == 0) {
@@ -726,15 +739,16 @@ void RpgApp::applyCombatOptions() {
     }
     const std::string& attack = options_.attack;
     if (!attack.empty()) {
-        // <class>:<step>[:<t>]
+        // <class>:<step>[:<t>], the step a chain place (L, LH, LLH...), an attack's name or
+        // its number in the moveset (1 = the first)
         const std::size_t c1 = attack.find(':');
         const std::string cls = attack.substr(0, c1);
-        int step = 1;
+        std::string which = "1";
         float t = -1.0f;
         if (c1 != std::string::npos) {
             const std::string rest = attack.substr(c1 + 1);
             const std::size_t c2 = rest.find(':');
-            step = std::max(1, std::atoi(rest.substr(0, c2).c_str()));
+            which = rest.substr(0, c2);
             if (c2 != std::string::npos) t = std::strtof(rest.substr(c2 + 1).c_str(), nullptr);
         }
         const bool dodge = cls == "dodge";
@@ -750,12 +764,35 @@ void RpgApp::applyCombatOptions() {
         }
         combat_.equip(handItem());
         const Moveset* set = dodge ? weapons_.db().dodge() : combat_.moveset();
-        if (!set || step > static_cast<int>(set->attacks.size())) {
-            engine::logError("--attack: no attack %d for '%s' in data/weapons.txt", step, cls.c_str());
+        int index = -1;
+        const bool chain = !which.empty() && which.size() <= kMaxChain &&
+                           which.find_first_not_of("LH") == std::string::npos;
+        if (set) {
+            if (chain) {
+                index = set->step(which);
+            } else if (which.find_first_not_of("0123456789") == std::string::npos && !which.empty()) {
+                index = std::atoi(which.c_str()) - 1;
+            } else {
+                index = set->find(which);
+            }
+        }
+        if (set && chain && t < 0.0f && index < 0 && set->step(which.substr(0, 1)) >= 0) {
+            // Inputs that aren't one chain (HHL for a sword): replayed as given, so the third
+            // input starts a new chain.
+            combat_.showChain(which);
+            engine::logInfo("--attack: %s inputs %s (replayed; not one chain)", cls.c_str(), which.c_str());
+        } else if (!set || index < 0 || index >= static_cast<int>(set->attacks.size())) {
+            engine::logError("--attack: no attack '%s' for '%s' in data/weapons.txt", which.c_str(), cls.c_str());
         } else {
-            combat_.showAttack(step - 1, dodge, t);
-            engine::logInfo("--attack: %s %s%s", cls.c_str(), set->attacks[static_cast<std::size_t>(step - 1)].name.c_str(),
-                            t >= 0.0f ? " (frozen)" : " (replayed)");
+            const AttackDef& a = set->attacks[static_cast<std::size_t>(index)];
+            if (chain && t < 0.0f) {
+                combat_.showChain(which);  // the whole chain up to it, over and over
+            } else {
+                combat_.showAttack(index, dodge, t);
+            }
+            engine::logInfo("--attack: %s %s%s%s%s", cls.c_str(), a.name.c_str(),
+                            a.finisher.empty() ? "" : (" \"" + a.finisher + "\"").c_str(),
+                            chain ? (" " + which).c_str() : "", t >= 0.0f ? " (frozen)" : " (replayed)");
         }
     }
     if (options_.aim) combat_.forceAim(true);
@@ -840,13 +877,59 @@ void RpgApp::autofightWalk(PlayerIntent& intent) {
 void RpgApp::autofightClick(CombatInput& in) {
     const Moveset* set = combat_.moveset();
     const int first = set ? set->first(AttackInput::Primary) : -1;
-    const bool ranged = first >= 0 && set->attacks[static_cast<std::size_t>(first)].projectile >= 0;
+    const bool ranged = first >= 0 && set->attacks[static_cast<std::size_t>(first)].projectile >= 0 &&
+                        !set->hasChains();
     std::vector<CreatureTarget> close;
     creatures_.near(player_.body().position + Vec3{0.0f, 0.5f, 0.0f}, ranged ? 18.0f : 2.6f, close);
     if (close.empty()) return;
     const Vec3 to = close.front().position - player_.body().position;
     if (std::hypot(to.x, to.z) > 1e-3f) in.move = engine::normalize(engine::Vec2{to.x, to.z});
-    in.buttons.primaryPressed = timers_.autofightTicks++ % 8 == 0;
+    if (timers_.autofightTicks++ % 8 != 0) return;
+    // Clicks through the weapon's combos in turn (LLL, then LLH...), when an input counts.
+    const std::vector<std::string> combos = set ? set->combos() : std::vector<std::string>{};
+    const ActionPhase phase = combat_.runner().phase();
+    if (combos.empty()) {
+        in.buttons.primaryPressed = true;
+        return;
+    }
+    if (phase == ActionPhase::Windup || phase == ActionPhase::Charge || combat_.runner().queued() >= 0) return;
+    const std::string& combo = combos[(timers_.autofightInputs / kMaxChain) % combos.size()];
+    const char input = combo[timers_.autofightInputs % kMaxChain];
+    ++timers_.autofightInputs;
+    (input == kHeavy ? in.buttons.secondaryPressed : in.buttons.primaryPressed) = true;
+}
+
+// --move: walks, runs, sprints, zigzags, stops dead or jumps along by itself, toward a
+// fixed world direction whatever the camera does (so a side camera sees the stride).
+void RpgApp::moveDriver(PlayerIntent& intent) {
+    const std::string& option = options_.move;
+    const std::size_t colon = option.find(':');
+    const std::string kind = option.substr(0, colon);
+    if (timers_.moveTicks == 0) {
+        timers_.moveYaw = colon != std::string::npos ? std::strtof(option.c_str() + colon + 1, nullptr)
+                                                     : player_.body().facing;
+    }
+    const float t = static_cast<float>(timers_.moveTicks++) / 60.0f;
+    float yaw = timers_.moveYaw;
+    float amount = 1.0f;
+    if (kind == "zigzag") yaw += std::fmod(t, 1.6f) < 0.8f ? 0.8f : -0.8f;  // banking both ways
+    if (kind == "stop" && t >= 1.0f) amount = 0.0f;                      // runs, then stops dead
+    if (kind == "jump") intent.jump = timers_.moveTicks % 90 == 30;      // a jump every 1.5 s
+    intent.sprint = kind == "sprint";
+    const Vec3 dir = forwardOf(yaw) * amount;
+    const Vec3 forward = forwardOf(follow_.yaw);
+    const Vec3 right{std::cos(follow_.yaw), 0.0f, -std::sin(follow_.yaw)};
+    intent.forward = engine::dot(dir, forward);
+    intent.right = engine::dot(dir, right);
+}
+
+// --move walk: the drive slowed to a villager's stroll (1.5 m/s, a full walking stride).
+void RpgApp::moveDrive() {
+    if (options_.move.rfind("walk", 0) != 0) return;
+    PlayerDrive drive = player_.drive();
+    drive.speedScale *= 0.3f;
+    drive.noSprint = true;
+    player_.setDrive(drive);
 }
 
 // --defeat and --eat: a moment in, once.

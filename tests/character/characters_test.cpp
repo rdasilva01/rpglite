@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <utility>
 #include <set>
 #include <string>
 #include <vector>
@@ -356,9 +358,9 @@ TEST_CASE("characters: animation walks, breathes and keeps the rig's size") {
     animateCharacter(b.shape, b.rig, walk, pose);
     const float legL = pose.rotation[static_cast<std::size_t>(b.shape.bones.legL)].x;
     const float legR = pose.rotation[static_cast<std::size_t>(b.shape.bones.legR)].x;
-    CHECK(legL > 0.5f);
+    CHECK(legL > 0.45f);
     CHECK(legR == doctest::Approx(-legL));
-    CHECK(pose.rootOffset.y > 0.0f);
+    CHECK(pose.rootOffset.y < 0.0f);  // the hips dip as the stride opens, so the feet stay down
     // The tail sways over time.
     CharacterMotion later = still;
     later.time = 0.7f;
@@ -373,4 +375,143 @@ TEST_CASE("characters: animation walks, breathes and keeps the rig's size") {
     engine::blendPose(layered, swing, 1.0f, rightArmMask(b.rig, b.shape.bones));
     CHECK(layered.rotation[static_cast<std::size_t>(b.shape.bones.armR)].x == doctest::Approx(-2.0f));
     CHECK(layered.rotation[static_cast<std::size_t>(b.shape.bones.legL)].x == doctest::Approx(legL));
+}
+
+namespace {
+
+// Where each foot's sole is in a pose (model space): the point under the leg's pivot at
+// rest, carried by the leg's skinning matrix.
+std::pair<engine::Vec3, engine::Vec3> feet(const CharacterBuild& b, const engine::Pose& pose) {
+    BoneMatrices transforms{}, skin{};
+    poseMatrices(b.rig, pose, transforms, skin);
+    const auto sole = [&](int bone) {
+        const engine::Vec3 pivot = b.rig.restPivot(bone);
+        const engine::Vec4 p = skin[static_cast<std::size_t>(bone)] * engine::Vec4{pivot.x, 0.0f, pivot.z, 1.0f};
+        return engine::Vec3{p.x, p.y, p.z};
+    };
+    return {sole(b.shape.bones.legL), sole(b.shape.bones.legR)};
+}
+
+engine::Vec3 rotationOf(const engine::Pose& pose, int bone) {
+    return pose.rotation[static_cast<std::size_t>(bone)];
+}
+engine::Vec3 scaleOf(const engine::Pose& pose, int bone) {
+    return pose.scale[static_cast<std::size_t>(bone)];
+}
+
+}  // namespace
+
+TEST_CASE("animation: the feet stay planted through the walk and the combat stance, for every race") {
+    const CharacterDb& db = realDb();
+    for (const RaceDef& race : db.races()) {
+        INFO(race.id);
+        const CharacterBuild b = buildCharacter(db, defaultAppearance(db, race.id, "adventurer"), kAllMaterials);
+        engine::Pose pose;
+        for (int i = 0; i < 16; ++i) {
+            CharacterMotion walk;
+            walk.walkAmount = 1.0f;
+            walk.speed = 1.5f;
+            walk.walkPhase = engine::kTwoPi * static_cast<float>(i) / 16.0f;
+            animateCharacter(b.shape, b.rig, walk, pose);
+            const auto [l, r] = feet(b, pose);
+            CHECK(std::fabs(std::min(l.y, r.y)) < 0.02f);  // one foot on the ground, none in it
+            CHECK(std::max(l.y, r.y) < 0.12f * b.shape.height);  // the free foot lifts, not too high
+        }
+        CharacterMotion ready;
+        ready.ready = 1.0f;
+        animateCharacter(b.shape, b.rig, ready, pose);
+        const auto [l, r] = feet(b, pose);
+        CHECK(std::fabs(std::min(l.y, r.y)) < 0.02f);
+        CHECK(l.z < r.z - 0.05f * b.shape.height);   // the left foot ahead
+        CHECK(scaleOf(pose, b.shape.bones.legL).y < 0.96f);  // knees bent
+    }
+}
+
+TEST_CASE("animation: a run leans, pumps and twists more than a walk; a stroll stays calm") {
+    const CharacterDb& db = realDb();
+    const CharacterBuild b = buildCharacter(db, defaultAppearance(db, "human", "adventurer"), kAllMaterials);
+    const HumanoidBones& bones = b.shape.bones;
+    const auto at = [&](float run, float sprint, float phase) {
+        CharacterMotion m;
+        m.walkAmount = 1.0f;
+        m.speed = run > 0.0f ? 5.0f + 4.0f * sprint : 1.5f;
+        m.run = run;
+        m.sprint = sprint;
+        m.walkPhase = phase;
+        engine::Pose pose;
+        animateCharacter(b.shape, b.rig, m, pose);
+        return pose;
+    };
+    const engine::Pose stroll = at(0.0f, 0.0f, engine::kPi * 0.5f);
+    const engine::Pose run = at(1.0f, 0.0f, engine::kPi * 0.5f);
+    const engine::Pose sprint = at(1.0f, 1.0f, engine::kPi * 0.5f);
+    // Leaning forward (negative x) more and more.
+    CHECK(rotationOf(stroll, bones.body).x > -0.12f);
+    CHECK(rotationOf(run, bones.body).x < rotationOf(stroll, bones.body).x - 0.08f);
+    CHECK(rotationOf(sprint, bones.body).x < rotationOf(run, bones.body).x - 0.05f);
+    // Arms pump opposite the legs, wider when running.
+    const float strollArm = rotationOf(stroll, bones.armR).x - rotationOf(stroll, bones.armL).x;
+    const float runArm = rotationOf(run, bones.armR).x - rotationOf(run, bones.armL).x;
+    CHECK(strollArm > 0.2f);
+    CHECK(runArm > strollArm + 0.3f);
+    // Shoulders turn against the hips.
+    CHECK(rotationOf(run, bones.root).y < 0.0f);
+    CHECK(rotationOf(run, bones.body).y > -rotationOf(run, bones.root).y);
+    // A run has a flight phase: at the open stride the body is up off the planted height.
+    const auto [l, r] = feet(b, run);
+    CHECK(std::min(l.y, r.y) > 0.01f);
+    // ...and squashes and stretches: tall in the air, short over the planted foot.
+    CHECK(scaleOf(run, bones.body).y > 1.0f);
+    CHECK(scaleOf(at(1.0f, 0.0f, 0.0f), bones.body).y < 1.0f);
+}
+
+TEST_CASE("animation: turns bank, stops plant, jumps crouch, stretch and tuck, landings squash") {
+    const CharacterDb& db = realDb();
+    const CharacterBuild b = buildCharacter(db, defaultAppearance(db, "bunnyfolk", "adventurer"), kAllMaterials);
+    const HumanoidBones& bones = b.shape.bones;
+    engine::Pose pose;
+    CharacterMotion turning;
+    turning.walkAmount = 1.0f;
+    turning.run = 1.0f;
+    turning.speed = 5.0f;
+    turning.turn = 1.0f;  // turning left
+    animateCharacter(b.shape, b.rig, turning, pose);
+    CHECK(rotationOf(pose, bones.root).z > 0.1f);  // leaning left, into the turn
+    CHECK(pose.rootOffset.x < 0.0f);               // over the feet, not swinging them out
+
+    CharacterMotion braking;
+    braking.walkAmount = 0.5f;
+    braking.speed = 2.0f;
+    braking.accel = -1.0f;
+    animateCharacter(b.shape, b.rig, braking, pose);
+    CHECK(rotationOf(pose, bones.legL).x > 0.25f);  // a foot planted ahead
+    CHECK(rotationOf(pose, bones.body).x > 0.0f);   // leaning back
+
+    CharacterMotion takeoff;
+    takeoff.takeoff = 1.0f;
+    animateCharacter(b.shape, b.rig, takeoff, pose);
+    CHECK(scaleOf(pose, bones.body).y < 1.0f);  // the first frames crouch
+    takeoff.takeoff = 0.5f;
+    takeoff.air = 1.0f;
+    takeoff.verticalSpeed = 7.0f;
+    animateCharacter(b.shape, b.rig, takeoff, pose);
+    CHECK(scaleOf(pose, bones.body).y > 1.05f);  // then stretch
+    CharacterMotion apex;
+    apex.air = 1.0f;
+    animateCharacter(b.shape, b.rig, apex, pose);
+    CHECK(rotationOf(pose, bones.legL).x > 0.6f);    // tucked
+    CHECK(scaleOf(pose, bones.legL).y < 0.85f);
+    CharacterMotion falling = apex;
+    falling.verticalSpeed = -9.0f;
+    animateCharacter(b.shape, b.rig, falling, pose);
+    CHECK(rotationOf(pose, bones.legL).x < 0.6f);    // reaching down
+    CHECK(rotationOf(pose, bones.armR).z > 1.0f);    // arms up for balance
+
+    CharacterMotion landing;
+    landing.land = 1.0f;
+    animateCharacter(b.shape, b.rig, landing, pose);
+    CHECK(pose.rootOffset.y < -0.08f * b.shape.hipHeight);  // sunk
+    CHECK(scaleOf(pose, bones.body).y < 1.0f);
+    const auto [l, r] = feet(b, pose);
+    CHECK(std::fabs(std::min(l.y, r.y)) < 0.02f);  // ...with the feet still on the ground
 }
