@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "engine/ui/ui_batch.h"
+#include "game/equipment/equipment.h"
 #include "game/items/inventory.h"
 #include "game/trade/trade.h"
 #include "game/ui/crafting_panel.h"
@@ -42,7 +43,7 @@ public:
     static constexpr int kMinStockRows = 2;
 
     // Which slots a slot view shows.
-    enum class Group { Hotbar, Backpack, Chest, Stock };
+    enum class Group { Hotbar, Backpack, Chest, Stock, Equipment };  // Equipment: index is the EquipSlot
     struct SlotView {
         Group group;
         int index;  // within its group
@@ -60,6 +61,7 @@ public:
         engine::UiRect footer;    // ...and the purse line under it
         engine::UiRect wallet;    // the backpack's title row, where the wallet shows
         int stockRows = 0;        // the trade window's rows of stock
+        engine::UiRect equipStats;  // the inventory window: the line under the equipment slots
     };
     // Where everything goes for a window size (pure). The backpack panel ends with its
     // hotbar row; the chest window puts the chest's grid to the left of it (above, when
@@ -109,6 +111,10 @@ public:
         std::string_view traderLine{};
         // What items are worth, for the tooltip's details (held Shift; null: not shown).
         const ItemValues* values = nullptr;
+        // The inventory window's Equipment panel (game/equipment): what's worn (null: no
+        // panel's slots work) and what it all gives.
+        PlayerEquipment* equipment = nullptr;
+        EquipStats equipStats{};
     };
     // Mouse clicks and the wheel, once per tick. Stacks dropped outside the windows are
     // appended to `drops`; a click on Craft fills `craft`, one on a trade slot `trade`.

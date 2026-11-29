@@ -52,7 +52,7 @@ std::optional<ItemSelector> ItemSelector::parse(std::string_view word) {
     const std::string_view what = word.substr(0, colon), value = word.substr(colon + 1);
     if (value.empty()) return std::nullopt;
     if (what == "category") {
-        for (int i = 0; i <= static_cast<int>(ItemCategory::Misc); ++i) {
+        for (int i = 0; i <= static_cast<int>(kLastCategory); ++i) {
             if (categoryName(static_cast<ItemCategory>(i)) == value) {
                 s.kind = Kind::Category;
                 s.category = static_cast<ItemCategory>(i);

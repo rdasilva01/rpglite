@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 
+#include "game/equipment/equipment_save.h"
 #include "game/palette.h"
 #include "game/world/props.h"
 
@@ -453,7 +454,7 @@ bool readForging(SaveLine& l, SaveGame& g) {
 }
 
 // The sections in file order. New ones go anywhere (readers don't care about the order).
-constexpr std::array<SaveSectionDef, 13> kSections = {{
+constexpr std::array<SaveSectionDef, 14> kSections = {{
     {"game", writeGame, readGame},
     {"clock", writeClock, readClock},
     {"player", writePlayer, readPlayer},
@@ -467,6 +468,7 @@ constexpr std::array<SaveSectionDef, 13> kSections = {{
     {"wallet", writeWallet, readWallet},
     {"vendors", writeVendors, readVendors},
     {"forging", writeForging, readForging},
+    {"equipment", writeEquipment, readEquipment},  // game/equipment/equipment_save.cpp
 }};
 
 }  // namespace

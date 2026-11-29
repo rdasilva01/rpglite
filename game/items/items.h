@@ -11,13 +11,15 @@
 
 #include "engine/gfx/color.h"
 #include "engine/gfx/texture_array.h"
+#include "game/equipment/equip_def.h"
 #include "game/items/inventory.h"
 #include "game/items/loot.h"
 #include "game/palette.h"
 
 namespace rpg {
 
-enum class ItemCategory : std::uint8_t { Material, Food, Tool, Weapon, Misc };
+enum class ItemCategory : std::uint8_t { Material, Food, Tool, Weapon, Misc, Armor };
+inline constexpr ItemCategory kLastCategory = ItemCategory::Armor;
 
 // Weapon classes: each fights with its own moveset (data/weapons.txt).
 enum class WeaponClass : std::uint8_t { None, Sword, Axe, Spear, Dagger, Hammer, Bow, Staff, Pickaxe };
@@ -91,6 +93,9 @@ struct ItemDef {
     // A book (`teaches <technique>`): reading it (RMB in hand) teaches a forging
     // technique (data/forging.txt). Empty: not a book.
     std::string teaches;
+    // Armor and accessories (`equip <slot>`, `wear <piece>`; game/equipment): where it's
+    // worn, what it gives and how it looks on the figure. Empty slot: not wearable.
+    EquipDef equip;
 };
 
 // What a quality does (`quality` lines in data/items.txt; see ItemStack::quality): its
@@ -104,6 +109,7 @@ struct QualityDef {
     float damage = 1.0f;
     float power = 1.0f;
     float value = 1.0f;
+    float defense = 1.0f;  // armor's defense (game/equipment)
 };
 // The agreed table, used for any level data/items.txt doesn't set.
 const QualityDef& defaultQuality(int level);

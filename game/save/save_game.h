@@ -13,6 +13,7 @@
 #include "engine/math/vec.h"
 #include "game/character/appearance.h"
 #include "game/creatures/creatures.h"
+#include "game/equipment/equipment.h"
 #include "game/items/inventory.h"
 #include "game/save/save_format.h"
 #include "game/trade/trade.h"
@@ -45,7 +46,7 @@ struct SavedPlayer {
     float facing = 0.0f;
     float cameraYaw = 0.0f, cameraPitch = -0.45f, cameraDistance = 4.5f;  // the follow camera
     float health = 100.0f, stamina = 100.0f, mana = 100.0f;
-    Appearance look;  // race, class, hair and colors (equipment comes later)
+    Appearance look;  // race, class, hair and colors (what's worn is SaveGame::equipment)
     // Where a defeat brings them back when they haven't entered a settlement (where the
     // game started), and the last settlement entered (a point inside it: its center).
     engine::Vec3 respawn;
@@ -80,6 +81,8 @@ struct SaveGame {
     TradeState trade;
     // Forging ([forging]): the tricks discovered and techniques read in books.
     std::set<std::string> forgingKnown;
+    // Equipment ([equipment], game/equipment/equipment_save.cpp): what the player wears.
+    PlayerEquipment equipment;
 };
 
 // One section of the file: its name, and how to write it and read one of its lines (false:

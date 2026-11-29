@@ -27,7 +27,8 @@ using Looks = std::vector<std::pair<std::string, Appearance>>;
 
 }  // namespace
 
-void CharacterLineup::build(const CharacterDb& db, const MaterialLookup& layerOf) {
+void CharacterLineup::build(const CharacterDb& db, const MaterialLookup& layerOf,
+                            const std::function<void(Appearance&)>& dress) {
     entries_.clear();
     rows_.clear();
 
@@ -63,7 +64,9 @@ void CharacterLineup::build(const CharacterDb& db, const MaterialLookup& layerOf
         for (std::size_t i = 0; i < looks.size(); ++i) {
             Entry e;
             e.model = std::make_unique<CharacterModel>();
-            e.model->upload(buildCharacter(db, looks[i].second, layerOf));
+            Appearance look = looks[i].second;
+            if (dress) dress(look);  // equipment worn by everyone
+            e.model->upload(buildCharacter(db, look, layerOf));
             e.label = looks[i].first;
             e.position = {-half + kSpacing * static_cast<float>(i), 0.0f, z};
             e.timeOffset = 7.3f * static_cast<float>(entries_.size());

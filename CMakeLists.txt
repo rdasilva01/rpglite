@@ -167,6 +167,14 @@ add_library(game STATIC
   game/world/terrain.cpp
   game/world/world.cpp
 )
+# Equipment: worn armor and accessories, their slots, look and defense.
+target_sources(game PRIVATE
+  game/equipment/equip_def.cpp
+  game/equipment/equipment.cpp
+  game/equipment/equipment_app.cpp
+  game/equipment/equipment_panel.cpp
+  game/equipment/equipment_save.cpp
+)
 target_link_libraries(game PUBLIC engine)
 # Shaders and data/ are read from the source tree at runtime, so edits show up with F5 and no rebuild.
 target_compile_definitions(game PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
@@ -228,6 +236,10 @@ if(RPGLITE_BUILD_TESTS)
     tests/world/props_test.cpp
     tests/world/settlements_test.cpp
     tests/world/terrain_test.cpp
+  )
+  # Equipment's tests.
+  target_sources(rpglite_tests PRIVATE
+    tests/equipment/equipment_test.cpp
   )
   target_link_libraries(rpglite_tests PRIVATE game doctest::doctest)
   # Tests check that the real data files parse.

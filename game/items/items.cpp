@@ -37,7 +37,7 @@ constexpr const char* kUnknownIcon[kIconSize] = {
 };
 
 std::optional<ItemCategory> parseCategory(std::string_view word) {
-    for (int i = 0; i <= static_cast<int>(ItemCategory::Misc); ++i) {
+    for (int i = 0; i <= static_cast<int>(kLastCategory); ++i) {
         if (categoryName(static_cast<ItemCategory>(i)) == word) return static_cast<ItemCategory>(i);
     }
     return std::nullopt;
@@ -84,7 +84,7 @@ public:
             current_->def.description = rest;
         } else if (key == "category") {
             const std::optional<ItemCategory> category = words.size() == 2 ? parseCategory(words[1]) : std::nullopt;
-            if (!category) return error("expected 'category material|food|tool|weapon|misc'");
+            if (!category) return error("expected 'category material|food|tool|weapon|armor|misc'");
             current_->def.category = *category;
         } else if (key == "weapon") {
             const std::optional<WeaponClass> weapon = words.size() == 2 ? parseWeapon(words[1]) : std::nullopt;
@@ -138,10 +138,14 @@ public:
             current_->iconFrom = std::string(words[1]);
         } else if (key == "recolor") {
             parseRecolor(words);
+        } else if (key == "equip" || key == "wear") {  // armor and accessories (game/equipment)
+            const std::string problem = key == "equip" ? parseEquipLine(words, current_->def.equip)
+                                                       : parseWearLine(words, current_->def.equip);
+            if (!problem.empty()) return error(problem);
         } else {
             error("unknown key '" + std::string(key) +
                   "' (keys: item name category weapon stack damage speed reach tier tool look food places teaches "
-                  "value size desc icon icon_from recolor color outline; top level: quality color)");
+                  "equip wear value size desc icon icon_from recolor color outline; top level: quality color)");
         }
     }
 
@@ -198,6 +202,10 @@ public:
                 }
             }
             if (!ok) continue;
+            if (const std::string problem = checkEquip(item.def.equip); !problem.empty()) {
+                errors_.push_back("line " + std::to_string(item.line) + ": item '" + item.def.id + "': " + problem);
+                continue;
+            }
             if (item.outline) outlineIcon(item.def.icon);
             if (item.def.name.empty()) item.def.name = item.def.id;
             if (!item.def.tool.empty() && item.def.toolTier <= 0) item.def.toolTier = std::max(1, item.def.tier);
@@ -244,7 +252,7 @@ private:
         const std::optional<int> level = words.size() >= 3 ? engine::parseInt(words[1]) : std::nullopt;
         if (!level || *level < kMinQuality || *level > kMaxQuality) {
             return error("expected 'quality <" + std::to_string(kMinQuality) + ".." + std::to_string(kMaxQuality) +
-                         "> <name> [damage=x] [power=x] [value=x] [color=<palette color>]'");
+                         "> <name> [damage=x] [power=x] [value=x] [defense=x] [color=<palette color>]'");
         }
         QualityDef def = defaultQuality(*level);
         def.name = std::string(words[2]);
@@ -266,8 +274,10 @@ private:
                 def.power = *v;
             } else if (name == "value") {
                 def.value = *v;
+            } else if (name == "defense") {
+                def.defense = *v;
             } else {
-                return error("quality: unknown setting '" + std::string(name) + "' (damage power value color)");
+                return error("quality: unknown setting '" + std::string(name) + "' (damage power value defense color)");
             }
         }
         out_.setQuality(def);
@@ -396,6 +406,7 @@ std::string_view categoryName(ItemCategory category) {
         case ItemCategory::Tool: return "tool";
         case ItemCategory::Weapon: return "weapon";
         case ItemCategory::Misc: return "misc";
+        case ItemCategory::Armor: return "armor";
     }
     return "misc";
 }
@@ -417,12 +428,12 @@ std::string_view weaponClassName(WeaponClass weapon) {
 
 const QualityDef& defaultQuality(int level) {
     static const std::array<QualityDef, kQualityCount> table = {{
-        {-1, "Flawed", Pal::Slate, 0.85f, 0.85f, 0.5f},
-        {0, "Common", Pal::Stone, 1.0f, 1.0f, 1.0f},
-        {1, "Fine", Pal::Forest, 1.08f, 1.08f, 1.5f},
-        {2, "Superior", Pal::Denim, 1.16f, 1.16f, 2.5f},
-        {3, "Masterwork", Pal::Violet, 1.28f, 1.28f, 5.0f},
-        {4, "Legendary", Pal::Ochre, 1.4f, 1.4f, 10.0f},
+        {-1, "Flawed", Pal::Slate, 0.85f, 0.85f, 0.5f, 0.85f},
+        {0, "Common", Pal::Stone, 1.0f, 1.0f, 1.0f, 1.0f},
+        {1, "Fine", Pal::Forest, 1.08f, 1.08f, 1.5f, 1.08f},
+        {2, "Superior", Pal::Denim, 1.16f, 1.16f, 2.5f, 1.16f},
+        {3, "Masterwork", Pal::Violet, 1.28f, 1.28f, 5.0f, 1.28f},
+        {4, "Legendary", Pal::Ochre, 1.4f, 1.4f, 10.0f, 1.4f},
     }};
     return table[static_cast<std::size_t>(clampQuality(level) - kMinQuality)];
 }
@@ -456,6 +467,7 @@ float ItemDef::groundSize() const {
         case ItemCategory::Food: return 0.32f;
         case ItemCategory::Material: return 0.4f;
         case ItemCategory::Misc: return 0.3f;
+        case ItemCategory::Armor: return 0.55f;
     }
     return 0.4f;
 }
