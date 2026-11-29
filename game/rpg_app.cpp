@@ -867,11 +867,12 @@ InventoryScreen::Context RpgApp::screenContext(engine::AppContext& ctx) {
     context.recipes = &workshop_.recipes();
     context.skills = &skills_.db();
     context.playerSkills = &playerSkills_;
-    context.shift = ctx.input.shiftDown();
+    context.shift = ctx.input.shiftDown() || options_.holdShift;
     context.forgeable = [this](const RecipeDef& recipe) { return forging_.forgeable(recipe, items_.db()); };
     context.coins = trading_.coins();
     context.coinFlash = trading_.flash();
     context.walletItem = kCoinItem;
+    context.values = &trading_.values();
     if (screen_.mode() == InventoryScreen::Mode::Trade) {
         context.trade = trading_.desk();
         context.traderName = trading_.traderName();

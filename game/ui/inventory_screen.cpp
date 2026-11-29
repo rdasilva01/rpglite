@@ -7,6 +7,8 @@
 #include "engine/platform/input.h"
 #include "engine/ui/font.h"
 #include "game/items/items.h"
+#include "game/skills/skills.h"
+#include "game/trade/values.h"
 
 namespace rpg {
 namespace {
@@ -532,6 +534,65 @@ void InventoryScreen::drawTooltip(engine::UiBatch& batch, const Context& ctx, co
     }
     if (def && !def->teaches.empty()) {
         extras.insert(extras.begin(), {"RMB in hand: read it", Pal::Violet});
+    }
+    // The details (held Shift): what it really does with this quality and the player's skill.
+    std::vector<Extra> details;
+    if (def) {
+        const auto num = [](float v) {
+            char text[24];
+            std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(v));
+            std::string out = text;
+            if (out.size() > 2 && out.compare(out.size() - 2, 2, ".0") == 0) out.resize(out.size() - 2);
+            return out;
+        };
+        const auto percent = [](float scale) {
+            const int p = static_cast<int>(std::lround((scale - 1.0f) * 100.0f));
+            return (p >= 0 ? "+" : "") + std::to_string(p) + "%";
+        };
+        if (def->weapon != WeaponClass::None && def->damage > 0.0f) {
+            float skillScale = 1.0f;
+            std::string why = "base " + num(def->damage);
+            if (stack.quality != 0) why += ", " + quality.name + " " + percent(quality.damage);
+            if (ctx.skills && ctx.playerSkills) {
+                if (const SkillDef* skill = ctx.skills->forWeapon(def->weapon)) {
+                    skillScale = ctx.playerSkills->damageScale(*ctx.skills, skill);
+                    if (std::fabs(skillScale - 1.0f) > 0.004f) {
+                        why += ", " + skill->name + " " + std::to_string(ctx.playerSkills->level(*ctx.skills, skill->id)) +
+                               " " + percent(skillScale);
+                    }
+                }
+            }
+            details.push_back({"Damage per hit: " + num(def->damage * quality.damage * skillScale), Pal::Black});
+            if (why != "base " + num(def->damage)) details.push_back({"  " + why, Pal::Slate});
+            details.push_back({"Speed " + num(def->attackSpeed) + "x   Reach " + num(def->reach) + "x", Pal::Black});
+        }
+        if (!def->tool.empty()) {
+            details.push_back({"Tool: " + def->tool + ", tier " + std::to_string(def->toolTier) + ", power " +
+                                   num(def->toolPower * quality.power),
+                               Pal::Black});
+        }
+        if (def->food.edible()) {
+            std::string food = "Restores " + num(def->food.heal) + " health";
+            if (def->food.stamina > 0.0f) food += ", " + num(def->food.stamina) + " stamina";
+            if (def->food.mana > 0.0f) food += ", " + num(def->food.mana) + " mana";
+            details.push_back({food, Pal::Black});
+        }
+        if (ctx.values) {
+            const float each = ctx.values->of(stack.item) * quality.value;
+            if (each > 0.0f) {
+                details.push_back({"Worth about " + num(each) + (stack.count > 1 ? " coins each" : " coins"), Pal::Umber});
+            }
+        }
+        if (def->maxStack > 1) {
+            details.push_back({"Stack " + std::to_string(stack.count) + " / " + std::to_string(def->maxStack), Pal::Slate});
+        }
+    }
+    if (!details.empty()) {
+        if (ctx.shift) {
+            extras.insert(extras.begin(), details.begin(), details.end());
+        } else {
+            extras.insert(extras.begin(), {"Hold Shift: details", Pal::Slate});
+        }
     }
     const std::vector<std::string> lines =
         def ? engine::wrapText(batch.font(), def->description, kTooltipWidth) : std::vector<std::string>{};

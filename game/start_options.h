@@ -151,6 +151,7 @@ struct RpgOptions {
     float autosaveSeconds = 180.0f;
     float reloadAfter = 0.0f;
     bool noHud = false;  // --no-hud: draw the World view without any UI (clean recordings)
+    bool holdShift = false;  // --shift: windows act as if Shift were held (tooltip details, for screenshots)
     // A run for screenshots and checks (--quit-after, --screenshot, --freeze-after, or any
     // option that sets up a scene or drives the player): it neither loads nor writes the
     // user's real save; only --save-dir's.

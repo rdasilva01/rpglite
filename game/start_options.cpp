@@ -40,7 +40,7 @@ constexpr std::string_view kTestOptions[] = {
     "--hair", "--hair-color", "--talk", "--spawn-near-creature", "--crowd", "--hit-nearest", "--hand",
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
-    "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record",
+    "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift",
 };
 
 }  // namespace
@@ -60,6 +60,8 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             config.vsync = false;
         } else if (std::strcmp(arg, "--no-hud") == 0) {
             options.noHud = true;
+        } else if (std::strcmp(arg, "--shift") == 0) {
+            options.holdShift = true;
         } else if (std::strcmp(arg, "--record") == 0 && hasValue) {
             // --record <dir>,<fps>,<from seconds>,<seconds>: simulate exactly 1/fps per frame and
             // save the frames from <from> for <seconds> as <dir>/frame_00000.png..., then exit

@@ -19,6 +19,7 @@ class Input;
 namespace rpg {
 
 class Items;
+class ItemValues;
 
 // The inventory window (Tab / I), the chest window (E on a chest), the crafting window
 // (E on a station) and the trade window (E on a trader): grids of slots for the backpack,
@@ -106,6 +107,8 @@ public:
         const TradeDesk* trade = nullptr;
         std::string_view traderName{};
         std::string_view traderLine{};
+        // What items are worth, for the tooltip's details (held Shift; null: not shown).
+        const ItemValues* values = nullptr;
     };
     // Mouse clicks and the wheel, once per tick. Stacks dropped outside the windows are
     // appended to `drops`; a click on Craft fills `craft`, one on a trade slot `trade`.

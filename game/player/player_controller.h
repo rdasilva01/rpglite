@@ -162,6 +162,10 @@ private:
     // its carry: Moveset::carry when running), off while actions and the stance pose the
     // hand.
     engine::Vec3 steadied(const CharacterMotion& motion, const PlayerPoseLayers& layers, engine::Vec3 grip) const;
+    // How much the hand carries what it holds (0..1): moving, and no action or stance posing it.
+    float carryStrength(const CharacterMotion& motion, const PlayerPoseLayers& layers) const;
+    // Walking with something in hand, that arm keeps only kHeldArmSwing of its swing.
+    void calmHeldArm(const CharacterMotion& motion, const PlayerPoseLayers& layers);
 
     CharacterModel model_;
     PlayerState body_, prevBody_;

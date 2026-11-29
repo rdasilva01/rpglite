@@ -17,7 +17,8 @@ constexpr float kAnimationClockWrap = 3600.0f;  // character idle animation time
 constexpr Vec3 kStraightElbow{0.12f, 0.0f, 0.0f};  // an attack's elbow when it doesn't key one
 constexpr Vec3 kStraightKnee{-0.05f, 0.0f, 0.0f};
 // How much of the arm swing the hand takes out of a held item, walking and running.
-constexpr float kSteadyWalk = 0.85f, kSteadyRun = 0.7f;
+constexpr float kSteadyWalk = 0.92f, kSteadyRun = 0.7f;
+constexpr float kHeldArmSwing = 0.3f;  // the share of the walk's swing the arm holding something keeps
 constexpr float kWalkTilt = 0.3f;  // walking, a held item tips forward-down from the rest arm's angle
 constexpr Vec3 kHeldRunArm{0.4f, 0.0f, 0.1f};  // running, the weapon arm sweeps back this much less, and out
 
@@ -300,18 +301,44 @@ void PlayerController::layered(const PoseValues& keyed, float weight, engine::Po
     if (feet) keepFeet(model_.shape(), model_.rig(), basePose_, baseFeet_, pose, {1.0f - keyedL, 1.0f - keyedR});
 }
 
-Vec3 PlayerController::steadied(const CharacterMotion& motion, const PlayerPoseLayers& layers, Vec3 grip) const {
-    const HumanoidBones& b = model_.shape().bones;
-    const bool left = layers.leftHand;
-    const int arm = left ? b.armL : b.armR, fore = left ? b.forearmL : b.forearmR;
-    if (arm < 0 || fore < 0 || !alive()) return grip;
+float PlayerController::carryStrength(const CharacterMotion& motion, const PlayerPoseLayers& layers) const {
+    if (!alive()) return 0.0f;
     // Not while an attack, the aim or eating moves the hand, nor in the combat stance.
     float action = 0.0f;
     for (std::size_t i = 0; i < PoseValues::kCount; ++i) {
         if (layers.attack.set[i]) action = std::max(action, layers.attack.weight[i] * layers.attackWeight);
     }
-    const float strength = strideShare(motion) * (1.0f - engine::clamp(action, 0.0f, 1.0f)) *
-                           (1.0f - engine::clamp(layers.ready, 0.0f, 1.0f));
+    return strideShare(motion) * (1.0f - engine::clamp(action, 0.0f, 1.0f)) *
+           (1.0f - engine::clamp(layers.ready, 0.0f, 1.0f));
+}
+
+void PlayerController::calmHeldArm(const CharacterMotion& motion, const PlayerPoseLayers& layers) {
+    const HumanoidBones& b = model_.shape().bones;
+    const bool left = layers.leftHand;
+    const int arm = left ? b.armL : b.armR, fore = left ? b.forearmL : b.forearmR;
+    if (!layers.hasCarry || arm < 0 || fore < 0) return;
+    // Walking only: the run's swept-back arms keep their own carry.
+    const float calm = (1.0f - kHeldArmSwing) * carryStrength(motion, layers) * (1.0f - armTrail(motion));
+    if (calm <= 1e-3f) return;
+    const auto stance = [&](PoseBone bone) {
+        const auto i = static_cast<std::size_t>(bone);
+        return layers.stance.set[i] ? layers.stance.value[i] * layers.stance.weight[i] : Vec3{};
+    };
+    const ArmRest rest = armRest(motion, left);
+    const Vec3 upper = rest.upper + stance(left ? PoseBone::ArmL : PoseBone::ArmR);
+    const Vec3 elbow{rest.elbow + stance(left ? PoseBone::ElbowL : PoseBone::ElbowR).x, 0.0f, 0.0f};
+    Vec3& armRot = pose_.rotation[static_cast<std::size_t>(arm)];
+    Vec3& foreRot = pose_.rotation[static_cast<std::size_t>(fore)];
+    armRot = engine::lerp(armRot, upper, calm);
+    foreRot = engine::lerp(foreRot, elbow, calm);
+}
+
+Vec3 PlayerController::steadied(const CharacterMotion& motion, const PlayerPoseLayers& layers, Vec3 grip) const {
+    const HumanoidBones& b = model_.shape().bones;
+    const bool left = layers.leftHand;
+    const int arm = left ? b.armL : b.armR, fore = left ? b.forearmL : b.forearmR;
+    if (arm < 0 || fore < 0) return grip;
+    const float strength = carryStrength(motion, layers);
     if (strength <= 1e-3f) return grip;
     const Mat4 hand = engine::eulerRotation(pose_.rotation[static_cast<std::size_t>(arm)]) *
                       engine::eulerRotation(pose_.rotation[static_cast<std::size_t>(fore)]);  // in the chest's frame
@@ -433,7 +460,9 @@ void PlayerController::collect(float alpha, const PlayerPoseLayers& layers, cons
         engine::blendPose(pose_, down, fall);
     }
 
-    // Walking and running, the hand steadies what it holds against the arm's swing.
+    // Walking and running, the hand steadies what it holds against the arm's swing; walking,
+    // that arm also swings much less, so the item doesn't sweep back and forth.
+    calmHeldArm(motion, layers);
     grip = steadied(motion, layers, grip);
 
     CharacterInstance c;
