@@ -48,6 +48,7 @@ constexpr std::string_view kTestOptions[] = {
 // --- the command line --------------------------------------------------------------------------
 
 bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOptions& options) {
+    bool foreground = false;
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
         const bool hasValue = i + 1 < argc;
@@ -286,6 +287,8 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.autosaveSeconds = std::max(0.0f, std::strtof(argv[++i], nullptr));  // seconds between autosaves, 0: off
         } else if (std::strcmp(arg, "--reload-after") == 0 && hasValue) {
             options.reloadAfter = std::strtof(argv[++i], nullptr);  // simulated seconds, then F9 (reload the save) once
+        } else if (std::strcmp(arg, "--foreground") == 0) {
+            foreground = true;  // a scripted run that still takes the focus and the real mouse
         } else {
             engine::logError("unknown argument: %s", arg);
             return false;
@@ -295,6 +298,10 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
         config.quitAfterFrames = 60;
     }
     if (options.view != View::World) options.testRun = true;
+    // Scripted runs (screenshots, recordings, --quit-after...) open in the background: no
+    // focus taken, the real mouse never moved or grabbed.
+    const bool scripted = config.quitAfterFrames > 0 || config.screenshotPath || config.recordDir || options.testRun;
+    config.background = scripted && !foreground;
     return true;
 }
 
