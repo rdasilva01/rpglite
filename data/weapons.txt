@@ -313,9 +313,9 @@ attack guard
 # (a leap into a two-handed chop with a shockwave); LH hooking chop, HL haft bash (makes
 # them reel), LLH Splitting Chop (a huge charged chop: fells trees faster too)
 moveset axe
-  grip -140 0 -10
+  grip -100 0 -22
   carry -100 0 0
-  stance arm_r 14 0 16
+  stance arm_r 12 0 18
   trail StoneLight
 
 attack cleave
@@ -905,9 +905,9 @@ attack guard
 # HHH Earthshaker (a leap into the biggest smash, it pops them up), HHL Home Run (a huge
 # sideways swing that sends them flying); LH uppercut smash, HL low knockback sweep
 moveset hammer
-  grip -140 0 -10
+  grip -100 0 -20
   carry -100 0 0
-  stance arm_r 18 0 16
+  stance arm_r 16 0 18
   trail StoneLight
 
 attack swing
@@ -1298,9 +1298,9 @@ attack bolt3
 # H heave (hold to charge), HH another, HHH Quake Strike (a charged slam with a shockwave);
 # LH heave, HL pick, LLH Deep Strike (the heaviest charged pick)
 moveset pickaxe
-  grip -140 0 -10
+  grip -100 0 -22
   carry -100 0 0
-  stance arm_r 14 0 16
+  stance arm_r 12 0 18
   trail StoneLight
 
 attack pick
