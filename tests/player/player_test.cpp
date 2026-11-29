@@ -245,11 +245,11 @@ TEST_CASE("player: W walks, Shift runs, Caps Lock's always-run swaps them; runni
     };
     const PlayerTuning tuning;
     const Result walk = after(true, false), run = after(false, false), sprint = after(false, true);
-    CHECK(walk.speed == doctest::Approx(tuning.walkPace).epsilon(0.02));
-    CHECK(walk.speed == doctest::Approx(3.0f).epsilon(0.1));
+    CHECK(walk.speed == doctest::Approx(PlayerController::kWalkPace).epsilon(0.02));
+    CHECK(walk.speed == doctest::Approx(3.3f).epsilon(0.1));
     CHECK(walk.stride <= tuning.walkStrideLegs * 0.36f + 1e-3f);
     CHECK(walk.stride < strideFor(walk.speed, 0.36f));
-    CHECK(run.speed == doctest::Approx(tuning.walkSpeed).epsilon(0.02));
+    CHECK(run.speed == doctest::Approx(PlayerController::kRunPace).epsilon(0.02));
     CHECK(run.stamina == doctest::Approx(100.0f));
     CHECK(walk.stamina == doctest::Approx(100.0f));
     CHECK(sprint.speed > run.speed);

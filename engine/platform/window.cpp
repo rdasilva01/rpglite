@@ -74,6 +74,10 @@ bool Window::create(const WindowDesc& desc) {
 }
 
 void Window::destroy() {
+    if (cursor_) {
+        SDL_DestroyCursor(cursor_);
+        cursor_ = nullptr;
+    }
     if (context_) {
         SDL_GL_DestroyContext(context_);
         context_ = nullptr;
@@ -126,6 +130,25 @@ void Window::setRelativeMouseMode(bool enabled) {
 
 void Window::warpMouse(float x, float y) {
     SDL_WarpMouseInWindow(window_, x, y);
+}
+
+bool Window::setCursorImage(const unsigned char* rgba, int width, int height, int hotX, int hotY) {
+    SDL_Surface* surface =
+        SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32, const_cast<unsigned char*>(rgba), width * 4);
+    if (!surface) {
+        logError("cursor surface failed: %s", SDL_GetError());
+        return false;
+    }
+    SDL_Cursor* cursor = SDL_CreateColorCursor(surface, hotX, hotY);  // copies the pixels
+    SDL_DestroySurface(surface);
+    if (!cursor) {
+        logError("cursor failed: %s", SDL_GetError());
+        return false;
+    }
+    SDL_SetCursor(cursor);
+    if (cursor_) SDL_DestroyCursor(cursor_);
+    cursor_ = cursor;
+    return true;
 }
 
 }  // namespace engine

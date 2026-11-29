@@ -111,6 +111,8 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
     tuning.height = height();
     tuning.strideLeg = model_.rigged() ? model_.shape().hipHeight : 0.36f;  // planted feet keep up with the ground
     tuning.fullStrideSpeed = 1.0f;
+    tuning.walkSpeed = kRunPace;
+    tuning.walkPace = kWalkPace;
     walking_ = intent.walk && !intent.sprint;
     if (walking_) {  // the walk: a brisk pace with short, quick strides (a foot always down)
         tuning.walkSpeed = tuning.walkPace;
@@ -161,9 +163,9 @@ void PlayerController::move(const PlayerIntent& intent, float cameraYaw, float d
     const float now = speed();
     // Walking reads as a walk at its whole pace: the run only blends in above it (a dash,
     // a knock), else from 2.2 m/s.
-    const float runFrom = walking_ && !drive_.dash ? PlayerTuning{}.walkPace + 0.4f : 2.2f;
+    const float runFrom = walking_ && !drive_.dash ? kWalkPace + 0.4f : 2.2f;
     ease(motion_.run, smoothstep((now - runFrom) / 2.2f), 14.0f);
-    ease(motion_.sprint, engine::clamp((now - 5.4f) / 3.2f, 0.0f, 1.0f), 10.0f);
+    ease(motion_.sprint, engine::clamp((now - (kRunPace + 0.4f)) / 3.1f, 0.0f, 1.0f), 10.0f);
     // (These two step whenever the speed or the turn starts or stops changing: eased in two
     // stages, the lean and the bank they drive start and settle smoothly.)
     const float accel = drive_.dash || !body_.onGround ? 0.0f : (now - lastSpeed_) / dt / 40.0f;

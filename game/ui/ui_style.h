@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <vector>
 
 #include "engine/gfx/color.h"
 #include "engine/ui/ui_batch.h"
@@ -29,6 +30,14 @@ inline constexpr int kTitle = 11;    // title row height (font height + gap)
 inline constexpr int kMargin = 10;   // from the screen edges
 
 engine::Rgba8 rgba(Pal entry, float alpha = 1.0f);
+
+// The mouse cursor: a pixel-art arrow in the palette (ink outline, Cream body, a Butter
+// edge), `scale` screen pixels per art pixel, the hot spot at its tip.
+struct CursorImage {
+    int width = 0, height = 0, hotX = 0, hotY = 0;
+    std::vector<engine::Rgba8> pixels;  // width x height, row 0 at the top
+};
+CursorImage cursorImage(int scale);
 
 // The screen in UI pixels.
 struct Canvas {

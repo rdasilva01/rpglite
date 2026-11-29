@@ -2,6 +2,7 @@
 
 struct SDL_Window;
 struct SDL_GLContextState;
+struct SDL_Cursor;
 union SDL_Event;
 
 namespace engine {
@@ -32,6 +33,10 @@ public:
     void setRelativeMouseMode(bool enabled);
     // Moves the cursor to (x, y) in window points (Input::mouseX/Y units).
     void warpMouse(float x, float y);
+    // Replaces the system mouse cursor with an image: `rgba` holds width x height pixels, 4
+    // bytes each (row 0 at the top), the hot spot at (hotX, hotY). Returns false (and keeps
+    // the current cursor) if the system refuses it.
+    bool setCursorImage(const unsigned char* rgba, int width, int height, int hotX, int hotY);
     // Window size in points (pixelWidth / pixelDensity).
     float pointWidth() const { return static_cast<float>(pixelWidth_) / pixelDensity(); }
     float pointHeight() const { return static_cast<float>(pixelHeight_) / pixelDensity(); }
@@ -46,6 +51,7 @@ public:
 private:
     SDL_Window* window_ = nullptr;
     SDL_GLContextState* context_ = nullptr;
+    SDL_Cursor* cursor_ = nullptr;
     int pixelWidth_ = 0;
     int pixelHeight_ = 0;
     bool minimized_ = false;

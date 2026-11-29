@@ -386,6 +386,8 @@ private:
     std::optional<Interactable> holdTarget_;  // E went down on a target with a hold action
     float holdTime_ = 0.0f;
     bool alwaysRun_ = false;       // Caps Lock: W runs and Shift walks (else W walks, Shift runs)
+    bool dodgeSprint_ = false;     // the dodge key (C, Left Alt) held on after a roll: sprinting on stamina
+    int cursorScale_ = 0;          // the pixel scale the mouse cursor was made at (0: not yet)
     bool cursorWanted_ = true;     // false after Esc released the mouse, until a click
     bool cursorCaptured_ = false;  // relative mouse mode is on
 

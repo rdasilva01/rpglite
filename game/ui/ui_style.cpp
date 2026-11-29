@@ -8,6 +8,30 @@
 
 namespace rpg::ui {
 
+CursorImage cursorImage(int scale) {
+    // '#' ink, 'o' Cream, '+' Butter (the lit edge), '.' clear. The tip is the hot spot.
+    static constexpr const char* kArt[] = {
+        "#..........", "##.........", "#+#........", "#++#.......", "#+oo#......", "#+ooo#.....",
+        "#+oooo#....", "#+ooooo#...", "#+oooooo#..", "#+ooooooo#.", "#+oooo#####", "#+oo#oo#...",
+        "#+o#.#oo#..", "#o#..#oo#..", "##....#oo#.", "......###..",
+    };
+    constexpr int kW = 11, kH = static_cast<int>(sizeof(kArt) / sizeof(kArt[0]));
+    scale = std::max(scale, 1);
+    CursorImage image;
+    image.width = kW * scale;
+    image.height = kH * scale;
+    image.pixels.assign(static_cast<std::size_t>(image.width * image.height), engine::Rgba8{0, 0, 0, 0});
+    for (int y = 0; y < image.height; ++y) {
+        for (int x = 0; x < image.width; ++x) {
+            const char c = kArt[y / scale][x / scale];
+            if (c == '.') continue;
+            image.pixels[static_cast<std::size_t>(y * image.width + x)] =
+                rgba(c == '#' ? Pal::Black : c == '+' ? Pal::Butter : Pal::Cream);
+        }
+    }
+    return image;
+}
+
 engine::Rgba8 rgba(Pal entry, float alpha) {
     engine::Rgba8 c = engine::toRgba8(color(entry));
     c.a = static_cast<std::uint8_t>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);

@@ -564,9 +564,12 @@ void animateCharacter(const CharacterShape& shape, const engine::Rig& rig, const
     }
     if (b.wingR >= 0) {
         const bool fairy = shape.wings == WingShape::Fairy;
-        const float rate = fairy ? (air > 0.3f ? 22.0f : 5.0f + 6.0f * run) : 1.6f;
-        const float amp = fairy ? (air > 0.3f ? 0.5f : 0.18f) : 0.08f;
-        const float flap = amp * (0.5f + 0.5f * std::sin(t * rate)) + (fairy ? 0.05f : 0.1f) * w + 0.2f * rush;
+        // Fixed rates blended by amounts: a rate that followed the pace would turn t * rate
+        // into a phase racing ahead (a buzz) whenever the pace changes.
+        const float beat = fairy ? engine::lerp(0.18f * (1.0f + 0.6f * run) * (0.5f + 0.5f * std::sin(t * 6.0f)),
+                                                0.5f * (0.5f + 0.5f * std::sin(t * 22.0f)), smoothstep(0.1f, 0.6f, air))
+                                 : 0.08f * (0.5f + 0.5f * std::sin(t * 1.6f));
+        const float flap = beat + (fairy ? 0.05f : 0.1f) * w + 0.2f * rush;
         set(pose, b.wingR, {0.0f, -flap, 0.0f});
         set(pose, b.wingL, {0.0f, flap, 0.0f});
     }

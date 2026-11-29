@@ -81,6 +81,10 @@ struct PlayerPoseLayers {
 // except for the model upload in build(); the rest is testable.
 class PlayerController {
 public:
+    // The player's paces (m/s): the walk (W) and the run (Shift), a little over PlayerTuning's
+    // defaults; the sprint (the dodge key held on after a roll, paying stamina) is sprintSpeed.
+    static constexpr float kWalkPace = 3.3f, kRunPace = 5.5f;
+
     static constexpr float kFlashFade = 4.0f;       // the hit flash fades in 1/4 s
     static constexpr float kHurtIframes = 0.6f;     // seconds the player can't be hurt after a hit
     static constexpr float kStaggerSeconds = 0.35f; // control lost after a hit

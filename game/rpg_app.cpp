@@ -550,6 +550,15 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
 }
 
 void RpgApp::render(engine::AppContext& ctx, float alpha) {
+    // The mouse cursor: the palette arrow, one size under the UI's pixel scale.
+    const int cursorScale =
+        std::max(2, ui::Canvas::forWindow(ctx.window.pixelWidth(), ctx.window.pixelHeight()).scale - 1);
+    if (cursorScale != cursorScale_) {
+        const ui::CursorImage cursor = ui::cursorImage(cursorScale);
+        ctx.window.setCursorImage(reinterpret_cast<const unsigned char*>(cursor.pixels.data()), cursor.width,
+                                  cursor.height, cursor.hotX, cursor.hotY);
+        cursorScale_ = cursorScale;
+    }
     if (reloadRequested_) {
         reloadRequested_ = false;
         const bool shadersOk = loadShaders();
@@ -1605,6 +1614,13 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
             hud_.toast(alwaysRun_ ? "Always run: on (Shift walks)" : "Always run: off (Shift runs)", {}, Pal::Black);
         }
         intent.walk = paceFor(input.down(Key::LShift) || input.down(Key::RShift), alwaysRun_) == Pace::Walk;
+        // Holding the dodge key on after a roll sprints, paying stamina (PlayerController).
+        const bool dodgeDown = input.down(Key::C) || input.down(Key::LAlt);
+        if (input.pressed(Key::C) || input.pressed(Key::LAlt)) dodgeSprint_ = true;
+        if (!dodgeDown) dodgeSprint_ = false;
+        intent.sprint = dodgeSprint_;
+    } else {
+        dodgeSprint_ = false;
     }
 
     // --autoharvest and --autofight: walk up to something (screenshots).
