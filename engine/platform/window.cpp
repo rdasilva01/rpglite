@@ -38,8 +38,13 @@ bool Window::create(const WindowDesc& desc) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
 #endif
 
-    window_ = SDL_CreateWindow(desc.title, desc.width, desc.height,
-                               SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    background_ = desc.background;
+    if (background_) {  // scripted runs: show it without taking the focus from what the user is doing
+        SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+        flags |= SDL_WINDOW_NOT_FOCUSABLE;
+    }
+    window_ = SDL_CreateWindow(desc.title, desc.width, desc.height, flags);
     if (!window_) {
         logError("SDL_CreateWindow failed: %s", SDL_GetError());
         destroy();
@@ -125,11 +130,26 @@ void Window::setTitle(const char* title) {
 }
 
 void Window::setRelativeMouseMode(bool enabled) {
+    if (background_) return;  // never grabs the user's mouse
     SDL_SetWindowRelativeMouseMode(window_, enabled);
 }
 
 void Window::warpMouse(float x, float y) {
+    if (background_) {  // the run's virtual mouse moves; the real one stays where the user left it
+        warpPending_ = true;
+        warpX_ = x;
+        warpY_ = y;
+        return;
+    }
     SDL_WarpMouseInWindow(window_, x, y);
+}
+
+bool Window::takeVirtualWarp(float& x, float& y) {
+    if (!warpPending_) return false;
+    warpPending_ = false;
+    x = warpX_;
+    y = warpY_;
+    return true;
 }
 
 bool Window::setCursorImage(const unsigned char* rgba, int width, int height, int hotX, int hotY) {
