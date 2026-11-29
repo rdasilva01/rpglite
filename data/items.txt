@@ -2113,10 +2113,10 @@ item fur_cloak
   category armor
   tier 1
   equip back defense=2
-  wear cloak main=fur_fawn trim=leather accent=Cream
-  desc A hide cloak lined with wool. Warm as a hearth.
+  wear cloak main=fur_wolf trim=leather accent=Cream
+  desc A grey fur cloak lined with wool. Warm as a hearth.
   icon_from wool_cloak
-  recolor s=Dirt S=Bark B=Cream Y=Ochre
+  recolor s=StoneLight S=Stone B=Cream Y=Ochre
 
 # Metal armor, by tier: helmet, cuirass (mail with plate shoulders), greaves, boots and
 # gauntlets. Copper (tier 2), iron (3), silver (4), gold (5), moonsteel (6).

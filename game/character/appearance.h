@@ -27,7 +27,7 @@ struct Appearance {
     // Bit i set: the race's feature i is present (features with chance < 1 vary).
     std::uint32_t features = ~0u;
     // Equipped items, per slot: a piece replaces the outfit's (kind None takes the slot
-    // off). Empty: the outfit's own piece. Items fill these later.
+    // off). Empty: the outfit's own piece. game/equipment's dress() fills them from what the player wears.
     std::array<std::optional<OutfitPiece>, kSlotCount> equipment;
 };
 

@@ -82,6 +82,7 @@ float aimFor(const ForgeSession& s, const TechniqueDef& t, int nth) {
 struct Played {
     ForgeScore score;
     ForgePiece piece;
+    std::string script;  // as --forge-script plays it
 };
 
 // One piece of an armor class, its instructions (plus `extra` before them) played well.
@@ -96,22 +97,30 @@ Played forgeArmor(const ForgeDb& db, EquipSlot slot, const std::vector<std::stri
     const auto wait = [&](float seconds) {
         for (float t = 0.0f; t < seconds; t += 1.0f / 60.0f) s.tick(1.0f / 60.0f, 10.0f);
     };
+    Played out;
     for (const std::string& step : steps) {
         const TechniqueDef* t = db.technique(step);
         REQUIRE_MESSAGE(t, step);
+        if (!out.script.empty()) out.script += ",";
         if (t->kind == TechniqueKind::Quench) {
             s.quench(10.0f);
+            out.script += "quench";
             break;
         }
         if (s.heat() < 0.55f) {
             s.reheat(true);
             wait(db.tuning().furnace + 0.1f);
+            out.script += "reheat,";
         }
         const std::size_t index = static_cast<std::size_t>(t - db.techniques().data());
-        s.strikeWith(*t, aimFor(s, *t, nth[index]++), std::clamp(t->ideal + timingOffset, 0.0f, 1.0f), 10.0f);
+        const float x = aimFor(s, *t, nth[index]++);
+        const float power = std::clamp(t->ideal + timingOffset, 0.0f, 1.0f);
+        s.strikeWith(*t, x, power, 10.0f);
+        char text[64];
+        std::snprintf(text, sizeof(text), "%s:%.1f:%.2f", step.c_str(), static_cast<double>(x), static_cast<double>(power));
+        out.script += text;
         wait(0.45f);
     }
-    Played out;
     out.piece = s.piece();
     out.score = scoreForge(db, s.forgeClass(), "iron", s.piece(), s.log(), {});
     return out;
@@ -216,5 +225,15 @@ TEST_CASE("armor forging: shapes" * doctest::skip()) {
         std::printf("class %s (fit %.2f)\n  steps %s\n  billet %g\n  shape\n", plan.slot, static_cast<double>(fit), plan.steps,
                     static_cast<double>(plan.billet));
         for (const std::string& row : rows) std::printf("    %s\n", row.c_str());
+    }
+}
+
+// A decent smith's scripts for --forge-script: rpglite_tests -tc="armor forging: scripts" --no-skip
+TEST_CASE("armor forging: scripts" * doctest::skip()) {
+    const ForgeDb& db = gameDb();
+    for (const EquipSlot slot : kArmorSlots) {
+        const Played p = forgeArmor(db, slot, db.forArmor(slot)->expanded());
+        std::printf("%s (quality %d, fit %.2f): %s\n", std::string(equipSlotName(slot)).c_str(), p.score.quality,
+                    static_cast<double>(p.score.fit), p.script.c_str());
     }
 }
