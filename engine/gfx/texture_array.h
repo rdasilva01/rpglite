@@ -5,8 +5,17 @@
 
 namespace engine {
 
+// How a texture array is sampled.
+enum class TextureFilter {
+    // Nearest when magnified (crisp pixels), trilinear mipmaps when minified, repeat
+    // wrapping. For textures on 3D surfaces.
+    Mipmapped,
+    // Nearest always, no mipmaps, clamped edges. For pixel art drawn at whole-number
+    // scales (UI icons and glyphs).
+    Pixel,
+};
+
 // A GL_TEXTURE_2D_ARRAY of square, same-size tiles: one layer per baked texture.
-// Nearest filtering when magnified (crisp pixels), mipmapped when minified, repeat wrapping.
 class TextureArray {
 public:
     TextureArray() = default;
@@ -16,7 +25,7 @@ public:
 
     // `pixels` holds `layers` images of size x size, back to back, each with row 0 at the
     // top. Mesh UVs follow the same convention (v = 0 is the image's top row).
-    void upload(int size, int layers, const Rgba8* pixels);
+    void upload(int size, int layers, const Rgba8* pixels, TextureFilter filter = TextureFilter::Mipmapped);
     void bind(int unit) const;
     void destroy();
 

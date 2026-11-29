@@ -124,4 +124,8 @@ void Window::setRelativeMouseMode(bool enabled) {
     SDL_SetWindowRelativeMouseMode(window_, enabled);
 }
 
+void Window::warpMouse(float x, float y) {
+    SDL_WarpMouseInWindow(window_, x, y);
+}
+
 }  // namespace engine

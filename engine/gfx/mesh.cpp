@@ -20,10 +20,25 @@ constexpr VertexAttrib kLitVertexAttribs[] = {
 
 const VertexLayout kLitVertexLayout{static_cast<GLsizei>(sizeof(LitVertex)), kLitVertexAttribs};
 
+constexpr VertexAttrib kSkinnedVertexAttribs[] = {
+    {0, 3, gl::FLOAT, false, offsetof(SkinnedVertex, position)},
+    {1, 3, gl::FLOAT, false, offsetof(SkinnedVertex, normal)},
+    {2, 4, gl::UNSIGNED_BYTE, true, offsetof(SkinnedVertex, color)},
+    {3, 2, gl::FLOAT, false, offsetof(SkinnedVertex, uv)},
+    {4, 1, gl::FLOAT, false, offsetof(SkinnedVertex, layer)},
+    {5, 2, gl::UNSIGNED_BYTE, false, offsetof(SkinnedVertex, bone)},
+};
+
+const VertexLayout kSkinnedVertexLayout{static_cast<GLsizei>(sizeof(SkinnedVertex)), kSkinnedVertexAttribs};
+
 }  // namespace
 
 const VertexLayout& litVertexLayout() {
     return kLitVertexLayout;
+}
+
+const VertexLayout& skinnedVertexLayout() {
+    return kSkinnedVertexLayout;
 }
 
 Mesh::~Mesh() {
@@ -75,6 +90,10 @@ void Mesh::upload(const void* vertices, std::size_t vertexCount, const VertexLay
 
 void Mesh::upload(const MeshData& data) {
     upload(data.vertices.data(), data.vertices.size(), litVertexLayout(), data.indices);
+}
+
+void Mesh::upload(const SkinnedMeshData& data) {
+    upload(data.vertices.data(), data.vertices.size(), skinnedVertexLayout(), data.indices);
 }
 
 void Mesh::draw() const {

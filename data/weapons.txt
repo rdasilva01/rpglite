@@ -1,0 +1,516 @@
+# rpglite weapons: the moveset of every weapon class, and projectiles. Edit this file while
+# the game runs and press F5 to reload it. A weapon item (data/items.txt) fights with the
+# moveset of its `weapon` class and its own numbers (damage, speed, reach, tier); anything
+# else in hand fights "unarmed". "dodge" is the roll every class shares (C or Left Alt).
+#
+# moveset <name>          sword axe spear dagger hammer bow staff unarmed dodge
+#   hand right|left       the hand holding the weapon (default right)
+#   grip <x> <y> <z>      the weapon's rest angle in the hand, degrees (the model's long
+#                         axis is its local +Y: -90 0 0 points it forward from a hanging arm)
+#   stance <bone> <x> <y> <z> ...
+#                         added to the walk pose while holding the weapon (degrees)
+#   trail <color>         the weapon trail's palette color (default Cream)
+#   aim                   the secondary button aims (bows) instead of attacking
+#
+# attack <name>           an attack of the moveset above; its keys follow
+#   input primary|secondary    LMB (primary attacks chain through `next`) or RMB
+#   timing <windup> <active> <recovery>
+#                         milliseconds at attack speed 1; a weapon's speed divides them.
+#                         Hits land during the active phase.
+#   next <attack>         the combo's next attack. A click from the start of the active
+#                         phase on is buffered; it starts `next` <link> ms into the recovery
+#   combo <link> <window> ...or a click up to <window> ms after the attack ended. Later
+#                         clicks start the combo over.
+#   damage <x>            times the weapon's damage (default 1)
+#   arc <half-angle> <reach>       hits in a horizontal arc in front (degrees, meters)
+#   thrust <length> <thickness> [<pierce>]
+#                         hits along a line from the chest; at most <pierce> targets
+#   slam <radius> <ahead>          hits everything around a point <ahead> m in front
+#   pierce <n>            at most n targets per swing (0: no limit)
+#   shoot <projectile>    fires a projectile when the active phase starts
+#   knockback <m/s>       (default 4)
+#   lunge <meters>        moves the player forward (negative: back) from mid-windup to
+#                         the end of the active phase
+#   move <0..1>           movement speed while attacking (default 0.3; 0: rooted)
+#   stamina <n>  mana <n> what it costs to start (out of 100)
+#   charge <ms> <damage x> <knockback x>
+#                         holding the button at the end of the windup charges it for up
+#                         to <ms>; releasing strikes, stronger by up to these factors
+#   hold                  the active phase lasts while the button is held (guards)
+#   guard <share> <parry ms>
+#                         while held, blows from the front lose <share> of their damage
+#                         (costing stamina); one landing within <parry ms> of raising the
+#                         guard is parried: no damage, and the attacker reels
+#   iframes <from> <to>   ms into the attack during which nothing can hurt the player
+#   armored               being hit doesn't interrupt it
+#   hitstop <ms>          freeze on impact (default: from the damage)
+#   slow <seconds>        targets hit move at half speed for this long
+#   shake <0..1>          camera shake when the active phase starts
+#   key <t> [linear] <bone> <x> <y> <z> [<bone> <x> <y> <z> ...]
+#                         a pose keyframe at t (0..1 of the whole attack). Bones: root
+#                         body head arm_l arm_r leg_l leg_r (degrees, Euler like the rig:
+#                         for an arm x swings it forward, then y turns it toward the
+#                         character's left, z raises it sideways; for the body, head and
+#                         root x leans back and y turns left), grip (the weapon in the
+#                         hand, degrees) and offset (the whole body, meters at human
+#                         scale). Each bone eases between its keys; `linear` makes the way
+#                         into this key linear (spins, rolls). Bones an attack keys
+#                         override the walk; the others keep walking.
+#
+# projectile <name>
+#   look arrow|bolt
+#   speed <min> [<max>]   m/s, uncharged .. fully charged
+#   gravity <m/s^2>       radius <m>       life <s>
+#   stick <s>             seconds it stays stuck in the ground or a prop (0: vanishes)
+#   homing <rad/s>        turns toward the target picked when it was shot
+#   burst <m>             also hurts everything this close to where it hits (half damage)
+#   ammo <item>           uses one of these per shot ("No arrows" without)
+
+# --- swords: a quick three-hit combo, and a guard that parries ----------------------
+moveset sword
+  grip -110 0 0
+  stance arm_r 8 0 4
+  trail Cream
+
+attack slash
+  input primary
+  timing 110 90 220
+  next backhand
+  combo 90 380
+  arc 75 1.75
+  knockback 4.5
+  lunge 0.35
+  move 0.25
+  stamina 9
+  key 0.00 arm_r 55 -30 15 grip -120 0 0 body 0 -5 0
+  key 0.24 arm_r 85 -105 0 grip -165 0 0 body 0 -35 0 head 0 20 0 arm_l 20 0 -25
+  key 0.48 arm_r 82 70 0 grip -165 0 0 body 0 35 0 head 0 -20 0 arm_l -25 0 -35
+  key 0.75 arm_r 62 52 8 grip -140 0 0 body 0 22 0 head 0 -10 0
+  key 1.00 arm_r 30 10 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10
+
+attack backhand
+  input primary
+  timing 95 90 220
+  next thrust
+  combo 90 380
+  arc 75 1.75
+  knockback 4.5
+  lunge 0.35
+  move 0.25
+  stamina 9
+  key 0.00 arm_r 80 60 0 grip -160 0 0 body 0 30 0
+  key 0.22 arm_r 92 88 0 grip -165 0 0 body 0 40 0 head 0 -25 0 arm_l -20 0 -30
+  key 0.46 arm_r 82 -95 0 grip -165 0 0 body 0 -38 0 head 0 22 0 arm_l 25 0 -20
+  key 0.75 arm_r 60 -65 8 grip -140 0 0 body 0 -22 0 head 0 10 0
+  key 1.00 arm_r 30 -10 8 grip -115 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10
+
+attack thrust
+  input primary
+  timing 150 100 320
+  thrust 2.2 0.45 2
+  damage 1.6
+  knockback 7.5
+  lunge 0.9
+  move 0.15
+  stamina 13
+  hitstop 95
+  key 0.00 arm_r 50 -20 15 grip -120 0 0 body 0 0 0
+  key 0.26 arm_r 25 -25 45 grip -95 0 0 body 0 -45 0 head 0 30 0 offset 0 -0.05 0.03 arm_l 30 0 -30
+  key 0.40 arm_r 93 4 0 grip -180 0 0 body 12 25 0 head 0 -18 0 offset 0 -0.04 -0.06 arm_l -30 0 -40
+  key 0.70 arm_r 86 4 0 grip -178 0 0 body 6 18 0 head 0 -12 0 offset 0 -0.02 -0.03
+  key 1.00 arm_r 30 0 8 grip -115 0 0 body 0 0 0 head 0 0 0 offset 0 0 0 arm_l 0 0 -10
+
+attack guard
+  input secondary
+  timing 80 0 160
+  hold
+  guard 0.8 200
+  move 0.45
+  key 0.00 arm_r 20 0 10 grip -110 0 0
+  key 0.33 arm_r 75 45 0 grip -95 0 75 arm_l 55 -40 0 body 0 15 0
+  key 1.00 arm_r 20 0 10 grip -110 0 0 arm_l 0 0 -10 body 0 0 0
+
+# --- axes: slow, wide cleaves that send things flying; RMB charges an overhead chop -----
+moveset axe
+  grip -60 0 0
+  stance arm_r 10 0 6
+  trail StoneLight
+
+attack cleave
+  input primary
+  timing 240 110 330
+  next cleave2
+  combo 110 420
+  arc 95 1.9
+  knockback 9
+  lunge 0.45
+  move 0.15
+  stamina 15
+  key 0.00 arm_r 50 -20 20 grip -70 0 0
+  key 0.33 arm_r 100 -115 0 grip -150 0 0 body 0 -45 0 head 0 28 0 arm_l 45 -55 0
+  key 0.52 arm_r 85 80 0 grip -150 0 0 body 0 45 0 head 0 -25 0 arm_l -25 0 -45
+  key 0.80 arm_r 60 60 10 grip -120 0 0 body 0 28 0 head 0 -12 0
+  key 1.00 arm_r 30 10 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10
+
+attack cleave2
+  input primary
+  timing 200 110 380
+  arc 95 1.9
+  damage 1.25
+  knockback 10
+  lunge 0.45
+  move 0.15
+  stamina 15
+  key 0.00 arm_r 85 70 0 grip -150 0 0 body 0 40 0
+  key 0.29 arm_r 98 95 0 grip -155 0 0 body 0 48 0 head 0 -28 0 arm_l -20 0 -40
+  key 0.45 arm_r 82 -95 0 grip -155 0 0 body 0 -45 0 head 0 25 0 arm_l 35 0 -20
+  key 0.80 arm_r 55 -60 10 grip -120 0 0 body 0 -25 0 head 0 10 0
+  key 1.00 arm_r 30 -5 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10
+
+attack chop
+  input secondary
+  timing 300 110 450
+  charge 800 2.2 1.8
+  arc 32 2.1
+  damage 1.5
+  knockback 11
+  lunge 0.5
+  move 0.1
+  stamina 22
+  armored
+  shake 0.35
+  key 0.00 arm_r 40 0 15 grip -70 0 0
+  key 0.35 arm_r 175 10 0 grip -170 0 0 body 18 0 0 head 10 0 0 arm_l 160 -20 0 offset 0 0.02 0.03
+  key 0.42 arm_r 55 0 0 grip -140 0 0 body -28 0 0 head -10 0 0 arm_l 50 -10 0 offset 0 -0.08 -0.05
+  key 0.75 arm_r 50 0 5 grip -130 0 0 body -22 0 0 head -8 0 0 arm_l 40 -10 0 offset 0 -0.06 -0.04
+  key 1.00 arm_r 30 0 10 grip -70 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+# --- spears: fast, long thrusts that run through two in a line; RMB lunges -------------
+moveset spear
+  grip -40 0 0
+  stance arm_r 12 0 8
+  trail StoneLight
+
+attack jab
+  input primary
+  timing 100 80 200
+  next jab2
+  combo 80 360
+  thrust 2.8 0.35 2
+  damage 0.9
+  knockback 4
+  lunge 0.3
+  move 0.3
+  stamina 7
+  key 0.00 arm_r 30 0 12 grip -120 0 0
+  key 0.26 arm_r 8 -15 30 grip -98 0 0 body 0 -35 0 head 0 25 0 arm_l 35 25 0
+  key 0.45 arm_r 92 5 0 grip -182 0 0 body 5 22 0 head 0 -15 0 arm_l 20 10 -20 offset 0 -0.02 -0.08
+  key 0.75 arm_r 75 5 5 grip -165 0 0 body 0 12 0 head 0 -8 0 offset 0 0 -0.03
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack jab2
+  input primary
+  timing 90 80 220
+  next jab3
+  combo 80 360
+  thrust 2.8 0.35 2
+  knockback 4
+  lunge 0.3
+  move 0.3
+  stamina 7
+  key 0.00 arm_r 60 0 8 grip -150 0 0
+  key 0.24 arm_r 20 -10 25 grip -105 0 0 body 0 -30 0 head 0 22 0 offset 0 -0.06 0
+  key 0.44 arm_r 100 8 0 grip -188 0 0 body 8 25 0 head 0 -15 0 offset 0 -0.06 -0.08
+  key 0.75 arm_r 75 5 5 grip -165 0 0 body 0 12 0 offset 0 -0.02 -0.03
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 offset 0 0 0
+
+attack jab3
+  input primary
+  timing 140 100 300
+  thrust 3.0 0.4 2
+  damage 1.4
+  knockback 7
+  lunge 0.6
+  move 0.2
+  stamina 10
+  key 0.00 arm_r 60 0 8 grip -150 0 0
+  key 0.26 arm_r 0 -20 35 grip -92 0 0 body -5 -45 0 head 0 30 0 arm_l 40 35 0 offset 0 -0.04 0.04
+  key 0.44 arm_r 95 5 0 grip -184 0 0 body 15 30 0 head 0 -20 0 arm_l -20 0 -40 offset 0 -0.06 -0.12
+  key 0.75 arm_r 80 5 5 grip -170 0 0 body 8 18 0 head 0 -10 0 offset 0 -0.03 -0.05
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack lunge
+  input secondary
+  timing 170 150 380
+  thrust 3.0 0.45 3
+  damage 1.5
+  knockback 7
+  lunge 3.6
+  move 0
+  stamina 20
+  armored
+  key 0.00 arm_r 30 0 12 grip -70 0 0
+  key 0.24 arm_r 0 -20 35 grip -92 0 0 body -12 -40 0 head 5 28 0 arm_l 30 30 0 leg_l 25 0 0 leg_r -25 0 0 offset 0 -0.1 0.05
+  key 0.36 arm_r 95 5 0 grip -184 0 0 body 18 25 0 head 0 -18 0 arm_l -30 0 -45 leg_l 45 0 0 leg_r -45 0 0 offset 0 -0.1 -0.1
+  key 0.46 arm_r 95 5 0 grip -184 0 0 body 15 25 0 head 0 -18 0 arm_l -30 0 -45 leg_l 40 0 0 leg_r -40 0 0 offset 0 -0.08 -0.1
+  key 1.00 arm_r 25 0 10 grip -60 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+# --- daggers: a very quick four-hit flurry; RMB hops back out of harm's way ------------
+moveset dagger
+  grip -100 0 0
+  stance arm_r 15 0 8 arm_l 10 0 -5
+  trail Cream
+
+attack cut
+  input primary
+  timing 60 60 130
+  next cut2
+  combo 60 300
+  arc 60 1.25
+  damage 0.8
+  knockback 2
+  lunge 0.2
+  move 0.45
+  stamina 4
+  key 0.00 arm_r 50 -20 15 grip -110 0 0
+  key 0.24 arm_r 75 -80 0 grip -150 0 0 body 0 -25 0 head 0 15 0
+  key 0.48 arm_r 75 55 0 grip -150 0 0 body 0 25 0 head 0 -15 0
+  key 1.00 arm_r 30 10 10 grip -105 0 0 body 0 0 0 head 0 0 0
+
+attack cut2
+  input primary
+  timing 55 60 130
+  next stab
+  combo 60 300
+  arc 60 1.25
+  damage 0.8
+  knockback 2
+  lunge 0.2
+  move 0.45
+  stamina 4
+  key 0.00 arm_r 75 55 0 grip -150 0 0 body 0 20 0
+  key 0.22 arm_r 80 70 0 grip -155 0 0 body 0 30 0 head 0 -18 0
+  key 0.48 arm_r 75 -75 0 grip -155 0 0 body 0 -25 0 head 0 15 0
+  key 1.00 arm_r 30 -10 10 grip -105 0 0 body 0 0 0 head 0 0 0
+
+attack stab
+  input primary
+  timing 60 60 150
+  next flurry
+  combo 60 300
+  thrust 1.4 0.4 1
+  damage 0.9
+  knockback 2.5
+  lunge 0.3
+  move 0.45
+  stamina 4
+  key 0.00 arm_r 40 -10 15 grip -110 0 0
+  key 0.22 arm_r 20 -15 30 grip -95 0 0 body 0 -25 0
+  key 0.45 arm_r 92 5 0 grip -180 0 0 body 8 20 0 offset 0 0 -0.05
+  key 1.00 arm_r 30 0 10 grip -105 0 0 body 0 0 0 offset 0 0 0
+
+attack flurry
+  input primary
+  timing 90 140 220
+  arc 80 1.4
+  damage 1.5
+  knockback 6
+  lunge 0.5
+  move 0.3
+  stamina 7
+  hitstop 80
+  key 0.00 arm_r 60 -40 10 grip -140 0 0
+  key 0.20 linear root 0 30 0 arm_r 90 -90 0 grip -165 0 0 offset 0 0.05 0
+  key 0.51 linear root 0 -330 0 arm_r 90 -90 0 grip -165 0 0 offset 0 0.12 0
+  key 0.70 root 0 -360 0 arm_r 70 -40 10 grip -140 0 0 offset 0 0 0
+  key 1.00 root 0 -360 0 arm_r 30 0 10 grip -105 0 0
+
+attack backstep
+  input secondary
+  timing 30 230 140
+  lunge -3.2
+  iframes 20 230
+  move 0
+  stamina 14
+  key 0.00 body 0 0 0
+  key 0.25 body 22 0 0 head -10 0 0 arm_r 40 0 40 arm_l 40 0 -40 leg_l 35 0 0 leg_r -10 0 0 offset 0 0.14 0
+  key 0.55 body 12 0 0 head -5 0 0 arm_r 30 0 30 arm_l 30 0 -30 leg_l 15 0 0 leg_r 10 0 0 offset 0 0.05 0
+  key 0.70 body -8 0 0 leg_l 20 0 0 leg_r -15 0 0 offset 0 -0.06 0
+  key 1.00 body 0 0 0 head 0 0 0 arm_r 15 0 8 arm_l 10 0 -5 leg_l 0 0 0 leg_r 0 0 0 offset 0 0 0
+
+# --- hammers: a slow, crushing smash with a shockwave; RMB charges a whirlwind ----------
+moveset hammer
+  grip -140 0 0
+  stance arm_r 18 0 10
+  trail StoneLight
+
+attack smash
+  input primary
+  timing 380 100 520
+  slam 2.0 1.3
+  knockback 11
+  lunge 0.4
+  move 0.05
+  stamina 24
+  armored
+  hitstop 120
+  shake 0.55
+  key 0.00 arm_r 30 0 10 grip -140 0 0
+  key 0.28 arm_r 190 5 0 grip -160 0 0 body 22 0 0 head 12 0 0 arm_l 170 -10 0 offset 0 0.04 0.04
+  key 0.40 arm_r 55 0 0 grip -190 0 0 body -30 0 0 head -15 0 0 arm_l 45 -10 0 offset 0 -0.12 -0.05
+  key 0.75 arm_r 50 0 5 grip -188 0 0 body -25 0 0 head -10 0 0 arm_l 40 -10 0 offset 0 -0.1 -0.04
+  key 1.00 arm_r 30 0 10 grip -140 0 0 body 0 0 0 head 0 0 0 arm_l 0 0 -10 offset 0 0 0
+
+attack whirlwind
+  input secondary
+  timing 260 900 400
+  charge 900 1.8 1.5
+  arc 180 2.1
+  damage 0.85
+  knockback 10
+  move 0.4
+  stamina 30
+  armored
+  key 0.00 arm_r 30 0 10 grip -140 0 0
+  key 0.17 root 0 40 0 arm_r 10 0 80 grip -180 0 0 arm_l 0 0 -50 body 0 25 0 offset 0 -0.04 0
+  key 0.45 linear root 0 -330 0 arm_r 5 0 88 grip -182 0 0 arm_l 0 0 -55 body 0 0 0 offset 0 -0.04 0
+  key 0.74 linear root 0 -700 0 arm_r 5 0 88 grip -182 0 0 arm_l 0 0 -55 body 0 0 0 offset 0 -0.04 0
+  key 0.85 root 0 -720 0 arm_r 15 0 50 grip -160 0 0 arm_l 0 0 -30 offset 0 0 0
+  key 1.00 root 0 -720 0 arm_r 30 0 10 grip -140 0 0 arm_l 0 0 -10
+
+# --- bows: hold to draw (longer draws fly faster and hit harder); RMB aims ---------------
+moveset bow
+  hand left
+  grip -15 0 0
+  stance arm_l 12 0 -10
+  aim
+
+attack shot
+  input primary
+  timing 260 30 220
+  charge 700 2.0 1.6
+  shoot arrow
+  knockback 4
+  move 0.5
+  stamina 4
+  key 0.00 arm_l 20 0 -10 grip -15 0 0
+  key 0.30 arm_l 84 88 0 grip -90 0 25 arm_r 72 60 0 body 0 -30 0 head 0 25 0
+  key 0.51 arm_l 92 100 0 grip -90 0 30 arm_r 88 95 -10 body 0 -40 0 head 0 38 0
+  key 0.58 arm_l 92 100 0 grip -90 0 30 arm_r 60 -10 40 body 0 -40 0 head 0 38 0
+  key 1.00 arm_l 60 60 0 grip -70 0 15 arm_r 30 0 15 body 0 -20 0 head 0 15 0
+
+# --- staves: a first taste of magic. LMB: a homing bolt; RMB: a frost nova -------------
+moveset staff
+  grip 0 0 0
+  stance arm_r 22 0 6
+  trail Lavender
+
+attack bolt
+  input primary
+  timing 140 40 260
+  next bolt
+  combo 60 300
+  shoot bolt
+  knockback 3
+  move 0.45
+  mana 8
+  key 0.00 arm_r 25 0 6 grip 0 0 0
+  key 0.30 arm_r 15 -10 20 grip 10 0 0 arm_l 30 0 -20 body 0 -15 0
+  key 0.40 arm_r 82 0 0 grip -130 0 0 arm_l 75 -20 -5 body 0 15 0 head 0 -10 0
+  key 0.70 arm_r 70 0 0 grip -110 0 0 arm_l 50 -15 -10 body 0 10 0
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0
+
+attack nova
+  input secondary
+  timing 320 70 460
+  slam 3.4 0
+  damage 1.2
+  knockback 9
+  slow 3.5
+  move 0
+  mana 30
+  armored
+  hitstop 70
+  shake 0.4
+  key 0.00 arm_r 25 0 6 grip 0 0 0
+  key 0.30 arm_r 160 0 5 grip -150 0 0 arm_l 150 0 -30 body 15 0 0 head 10 0 0 offset 0 0.06 0
+  key 0.39 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -50 body -25 0 0 head -10 0 0 offset 0 -0.14 0
+  key 0.75 arm_r 40 0 5 grip -40 0 0 arm_l 20 0 -45 body -20 0 0 head -8 0 0 offset 0 -0.1 0
+  key 1.00 arm_r 25 0 6 grip 0 0 0 arm_l 0 0 -10 body 0 0 0 head 0 0 0 offset 0 0 0
+
+# --- bare hands (or anything that isn't a weapon): a one-two punch ---------------------
+moveset unarmed
+  trail Cream
+
+attack jab
+  input primary
+  timing 70 70 150
+  next cross
+  combo 70 320
+  arc 55 1.1
+  knockback 2.5
+  lunge 0.2
+  move 0.4
+  stamina 4
+  key 0.00 arm_r 30 -10 25
+  key 0.22 arm_r 25 -15 35 body 0 -20 0 head 0 12 0
+  key 0.46 arm_r 92 12 0 body 0 18 0 head 0 -10 0
+  key 1.00 arm_r 10 0 10 body 0 0 0 head 0 0 0
+
+attack cross
+  input primary
+  timing 90 80 220
+  arc 55 1.2
+  damage 1.4
+  knockback 5
+  lunge 0.35
+  move 0.3
+  stamina 6
+  key 0.00 arm_l 30 10 -25
+  key 0.25 arm_l 25 15 -35 body 0 22 0 head 0 -14 0 arm_r 40 -20 10
+  key 0.46 arm_l 92 -12 0 body 0 -22 0 head 0 12 0 arm_r 20 0 20 offset 0 0 -0.04
+  key 1.00 arm_l 10 0 -10 body 0 0 0 head 0 0 0 arm_r 10 0 10 offset 0 0 0
+
+# --- the dodge roll, whatever is in hand (C or Left Alt) --------------------------------
+moveset dodge
+
+attack roll
+  input primary
+  timing 30 330 140
+  lunge 4.2
+  iframes 20 310
+  move 0
+  stamina 18
+  key 0.000 arm_r 0 0 10 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 body 0 0 0
+  key 0.030 linear root 0 0 0 offset 0 0 0
+  key 0.112 linear root -45 0 0 offset 0 0.005 0.226
+  key 0.150 arm_r 70 0 25 arm_l 70 0 -25 leg_l 75 0 5 leg_r 85 0 -5 body -12 0 0 head -10 0 0
+  key 0.195 linear root -90 0 0 offset 0 0.090 0.320
+  key 0.277 linear root -135 0 0 offset 0 0.528 0.226
+  key 0.360 linear root -180 0 0 offset 0 0.680 0.000
+  key 0.443 linear root -225 0 0 offset 0 0.457 -0.226
+  key 0.525 linear root -270 0 0 offset 0 -0.010 -0.320
+  key 0.580 arm_r 70 0 25 arm_l 70 0 -25 leg_l 75 0 5 leg_r 85 0 -5 body -12 0 0 head -10 0 0
+  key 0.607 linear root -315 0 0 offset 0 -0.261 -0.226
+  key 0.690 linear root -360 0 0 offset 0 0 0
+  key 0.800 arm_r 20 0 20 arm_l 20 0 -20 leg_l 20 0 0 leg_r -10 0 0 body -10 0 0 head 0 0 0
+  key 1.000 root -360 0 0 arm_r 0 0 10 arm_l 0 0 -10 leg_l 0 0 0 leg_r 0 0 0 body 0 0 0
+
+# --- projectiles ------------------------------------------------------------------------
+projectile arrow
+  look arrow
+  speed 24 46
+  gravity 12
+  radius 0.15
+  life 4
+  stick 10
+  ammo arrow
+
+projectile bolt
+  look bolt
+  speed 20
+  gravity 0
+  radius 0.25
+  life 1.6
+  homing 5
+  burst 1.4

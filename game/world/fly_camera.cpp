@@ -29,9 +29,9 @@ engine::Mat4 FlyCamera::view() const {
     return engine::lookAt(position, position + forward(), {0.0f, 1.0f, 0.0f});
 }
 
-void FlyCamera::applyInput(const engine::Input& input, float dt) {
+void FlyCamera::applyInput(const engine::Input& input, float dt, bool look) {
     using engine::Key;
-    if (input.mouseDown(engine::MouseButton::Right)) {
+    if (look) {
         yaw -= input.mouseDeltaX() * kLookRadiansPerPixel;
         pitch = engine::clamp(pitch - input.mouseDeltaY() * kLookRadiansPerPixel, -kMaxPitch, kMaxPitch);
     }

@@ -1,0 +1,115 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "engine/gfx/color.h"
+#include "engine/gfx/texture_array.h"
+#include "game/items/loot.h"
+
+namespace rpg {
+
+enum class ItemCategory : std::uint8_t { Material, Food, Tool, Weapon, Misc };
+
+// Weapon classes: each fights with its own moveset (data/weapons.txt).
+enum class WeaponClass : std::uint8_t { None, Sword, Axe, Spear, Dagger, Hammer, Bow, Staff };
+
+std::string_view categoryName(ItemCategory category);  // "material", "food"...
+std::string_view weaponClassName(WeaponClass weapon);  // "" for None, else "sword", "axe"...
+
+inline constexpr int kIconSize = 16;
+using IconPixels = std::array<engine::Rgba8, kIconSize * kIconSize>;  // row 0 at the top
+
+// A fully transparent icon. (IconPixels{} is opaque black: Rgba8's alpha defaults to 255.)
+constexpr IconPixels clearIcon() {
+    IconPixels icon{};
+    for (engine::Rgba8& c : icon) c = {0, 0, 0, 0};
+    return icon;
+}
+
+// One kind of item, from data/items.txt.
+struct ItemDef {
+    std::string id;           // stable: inventories, loot tables and props refer to it
+    std::string name;         // display name
+    std::string description;  // one short sentence for tooltips
+    ItemCategory category = ItemCategory::Misc;
+    WeaponClass weapon = WeaponClass::None;
+    int maxStack = 1;
+    // Combat numbers (weapons; others punch with the unarmed moveset): damage per hit,
+    // attack speed (attack timings divide by it), reach multiplier and tier. Better
+    // weapons only change these.
+    float damage = 0.0f;
+    float attackSpeed = 1.0f;
+    float reach = 1.0f;
+    int tier = 0;
+    // Size on the ground, meters across, for items shown as their extruded icon. 0 = by
+    // category (see groundSize()).
+    float size = 0.0f;
+    IconPixels icon = clearIcon();  // baked: palette colors, transparent background, ink outline
+    int iconLayer = 0;  // layer in the icon texture (ItemDb::iconPixels)
+
+    float groundSize() const;
+};
+
+// Every item definition, looked up by id. Built by parse() from data/items.txt.
+class ItemDb {
+public:
+    // Parses the items text format (documented at the top of data/items.txt). Each bad
+    // line adds one message to `errors` ("line 12: ..."), and the result is false if there
+    // were any; `out` is then incomplete.
+    static bool parse(std::string_view text, ItemDb& out, std::vector<std::string>& errors);
+
+    // Adds or replaces an item (assigns its iconLayer). For tests and code-made items.
+    void add(ItemDef item);
+
+    const ItemDef* find(std::string_view id) const;
+    std::span<const ItemDef> items() const { return items_; }
+    std::size_t size() const { return items_.size(); }
+    // Unknown ids (an item removed from the file) still work: stack size 1, the id as
+    // the name, and a "?" icon.
+    int maxStack(std::string_view id) const;
+    std::string_view name(std::string_view id) const;
+    int iconLayer(std::string_view id) const;
+    int unknownIconLayer() const { return static_cast<int>(items_.size()); }
+
+    // All icons as texture-array layers: one per item in order, then the unknown icon.
+    std::vector<engine::Rgba8> iconPixels() const;
+
+private:
+    struct Hash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
+    };
+    std::vector<ItemDef> items_;
+    std::unordered_map<std::string, std::size_t, Hash, std::equal_to<>> index_;
+};
+
+// Black (Pal::Black) outline around the opaque pixels of an icon: every transparent pixel
+// next to (4-neighbors) an opaque one becomes black.
+void outlineIcon(IconPixels& icon);
+
+// The game's item data: data/items.txt and data/loot.txt, with the icons baked into a
+// texture array (16 x 16 px layers, nearest filtering). F5 reloads both files.
+class Items {
+public:
+    // Loads both files. On any error it logs every problem, keeps the previously loaded
+    // data and returns false.
+    bool load(const std::string& itemsPath, const std::string& lootPath);
+
+    const ItemDb& db() const { return db_; }
+    const LootTables& loot() const { return loot_; }
+    const engine::TextureArray& icons() const { return icons_; }
+
+private:
+    ItemDb db_;
+    LootTables loot_;
+    engine::TextureArray icons_;
+};
+
+}  // namespace rpg

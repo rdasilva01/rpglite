@@ -1,0 +1,230 @@
+#include "game/creatures/creature_spawn.h"
+
+#include <cmath>
+
+#include "engine/math/hash.h"
+#include "engine/math/scalar.h"
+#include "game/creatures/creature_builder.h"
+#include "game/world/settlements.h"
+
+namespace rpg {
+namespace {
+
+using engine::Vec2;
+
+constexpr float kAttemptChance = 0.55f;    // how often an attempt places a group at all
+constexpr float kGroupSpacing = 36.0f;     // groups of one cell keep this far apart
+constexpr float kSettlementSearch = 400.0f;
+
+// A short stream of random numbers, seeded by a stateless hash (like props' Dice).
+struct Dice {
+    std::uint32_t state;
+    float next() {
+        state = engine::hash32(state + 0x9e3779b9U);
+        return engine::unitFloat(state);
+    }
+    float range(float lo, float hi) { return lo + (hi - lo) * next(); }
+};
+
+bool inRange(float v, float lo, float hi) {
+    return v >= lo && v <= hi;
+}
+
+// Dry, walkable, and not inside a building or wall.
+bool standable(std::uint32_t seed, Vec2 p) {
+    const SurfacePoint s = terrainSurface(seed, p.x, p.y);
+    if (s.height < kSeaLevel + 0.3f || s.normal.y < 0.72f) return false;
+    if (const SettlementPtr settlement = settlementAt(seed, p.x, p.y, 4.0f)) {
+        for (const auto* list : {&settlement->buildings, &settlement->walls}) {
+            for (const Building& b : *list) {
+                if (b.contains(p, 1.2f)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+std::uint64_t creatureId(int cellX, int cellZ, int attempt, int member) {
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(cellX) & 0xffffffu) << 40) |
+           (static_cast<std::uint64_t>(static_cast<std::uint32_t>(cellZ) & 0xffffffu) << 16) |
+           (static_cast<std::uint64_t>(attempt & 0xff) << 8) | static_cast<std::uint64_t>((member + 1) & 0x7f);
+}
+
+std::uint64_t creatureGroupId(int cellX, int cellZ, int attempt) {
+    return (creatureId(cellX, cellZ, attempt, 0) & ~std::uint64_t{0xff}) | 0x80u;
+}
+
+int spawnCellOf(float coordinate) {
+    return static_cast<int>(std::floor(coordinate / kSpawnCell));
+}
+
+HabitatSample sampleHabitat(std::uint32_t seed, float x, float z) {
+    HabitatSample s;
+    const SurfacePoint surface = terrainSurface(seed, x, z);
+    s.height = surface.height;
+    s.up = surface.normal.y;
+    s.ground = groundAt(seed, x, z);
+    s.fields = natureFieldsAt(seed, x, z);
+    // Open water (deeper than wading) around it: 8 directions at a few distances.
+    for (const float r : {6.0f, 14.0f, 22.0f, kWaterSearch}) {
+        for (int k = 0; k < 8 && s.water > kWaterSearch; ++k) {
+            const float a = engine::kTwoPi * static_cast<float>(k) / 8.0f;
+            if (terrainHeight(seed, x + std::cos(a) * r, z + std::sin(a) * r) < kSeaLevel - 0.4f) s.water = r;
+        }
+        if (s.water <= kWaterSearch) break;
+    }
+    for (const SettlementPtr& settlement : settlementsNear(seed, x, z, kSettlementSearch)) {
+        const float gap = engine::length(Vec2{x, z} - settlement->center) - settlement->radius;
+        float& slot = s.gap[static_cast<int>(settlement->kind)];
+        slot = std::min(slot, gap);
+    }
+    return s;
+}
+
+bool habitatFits(const CreatureDef& def, const HabitatSample& s) {
+    const Habitat& h = def.habitat;
+    if (def.weight <= 0.0f) return false;
+    if (!h.allows(s.ground) || s.up < 0.72f) return false;
+    if (!inRange(s.height - kSeaLevel, h.heightMin, h.heightMax)) return false;
+    if (!inRange(s.fields.forest, h.forestMin, h.forestMax)) return false;
+    if (!inRange(s.fields.forestRegion, h.regionMin, h.regionMax)) return false;
+    if (!inRange(s.fields.meadow, h.meadowMin, h.meadowMax)) return false;
+    if (!inRange(s.fields.cold, h.coldMin, h.coldMax)) return false;
+    if (!inRange(s.fields.shore, h.shoreMin, h.shoreMax)) return false;
+    if (h.water > 0.0f && s.water > h.water) return false;
+    switch (def.settlements) {
+        case SettlementRule::Any: return true;
+        case SettlementRule::Away: return s.nearestGap() >= def.settlementDistance;
+        case SettlementRule::Near: {
+            float best = 1e9f;
+            for (int k = 0; k < 3; ++k) {
+                if (def.settlementKinds & (1u << k)) best = std::min(best, s.gap[k]);
+            }
+            return best <= def.settlementDistance;
+        }
+    }
+    return true;
+}
+
+std::vector<SpawnGroup> spawnGroupsInCell(std::uint32_t seed, int cellX, int cellZ, const CreatureDb& db) {
+    std::vector<SpawnGroup> groups;
+    if (db.empty()) return groups;
+    const std::uint32_t cellHash = engine::hash2(cellX, cellZ, engine::hashCombine(seed, 0xC4EA7u));
+    const Vec2 origin{static_cast<float>(cellX) * kSpawnCell, static_cast<float>(cellZ) * kSpawnCell};
+    std::vector<float> weights(db.size());
+
+    for (int attempt = 0; attempt < kSpawnAttempts; ++attempt) {
+        Dice dice{engine::hashCombine(cellHash, static_cast<std::uint32_t>(attempt))};
+        if (dice.next() > kAttemptChance) continue;
+        const Vec2 p = origin + Vec2{dice.range(0.08f, 0.92f), dice.range(0.08f, 0.92f)} * kSpawnCell;
+        const float pickRoll = dice.next();
+        const float sizeRoll = dice.next();
+        const float groupYaw = dice.range(0.0f, engine::kTwoPi);
+        bool crowded = false;
+        for (const SpawnGroup& g : groups) crowded = crowded || engine::length(g.home - p) < kGroupSpacing;
+        if (crowded) continue;
+
+        // Which species fit here, by weight.
+        const HabitatSample sample = sampleHabitat(seed, p.x, p.y);
+        if (sample.height < kSeaLevel + 0.5f) continue;
+        float total = 0.0f;
+        for (std::size_t i = 0; i < db.size(); ++i) {
+            weights[i] = habitatFits(db.species()[i], sample) ? db.species()[i].weight : 0.0f;
+            total += weights[i];
+        }
+        if (total <= 0.0f) continue;
+        int species = -1;
+        float pick = pickRoll * total;
+        for (std::size_t i = 0; i < db.size() && species < 0; ++i) {
+            if (weights[i] <= 0.0f) continue;
+            if (pick < weights[i]) species = static_cast<int>(i);
+            pick -= weights[i];
+        }
+        if (species < 0) species = static_cast<int>(db.size()) - 1;
+        const CreatureDef& def = db.species()[static_cast<std::size_t>(species)];
+        const CreatureShape shape = creatureShape(def);
+
+        SpawnGroup group;
+        group.id = creatureGroupId(cellX, cellZ, attempt);
+        group.species = species;
+        group.home = p;
+        group.roam = def.roam;
+        const int size = def.groupMin + std::min(static_cast<int>(sizeRoll * static_cast<float>(def.groupMax - def.groupMin + 1)),
+                                                 def.groupMax - def.groupMin);
+        const float spacing = std::max(1.0f, 3.2f * shape.radius) * (def.group == GroupKind::Alone ? 2.0f : 1.0f);
+        float lookTotal = 0.0f;
+        for (const CreatureLook& l : def.looks) lookTotal += l.weight;
+        const bool keepAway = def.settlements == SettlementRule::Away;
+
+        for (int m = 0; m < size; ++m) {
+            const std::uint64_t id = creatureId(cellX, cellZ, attempt, m);
+            Dice md{engine::hashCombine(engine::hashCombine(cellHash, static_cast<std::uint32_t>(attempt) + 101u),
+                                        static_cast<std::uint32_t>(m))};
+            // A sunflower spread around the point, a few tries if the spot is bad.
+            const float baseAngle = static_cast<float>(m) * 2.39996f + md.range(-0.3f, 0.3f);
+            const float dist = m == 0 ? 0.0f : spacing * std::sqrt(static_cast<float>(m) + 0.3f) * md.range(0.8f, 1.2f);
+            std::optional<Vec2> spot;
+            for (int k = 0; k < 4 && !spot; ++k) {
+                const float a = baseAngle + 1.3f * static_cast<float>(k);
+                const float d = dist + 2.0f * static_cast<float>(k);
+                const Vec2 q = p + Vec2{std::cos(a), std::sin(a)} * d;
+                if (!standable(seed, q)) continue;
+                if (keepAway && sampleHabitat(seed, q.x, q.y).nearestGap() < def.settlementDistance * 0.6f) continue;
+                spot = q;
+            }
+            const float lookRoll = md.next();
+            const float scaleRoll = md.next();
+            const float yawJitter = md.range(-0.6f, 0.6f);
+            const std::uint32_t featureHash = engine::hash32(md.state);
+            if (!spot) continue;
+            SpawnMember member;
+            member.id = id;
+            member.position = *spot;
+            member.yaw = groupYaw + yawJitter;
+            float lp = lookRoll * lookTotal;
+            member.appearance.look = static_cast<int>(def.looks.size()) - 1;
+            for (std::size_t i = 0; i < def.looks.size(); ++i) {
+                if (lp < def.looks[i].weight) {
+                    member.appearance.look = static_cast<int>(i);
+                    break;
+                }
+                lp -= def.looks[i].weight;
+            }
+            member.appearance.features = rollFeatures(def, featureHash);
+            member.appearance.scale = engine::lerp(def.varyMin, def.varyMax, scaleRoll);
+            group.members.push_back(member);
+        }
+        if (!group.members.empty()) groups.push_back(std::move(group));
+    }
+    return groups;
+}
+
+std::optional<SpawnGroup> nearestSpawnGroup(std::uint32_t seed, Vec2 from, const CreatureDb& db, int species,
+                                            float maxDistance) {
+    const int cx = spawnCellOf(from.x), cz = spawnCellOf(from.y);
+    const int rings = static_cast<int>(std::ceil(maxDistance / kSpawnCell));
+    std::optional<SpawnGroup> best;
+    float bestDistance = maxDistance;
+    for (int ring = 0; ring <= rings; ++ring) {
+        // Anything found in an earlier ring is closer than all of this ring's cells.
+        if (best && static_cast<float>(ring - 1) * kSpawnCell > bestDistance) break;
+        for (int j = -ring; j <= ring; ++j) {
+            for (int i = -ring; i <= ring; ++i) {
+                if (std::max(std::abs(i), std::abs(j)) != ring) continue;
+                for (SpawnGroup& g : spawnGroupsInCell(seed, cx + i, cz + j, db)) {
+                    if (g.species != species) continue;
+                    const float d = engine::length(g.home - from);
+                    if (d < bestDistance) {
+                        bestDistance = d;
+                        best = std::move(g);
+                    }
+                }
+            }
+        }
+    }
+    return best;
+}
+
+}  // namespace rpg

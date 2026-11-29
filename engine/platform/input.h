@@ -16,7 +16,7 @@ enum class Key : std::uint16_t {
     Return = 40, Escape = 41, Backspace = 42, Tab = 43, Space = 44,
     F1 = 58, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
     Right = 79, Left = 80, Down = 81, Up = 82,
-    LCtrl = 224, LShift = 225, LAlt = 226,
+    LCtrl = 224, LShift = 225, LAlt = 226, RCtrl = 228, RShift = 229, RAlt = 230,
 };
 
 enum class MouseButton : std::uint8_t { Left = 1, Middle = 2, Right = 3 };
@@ -38,12 +38,22 @@ public:
 
     bool mouseDown(MouseButton button) const;
     bool mousePressed(MouseButton button) const;
+    bool mouseReleased(MouseButton button) const;
+    // Either Shift / Ctrl key held.
+    bool shiftDown() const { return down(Key::LShift) || down(Key::RShift); }
+    bool ctrlDown() const { return down(Key::LCtrl) || down(Key::RCtrl); }
     // Cursor position in window points (multiply by Window::pixelDensity() for pixels).
     float mouseX() const { return mouseX_; }
     float mouseY() const { return mouseY_; }
     float mouseDeltaX() const { return mouseDx_; }
     float mouseDeltaY() const { return mouseDy_; }
     float wheel() const { return wheel_; }
+    // Moves the remembered cursor position, e.g. right after Window::warpMouse, so the
+    // new position counts before the next motion event arrives.
+    void setMousePosition(float x, float y) {
+        mouseX_ = x;
+        mouseY_ = y;
+    }
 
     bool quitRequested() const { return quit_; }
 

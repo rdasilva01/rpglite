@@ -17,6 +17,8 @@ static_assert(static_cast<int>(Key::Space) == SDL_SCANCODE_SPACE);
 static_assert(static_cast<int>(Key::F12) == SDL_SCANCODE_F12);
 static_assert(static_cast<int>(Key::Up) == SDL_SCANCODE_UP);
 static_assert(static_cast<int>(Key::LShift) == SDL_SCANCODE_LSHIFT);
+static_assert(static_cast<int>(Key::RShift) == SDL_SCANCODE_RSHIFT);
+static_assert(static_cast<int>(Key::RAlt) == SDL_SCANCODE_RALT);
 static_assert(static_cast<int>(MouseButton::Right) == SDL_BUTTON_RIGHT);
 
 void setDown(std::uint8_t& state) {
@@ -103,6 +105,10 @@ bool Input::mouseDown(MouseButton button) const {
 
 bool Input::mousePressed(MouseButton button) const {
     return buttons_[static_cast<std::size_t>(button)] & kPressed;
+}
+
+bool Input::mouseReleased(MouseButton button) const {
+    return buttons_[static_cast<std::size_t>(button)] & kReleased;
 }
 
 }  // namespace engine

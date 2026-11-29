@@ -1,0 +1,79 @@
+# rpglite dialogue: what villagers say when you talk to them (E). Edit this file while
+# the game runs and press F5 to reload it.
+#
+# role <id>
+#     Starts the lines of a villager role from data/characters.txt (villager, farmer,
+#     vendor, guard, innkeeper, woodcutter, hermit), or "any": lines everyone may say.
+# first <text>
+#     Said the first time you talk to someone (one is picked per villager).
+# line <text>
+#     Said on later talks. A villager walks through their role's lines and the "any"
+#     lines in turn, starting at a place picked by who they are.
+#
+# Placeholders: {name} the speaker, {settlement} where they live, {kind} hut, village or
+# town, {role} their role's name, {goods} what a vendor's stall sells.
+# Keep lines short: the speech bubble wraps them over a few lines.
+
+role any
+  first Oh, hello there! I'm {name}.
+  first Hello, stranger. Welcome to {settlement}.
+  first Good day! Name's {name}. Don't think I've seen you around {settlement}.
+  line Lovely weather today, isn't it?
+  line They say there are treasure chests hidden deep in the forests.
+  line Mind the water. The sea gets deep fast past the beach.
+  line I heard the mountains go on forever up north.
+  line The flowers by the path smell wonderful this time of year.
+  line Have you tried the bread at the market? Still warm in the mornings.
+  line If you find mushrooms, the pink ones are perfectly safe. Mostly.
+
+role villager
+  first Hi! I'm {name}. Life in {settlement} is quiet, but I like it that way.
+  first Oh! A traveler! I'm {name}. Not many visitors come to {settlement}.
+  line My neighbor keeps a garden full of cabbages. I think it's a competition.
+  line I could watch the clouds from the bench all afternoon.
+  line Need a stick? There are plenty under the trees. Don't tell anyone I said so.
+  line The well water here is the sweetest in the land. Ask anyone in {settlement}.
+  line Some nights you can hear the owls from the woods.
+
+role farmer
+  first Morning! {name}, I tend the fields around {settlement}.
+  line The wheat's coming in nicely this year.
+  line Rain tomorrow, I can feel it in my knees.
+  line If you see a crow in the cabbages, shoo it away for me, would you?
+  line Nothing beats a haystack for a nap. Don't tell my partner.
+
+role vendor
+  first Welcome, welcome! {name}'s the name, and these are the finest {goods} in {settlement}!
+  first Ah, a customer! I'm {name}. Have a look at my {goods}.
+  line Fresh {goods}, best prices in town!
+  line I'd sell you some {goods}, but my scales are being fixed. Come back soon!
+  line Business is good when the sun's out.
+  line Everyone in {settlement} comes to me for {goods}. Everyone!
+
+role guard
+  first Halt! ...Oh, just a traveler. I'm {name}, of the {settlement} watch.
+  first Keep your weapons sheathed inside the walls, traveler.
+  line All quiet today. Just how I like it.
+  line I've walked these streets a thousand times. Could do it with my eyes closed.
+  line Stay out of trouble, and we'll get along fine.
+  line The gates close at dusk. Well, they would, if we had gates that closed.
+
+role innkeeper
+  first Welcome to the tavern! I'm {name}. Rooms are full, but the stew is hot.
+  line Best stew in {settlement}, I promise you that.
+  line Travelers bring the best stories. Got any?
+  line Careful with the cider. It's stronger than it tastes.
+  line If you hear singing tonight, that's the regulars. Sorry in advance.
+
+role woodcutter
+  first Ho there! {name}. I chop wood for the folk out here.
+  line A good axe and a steady swing, that's all you need.
+  line The birches split clean. The pines are all sap.
+  line Watch for falling branches when the wind picks up.
+
+role hermit
+  first Hm? A visitor? It's been a long while. I'm {name}.
+  line The forest speaks, if you listen long enough.
+  line I came out here for the quiet. Mostly I got the quiet.
+  line Mushrooms, berries, rainwater. What more does one need?
+  line Don't tell the townsfolk where I live. They'd only want advice.

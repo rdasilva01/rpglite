@@ -42,6 +42,9 @@ using GLDEBUGPROC = void(RPGLITE_GLAPI*)(GLenum source, GLenum type, GLuint id, 
     X(void, Disable, (GLenum cap))                                                                      \
     X(void, CullFace, (GLenum mode))                                                                    \
     X(void, DepthFunc, (GLenum func))                                                                   \
+    X(void, DepthMask, (GLboolean flag))                                                                \
+    X(void, PolygonOffset, (GLfloat factor, GLfloat units))                                             \
+    X(void, BlendFunc, (GLenum sfactor, GLenum dfactor))                                                \
     X(const GLubyte*, GetString, (GLenum name))                                                         \
     X(GLenum, GetError, (void))                                                                         \
     X(void, PixelStorei, (GLenum pname, GLint param))                                                   \
@@ -64,7 +67,10 @@ using GLDEBUGPROC = void(RPGLITE_GLAPI*)(GLenum source, GLenum type, GLuint id, 
     X(GLint, GetUniformLocation, (GLuint program, const GLchar* name))                                  \
     X(void, Uniform1i, (GLint location, GLint v0))                                                      \
     X(void, Uniform1f, (GLint location, GLfloat v0))                                                    \
+    X(void, Uniform2f, (GLint location, GLfloat v0, GLfloat v1))                                        \
     X(void, Uniform3f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2))                            \
+    X(void, Uniform4f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3))                \
+    X(void, Uniform4fv, (GLint location, GLsizei count, const GLfloat* value))                          \
     X(void, UniformMatrix4fv, (GLint location, GLsizei count, GLboolean transpose, const GLfloat* value)) \
     /* buffers and vertex arrays */                                                                     \
     X(void, GenVertexArrays, (GLsizei n, GLuint* arrays))                                               \
@@ -118,10 +124,15 @@ inline constexpr GLbitfield COLOR_BUFFER_BIT = 0x00004000;
 
 inline constexpr GLenum TRIANGLES        = 0x0004;
 inline constexpr GLenum LESS             = 0x0201;
+inline constexpr GLenum SRC_ALPHA        = 0x0302;
+inline constexpr GLenum ONE_MINUS_SRC_ALPHA = 0x0303;
+inline constexpr GLenum BLEND            = 0x0BE2;
 inline constexpr GLenum LEQUAL           = 0x0203;
+inline constexpr GLenum FRONT            = 0x0404;
 inline constexpr GLenum BACK             = 0x0405;
 inline constexpr GLenum CULL_FACE        = 0x0B44;
 inline constexpr GLenum DEPTH_TEST       = 0x0B71;
+inline constexpr GLenum POLYGON_OFFSET_FILL = 0x8037;
 inline constexpr GLenum UNPACK_ALIGNMENT = 0x0CF5;
 inline constexpr GLenum PACK_ALIGNMENT   = 0x0D05;
 inline constexpr GLenum NEAREST          = 0x2600;
@@ -132,6 +143,7 @@ inline constexpr GLenum TEXTURE_MIN_FILTER = 0x2801;
 inline constexpr GLenum TEXTURE_WRAP_S   = 0x2802;
 inline constexpr GLenum TEXTURE_WRAP_T   = 0x2803;
 inline constexpr GLenum REPEAT           = 0x2901;
+inline constexpr GLenum CLAMP_TO_EDGE    = 0x812F;
 inline constexpr GLenum RGBA8            = 0x8058;
 inline constexpr GLenum TEXTURE0         = 0x84C0;
 inline constexpr GLenum TEXTURE_2D_ARRAY = 0x8C1A;
@@ -147,6 +159,7 @@ inline constexpr GLenum SHADING_LANGUAGE_VERSION = 0x8B8C;
 
 inline constexpr GLenum ARRAY_BUFFER         = 0x8892;
 inline constexpr GLenum ELEMENT_ARRAY_BUFFER = 0x8893;
+inline constexpr GLenum STREAM_DRAW          = 0x88E0;
 inline constexpr GLenum STATIC_DRAW          = 0x88E4;
 
 inline constexpr GLenum FRAGMENT_SHADER = 0x8B30;

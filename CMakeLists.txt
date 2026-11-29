@@ -42,14 +42,19 @@ endfunction()
 
 # --- Engine (static library, knows nothing about the game) --------------------
 add_library(engine STATIC
+  engine/anim/rig.cpp
   engine/app/app.cpp
   engine/core/file.cpp
   engine/core/fixed_timestep.cpp
   engine/core/log.cpp
+  engine/core/text.cpp
+  engine/gfx/fx.cpp
   engine/gfx/gl.cpp
   engine/gfx/mesh.cpp
   engine/gfx/mesh_data.cpp
+  engine/gfx/particles.cpp
   engine/gfx/shader.cpp
+  engine/gfx/skinned_mesh.cpp
   engine/gfx/texture_array.cpp
   engine/math/noise.cpp
   engine/proc/material_library.cpp
@@ -59,6 +64,9 @@ add_library(engine STATIC
   engine/platform/screenshot.cpp
   engine/platform/time.cpp
   engine/platform/window.cpp
+  engine/ui/font.cpp
+  engine/ui/ui_batch.cpp
+  engine/ui/ui_renderer.cpp
 )
 target_include_directories(engine PUBLIC ${PROJECT_SOURCE_DIR})
 target_link_libraries(engine PUBLIC SDL3::SDL3-static)
@@ -67,11 +75,61 @@ rpglite_target_defaults(engine)
 # --- Game ---------------------------------------------------------------------
 # All game code except main() is a library, so tests can link it.
 add_library(game STATIC
+  game/character/appearance.cpp
+  game/character/character_anim.cpp
+  game/character/character_builder.cpp
+  game/character/character_db.cpp
+  game/character/character_renderer.cpp
+  game/character/lineup.cpp
+  game/combat/attack.cpp
+  game/combat/combat.cpp
+  game/combat/combat_view.cpp
+  game/combat/damage.cpp
+  game/combat/projectiles.cpp
+  game/combat/weapon_models.cpp
+  game/combat/weapons.cpp
+  game/creatures/bestiary.cpp
+  game/creatures/creature_anim.cpp
+  game/creatures/creature_builder.cpp
+  game/creatures/creature_db.cpp
+  game/creatures/creature_spawn.cpp
+  game/creatures/creature_view.cpp
+  game/creatures/creatures.cpp
+  game/env/ambient_life.cpp
+  game/env/sky_field.cpp
+  game/env/time_of_day.cpp
+  game/env/weather.cpp
   game/gallery.cpp
+  game/items/inventory.cpp
+  game/items/items.cpp
+  game/items/loot.cpp
   game/lighting.cpp
   game/materials.cpp
+  game/npc/dialogue.cpp
+  game/npc/residents.cpp
+  game/npc/villager_view.cpp
+  game/npc/villagers.cpp
+  game/play/interaction.cpp
+  game/player/follow_camera.cpp
+  game/player/player.cpp
+  game/player/player_controller.cpp
+  game/render/camera_fade.cpp
+  game/render/sky_renderer.cpp
+  game/render/world_renderer.cpp
   game/rpg_app.cpp
+  game/ui/hud.cpp
+  game/ui/inventory_screen.cpp
+  game/ui/speech_bubble.cpp
+  game/ui/ui_style.cpp
+  game/world/buildings.cpp
+  game/world/chests.cpp
+  game/world/collision.cpp
   game/world/fly_camera.cpp
+  game/world/ground_items.cpp
+  game/world/prop_models.cpp
+  game/world/props.cpp
+  game/world/settlement_layout.cpp
+  game/world/settlements.cpp
   game/world/terrain.cpp
   game/world/world.cpp
 )
@@ -99,17 +157,38 @@ if(RPGLITE_BUILD_TESTS)
   enable_testing()
   add_executable(rpglite_tests
     tests/test_main.cpp
+    tests/anim/rig_test.cpp
+    tests/character/characters_test.cpp
+    tests/combat/combat_test.cpp
     tests/core/fixed_timestep_test.cpp
+    tests/creatures/creatures_test.cpp
+    tests/env/ambience_test.cpp
     tests/gfx/mesh_data_test.cpp
+    tests/gfx/particles_test.cpp
+    tests/items/inventory_test.cpp
+    tests/items/items_test.cpp
+    tests/items/loot_test.cpp
     tests/math/frustum_test.cpp
     tests/math/math_test.cpp
     tests/math/noise_test.cpp
+    tests/npc/npc_test.cpp
+    tests/player/player_test.cpp
     tests/proc/material_library_test.cpp
     tests/proc/pattern_test.cpp
     tests/proc/texture_recipe_test.cpp
+    tests/ui/font_test.cpp
+    tests/ui/ui_batch_test.cpp
+    tests/world/chests_test.cpp
+    tests/world/collision_test.cpp
+    tests/world/ground_items_test.cpp
+    tests/world/interaction_test.cpp
+    tests/world/props_test.cpp
+    tests/world/settlements_test.cpp
     tests/world/terrain_test.cpp
   )
   target_link_libraries(rpglite_tests PRIVATE game doctest::doctest)
+  # Tests check that the real data files parse.
+  target_compile_definitions(rpglite_tests PRIVATE RPGLITE_ASSET_DIR="${PROJECT_SOURCE_DIR}")
   rpglite_target_defaults(rpglite_tests)
   add_test(NAME rpglite_tests COMMAND rpglite_tests)
 endif()

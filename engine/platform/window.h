@@ -30,6 +30,11 @@ public:
     void setTitle(const char* title);
     // Hides the cursor and keeps reporting mouse motion at the screen edges (mouse look).
     void setRelativeMouseMode(bool enabled);
+    // Moves the cursor to (x, y) in window points (Input::mouseX/Y units).
+    void warpMouse(float x, float y);
+    // Window size in points (pixelWidth / pixelDensity).
+    float pointWidth() const { return static_cast<float>(pixelWidth_) / pixelDensity(); }
+    float pointHeight() const { return static_cast<float>(pixelHeight_) / pixelDensity(); }
 
     // Drawable size in pixels. On high-DPI screens this can differ from the requested size.
     int pixelWidth() const { return pixelWidth_; }

@@ -1,0 +1,338 @@
+# rpglite characters: races, hair styles, classes and villager roles. Edit this file while
+# the game runs and press F5 to reload it (with data/materials.txt).
+#
+# A character is assembled from parts (game/character/character_builder.cpp builds the
+# shapes): a race, a hair style and hair color, and an outfit (a class for the player, a
+# role for villagers). Equipped items will later replace outfit pieces slot by slot.
+#
+# Paints: wherever a color goes, write a palette color from game/palette.h (Rose), a
+# material from data/materials.txt (cloth_sky), "skin" or "hair" (the character's own).
+#
+# race <id>
+#   name <display name>
+#   height <meters>          top of the head (a human is 1.45)
+#   proportions [head=1] [width=1] [torso=1] [legs=1] [arms=1] [limbs=1]
+#                            relative to a human: head size, torso width and height, leg
+#                            and arm length, limb thickness (0.4..2)
+#   weight <number>          how common villagers of this race are (default 1)
+#   skin <color> ...         skin colors (palette colors only)
+#   blush <color> ...        cheeks: one per skin color, or one for all (default Pink)
+#   eyes <color> ...         eye colors (Black: plain black eyes)
+#   hair <material> ...      hair colors, as materials (hair_brown...)
+#   styles <hairstyle> ...   allowed hair styles (default: all of them)
+#   feature <kind> <shape> [size=1] [chance=1] [paint=<paint>] [accent=<paint>]
+#       ears   round|pointed|cat|fox|bunny|goat   accent: the inner ear
+#       horns  nubs|swept|curved|antlers          paint default Cream
+#       tail   cat|fox|lizard|bunny               accent: the tip (cat, fox) or spines (lizard)
+#       wings  dragon|fairy                       dragon: paint = the arm, accent = membrane
+#       tusks  small|long                         paint default Cream
+#       beard  full|short|braided                 paint default hair
+#     chance: how many of the race have it (villagers roll; the player has it if >= 0.5).
+#
+# hairstyle <id>
+#   name <display name>
+#   piece <kind> [size=1] [length=1] [count=N]
+#       cap        the round mass of hair the face pokes out of (without it: bald)
+#       tuft fringe bob long ponytail bun spikes braids pigtails mohawk
+#     Hats hide the pieces on top (tuft, bun, spikes, mohawk); hoods hide all but the fringe.
+#
+# class <id>         a playable class: its base outfit, worn with nothing equipped
+# role <id>          a villager role (villager, farmer, vendor, guard, innkeeper, woodcutter, hermit)
+#   name <display name>
+#   <slot> <piece> [main=<paint>] [trim=<paint>] [accent=<paint>] [chance=1] [length=1]
+#     slots and pieces:
+#       head   hood wizard_hat cap bandana helmet straw_hat circlet
+#       chest  shirt tunic robe vest padded dress apron
+#       legs   pants shorts skirt        (without: bare legs)
+#       feet   shoes boots               (without: bare feet)
+#       hands  gloves
+#       back   cape cloak quiver backpack
+#       any    none (nothing, as an alternative)
+#     main is the cloth; trim the collar, belt, cuffs, hem or brim (a vest: the shirt under
+#     it); accent the sash, apron, buttons, gem, plume or shoulder pads.
+#     A paint may list options a|b|c: villagers pick one, the player gets the first.
+#     Several lines for one slot are alternatives: villagers pick one, the player the
+#     first. chance: how often villagers wear it at all.
+
+# --- hair styles -----------------------------------------------------------------
+hairstyle short
+  name Short
+  piece cap
+  piece tuft
+
+hairstyle bob
+  name Bob
+  piece cap
+  piece fringe
+  piece bob
+
+hairstyle ponytail
+  name Ponytail
+  piece cap
+  piece fringe length=0.9
+  piece ponytail
+
+hairstyle spiky
+  name Spiky
+  piece cap
+  piece spikes count=9
+
+hairstyle long
+  name Long
+  piece cap
+  piece fringe
+  piece long length=1.15
+
+hairstyle bun
+  name Bun
+  piece cap
+  piece fringe length=0.8
+  piece bun
+
+hairstyle braids
+  name Braids
+  piece cap
+  piece fringe
+  piece braids
+
+hairstyle pigtails
+  name Pigtails
+  piece cap
+  piece fringe
+  piece pigtails
+
+hairstyle mohawk
+  name Mohawk
+  piece mohawk size=1.1
+
+hairstyle bald
+  name Bald
+
+# --- races ---------------------------------------------------------------------------
+race human
+  name Human
+  height 1.45
+  weight 6
+  skin PeachLight Peach Clay Sand
+  blush Pink Pink Rose Pink
+  eyes Black Umber Denim Forest
+  hair hair_brown hair_dark hair_blond hair_auburn hair_ginger hair_silver
+  styles short bob ponytail spiky long bun braids pigtails
+
+race elf
+  name Elf
+  height 1.62
+  proportions head=0.95 width=0.9 torso=1.05 legs=1.3 arms=1.12 limbs=0.85
+  weight 2
+  skin PeachLight Cream LavenderLight
+  blush Pink Pink Pink
+  eyes Forest Denim Violet Sky
+  hair hair_blond hair_silver hair_cream hair_lavender hair_mint
+  styles long ponytail braids bob
+  feature ears pointed paint=skin accent=Pink
+
+race dwarf
+  name Dwarf
+  height 1.18
+  proportions head=1.05 width=1.32 torso=0.95 legs=0.72 arms=0.85 limbs=1.22
+  weight 2
+  skin Peach PeachLight Clay
+  blush Rose Pink Rose
+  eyes Black Umber Denim
+  hair hair_auburn hair_ginger hair_brown hair_dark hair_silver
+  styles short bun braids bald
+  feature beard full chance=0.75
+
+race catfolk
+  name Catfolk
+  height 1.42
+  proportions legs=1.05 width=0.95 limbs=0.95
+  weight 2
+  skin PeachLight Cream Peach
+  eyes Moss Ochre Sky Violet
+  hair hair_ginger hair_cream hair_dark hair_slate hair_brown
+  styles short bob spiky ponytail
+  feature ears cat paint=hair accent=Pink
+  feature tail cat paint=hair accent=Cream
+
+race foxfolk
+  name Foxfolk
+  height 1.4
+  proportions width=0.95 limbs=0.95
+  weight 1.5
+  skin PeachLight Cream
+  eyes Ochre Umber Forest
+  hair hair_ginger hair_auburn hair_cream hair_silver
+  styles short bob long ponytail
+  feature ears fox paint=hair accent=Cream
+  feature tail fox paint=hair accent=Cream size=1.1
+
+race dragonkin
+  name Dragonkin
+  height 1.56
+  proportions head=0.95 width=1.1 legs=1.1 limbs=1.05
+  weight 1
+  skin Lavender Sky Mint
+  blush Pink Lavender Grass
+  eyes Ochre Violet Black Forest
+  hair hair_cream hair_slate hair_sky hair_pink hair_mint
+  styles short spiky mohawk ponytail
+  feature horns swept paint=Cream
+  feature tail lizard paint=skin accent=Cream
+  feature wings dragon paint=skin accent=LavenderLight
+
+race orc
+  name Orc
+  height 1.55
+  proportions head=0.95 width=1.35 torso=1.1 legs=0.95 arms=1.1 limbs=1.3
+  weight 1.5
+  skin Mint Grass MintLight
+  blush Moss Forest Grass
+  eyes Black Ochre Rose
+  hair hair_dark hair_slate hair_brown
+  styles mohawk short ponytail bun
+  feature tusks small paint=Cream
+  feature ears pointed size=0.55 paint=skin accent=Moss
+
+race faun
+  name Faun
+  height 1.4
+  proportions legs=1.1 limbs=0.9
+  weight 1
+  skin Peach PeachLight Clay
+  blush Rose Pink Rose
+  eyes Umber Forest Ochre
+  hair hair_brown hair_auburn hair_dark hair_cream
+  styles short bob long braids
+  feature horns curved paint=Dirt
+  feature ears goat paint=skin accent=Pink
+
+race fairy
+  name Fairy
+  height 1.05
+  proportions head=1.1 width=0.85 legs=0.95 limbs=0.8
+  weight 1
+  skin Cream PeachLight MintLight LavenderLight
+  blush Pink Pink Pink Pink
+  eyes Violet Sky Rose Forest
+  hair hair_pink hair_lavender hair_sky hair_mint hair_blond hair_cream
+  styles pigtails bob bun ponytail short
+  feature wings fairy paint=fairy_wing
+  feature ears pointed size=0.6 paint=skin accent=Pink
+
+race bunnyfolk
+  name Bunnyfolk
+  height 1.38
+  proportions legs=1.05 width=0.95
+  weight 1.5
+  skin Cream PeachLight
+  eyes Rose Black Umber Sky
+  hair hair_cream hair_brown hair_blond hair_silver hair_pink
+  styles short bob bun pigtails
+  feature ears bunny paint=hair accent=Pink
+  feature tail bunny paint=Cream
+
+# --- classes (base outfits: what each class wears with nothing equipped) ---------------
+class adventurer
+  name Adventurer
+  chest tunic main=tunic trim=Blue accent=Rose
+  feet shoes main=Dirt
+
+class warrior
+  name Warrior
+  head bandana main=Rose
+  chest padded main=metal trim=leather accent=cloth_sky
+  legs pants main=cloth_brown
+  feet boots main=leather_dark trim=Bark
+  hands gloves main=leather trim=Umber
+  back cape main=cloth_rose trim=Rose accent=Yellow
+
+class mage
+  name Mage
+  head wizard_hat main=robe_violet trim=Yellow accent=Butter
+  chest robe main=robe_violet trim=Butter accent=Yellow
+  feet shoes main=Violet
+
+class ranger
+  name Ranger
+  head hood main=cloth_forest trim=Moss
+  chest tunic main=cloth_mint trim=Forest accent=leather
+  legs pants main=cloth_brown
+  feet boots main=leather trim=Umber
+  hands gloves main=leather trim=Umber
+  back quiver main=leather trim=Umber accent=Cream
+
+class rogue
+  name Rogue
+  head bandana main=Slate
+  chest vest main=cloth_slate trim=LavenderLight accent=Yellow
+  legs pants main=cloth_lavender
+  feet boots main=leather_dark trim=Slate
+  hands gloves main=Slate trim=Violet
+  back cape main=cloth_lavender trim=Violet accent=Yellow length=0.85
+
+class cleric
+  name Cleric
+  head circlet trim=Yellow accent=Sky
+  chest robe main=cloth_cream trim=Yellow accent=Sky
+  feet shoes main=Ochre
+
+# --- villager roles ----------------------------------------------------------------------
+role villager
+  name Villager
+  head bandana main=Rose|Sky|Butter|Mint chance=0.2
+  head cap main=cloth_sky|cloth_mint|cloth_pink|cloth_butter trim=Bark|Umber accent=Cream chance=0.2
+  chest tunic main=cloth_sky|cloth_mint|cloth_pink|cloth_butter|cloth_peach|cloth_lavender trim=Cream|Umber accent=Rose|Bark|Denim|Moss
+  chest dress main=cloth_pink|cloth_sky|cloth_lavender|cloth_mint|cloth_butter trim=Cream accent=Rose|Sky|Butter|Lavender
+  chest vest main=cloth_brown|cloth_forest|cloth_denim|cloth_rose trim=Cream|SkyLight|Butter accent=Yellow
+  chest shirt main=cloth_cream|cloth_sky|cloth_butter|cloth_mint trim=Umber|Sky|Rose
+  legs pants main=cloth_brown|cloth_denim|cloth_slate chance=0.7
+  legs shorts main=cloth_brown|cloth_denim
+  feet shoes main=Bark|Umber|Clay
+
+role farmer
+  name Farmer
+  head straw_hat main=straw trim=Rose|Sky|Moss chance=0.85
+  chest shirt main=cloth_cream|cloth_butter|cloth_sky trim=Bark
+  chest apron main=cloth_cream|cloth_sky trim=Bark accent=cloth_brown|cloth_denim
+  legs pants main=cloth_denim|cloth_brown
+  feet boots main=leather|Umber trim=Bark
+
+role vendor
+  name Merchant
+  head cap main=cloth_rose|cloth_forest|cloth_sky trim=Umber accent=Yellow chance=0.6
+  chest vest main=cloth_rose|cloth_forest|cloth_lavender|cloth_brown trim=Cream|Butter accent=Yellow
+  chest apron main=cloth_sky|cloth_butter|cloth_mint trim=Umber accent=cloth_cream
+  legs pants main=cloth_brown|cloth_slate
+  feet shoes main=Umber|Bark
+
+role guard
+  name Guard
+  head helmet main=metal trim=Slate accent=Rose|Sky
+  chest padded main=metal trim=leather accent=cloth_sky|cloth_rose
+  legs pants main=cloth_slate|cloth_brown
+  feet boots main=leather_dark trim=Umber
+  hands gloves main=leather trim=Umber
+  back cape main=cloth_sky|cloth_rose trim=Denim|Rose accent=Yellow chance=0.6
+
+role innkeeper
+  name Innkeeper
+  head bandana main=Cream|Butter|Rose chance=0.5
+  chest apron main=cloth_peach|cloth_butter|cloth_sky trim=Umber accent=cloth_cream
+  legs pants main=cloth_brown|cloth_slate
+  feet shoes main=Umber
+
+role woodcutter
+  name Woodcutter
+  head cap main=cloth_rose|cloth_forest trim=Umber accent=Cream chance=0.6
+  chest shirt main=plaid_rose|plaid_forest trim=Umber
+  legs pants main=cloth_denim|cloth_brown
+  feet boots main=leather trim=Umber
+  hands gloves main=leather trim=Umber chance=0.7
+  back backpack main=leather trim=Umber accent=cloth_forest chance=0.4
+
+role hermit
+  name Hermit
+  head hood main=cloth_brown|cloth_slate|cloth_forest trim=Umber chance=0.7
+  chest robe main=cloth_brown|cloth_slate|cloth_forest trim=Umber accent=leather length=0.9
+  feet shoes main=Bark

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -7,6 +8,10 @@
 #include "engine/proc/material_library.h"
 
 namespace rpg {
+
+// Texture-array layer of a material by name, -1 if there's none (Materials::layerOf in
+// the game; tests pass a stub). Missing materials fall back to flat palette colors.
+using MaterialLookup = std::function<int(std::string_view name)>;
 
 // The game's materials, parsed from data/materials.txt and baked into two texture
 // arrays:

@@ -1,0 +1,77 @@
+#pragma once
+
+#include <string_view>
+
+#include "engine/gfx/color.h"
+#include "engine/ui/ui_batch.h"
+#include "game/items/inventory.h"
+#include "game/palette.h"
+
+namespace rpg {
+
+class Items;
+
+// Shared look and metrics of the game's UI. Layout is in UI pixels: one UI pixel is
+// `scale` screen pixels, so everything (font, icons, borders) stays on one pixel grid.
+namespace ui {
+
+// The UI is laid out to fit this many UI pixels; the scale is the largest whole number
+// that fits the window (engine::uiScaleToFit): 3 at 1600x900, 4 at 1920x1080.
+inline constexpr int kDesignWidth = 400;
+inline constexpr int kDesignHeight = 240;
+
+inline constexpr int kSlot = 20;     // slot size, with its border
+inline constexpr int kSlotGap = 2;   // between slots
+inline constexpr int kIconInset = 2;  // 16 px icon inside a 20 px slot
+inline constexpr int kPad = 6;       // inside panels
+inline constexpr int kTitle = 11;    // title row height (font height + gap)
+inline constexpr int kMargin = 10;   // from the screen edges
+
+engine::Rgba8 rgba(Pal entry, float alpha = 1.0f);
+
+// The screen in UI pixels.
+struct Canvas {
+    int scale = 1;
+    int pixelWidth = 0;
+    int pixelHeight = 0;
+
+    static Canvas forWindow(int pixelWidth, int pixelHeight);
+    int width() const { return pixelWidth / scale; }  // in UI pixels
+    int height() const { return pixelHeight / scale; }
+    // A rect given in UI pixels, in screen pixels.
+    engine::UiRect rect(int x, int y, int w, int h) const {
+        const auto s = static_cast<float>(scale);
+        return {static_cast<float>(x) * s, static_cast<float>(y) * s, static_cast<float>(w) * s,
+                static_cast<float>(h) * s};
+    }
+    float px(float units) const { return units * static_cast<float>(scale); }
+};
+
+// The hotbar row, shared by the HUD and the inventory window (which puts its own
+// hotbar row in the same place): slot i's rect in UI pixels.
+inline constexpr int kHotbarSlots = 8;
+inline int hotbarWidth() { return kHotbarSlots * kSlot + (kHotbarSlots - 1) * kSlotGap; }
+inline int hotbarX(const Canvas& c) { return (c.width() - hotbarWidth()) / 2; }
+inline int hotbarY(const Canvas& c) { return c.height() - kMargin - kSlot; }
+inline engine::UiRect hotbarSlot(const Canvas& c, int i) {
+    return c.rect(hotbarX(c) + i * (kSlot + kSlotGap), hotbarY(c), kSlot, kSlot);
+}
+
+enum class SlotLook { Normal, Hover, Selected };
+
+// Pastel panel with a black ink border.
+void drawPanel(engine::UiBatch& batch, const Canvas& canvas, engine::UiRect r, Pal fill = Pal::Cream);
+// A slot's frame (draw in the panel pass).
+void drawSlot(engine::UiBatch& batch, const Canvas& canvas, engine::UiRect r, SlotLook look);
+// The stack's icon inside a slot rect (icon pass).
+void drawStackIcon(engine::UiBatch& batch, const Canvas& canvas, const Items& items, const ItemStack& stack,
+                   engine::UiRect slot);
+// Its count in the slot's bottom-right corner, when more than one (text pass).
+void drawStackCount(engine::UiBatch& batch, const Canvas& canvas, const ItemStack& stack, engine::UiRect slot);
+// A key cap such as [E]: a small box with the key's letter (panel pass + text pass).
+engine::UiRect keyCapRect(const engine::UiBatch& batch, const Canvas& canvas, float x, float y, std::string_view key);
+void drawKeyCapFrame(engine::UiBatch& batch, const Canvas& canvas, engine::UiRect r);
+void drawKeyCapText(engine::UiBatch& batch, const Canvas& canvas, engine::UiRect r, std::string_view key);
+
+}  // namespace ui
+}  // namespace rpg

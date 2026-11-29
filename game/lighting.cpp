@@ -30,6 +30,10 @@ void LightingUniforms::lookup(const engine::Shader& shader) {
     fogStart_ = shader.uniform("uFogStart");
     fogEnd_ = shader.uniform("uFogEnd");
     cameraPos_ = shader.uniform("uCameraPos");
+    lamps_ = shader.uniform("uLamps[0]");
+    lampCount_ = shader.uniform("uLampCount");
+    lampColor_ = shader.uniform("uLampColor");
+    lampIntensity_ = shader.uniform("uLampIntensity");
 }
 
 void LightingUniforms::apply(const LightingSettings& s, engine::Vec3 cameraPos) const {
@@ -44,6 +48,12 @@ void LightingUniforms::apply(const LightingSettings& s, engine::Vec3 cameraPos) 
     engine::setUniform(fogStart_, s.fogStart);
     engine::setUniform(fogEnd_, s.fogEnd);
     engine::setUniform(cameraPos_, cameraPos);
+    engine::setUniform(lampIntensity_, s.lampIntensity);
+    engine::setUniform(lampCount_, s.lampIntensity > 0.0f ? s.lampCount : 0);
+    if (s.lampIntensity > 0.0f && s.lampCount > 0) {
+        engine::setUniformArray(lamps_, s.lamps.data(), LightingSettings::kMaxLamps);
+        engine::setUniform(lampColor_, s.lampColor);
+    }
 }
 
 }  // namespace rpg

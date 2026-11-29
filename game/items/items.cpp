@@ -1,0 +1,360 @@
+#include "game/items/items.h"
+
+#include <algorithm>
+#include <optional>
+#include <utility>
+
+#include "engine/core/file.h"
+#include "engine/core/log.h"
+#include "engine/core/text.h"
+#include "game/palette.h"
+
+namespace rpg {
+namespace {
+
+using engine::Rgba8;
+
+constexpr Rgba8 kClear{0, 0, 0, 0};
+
+// The icon shown for an id that isn't defined (b = Black, l = LavenderLight, v = Violet).
+constexpr const char* kUnknownIcon[kIconSize] = {
+    "................",
+    "..bbbbbbbbbbbb..",
+    ".bllllllllllllb.",
+    ".blllvvvvvllllb.",
+    ".bllvvllllvvllb.",
+    ".bllvvllllvvllb.",
+    ".bllllllllvvllb.",
+    ".blllllllvvlllb.",
+    ".bllllllvvllllb.",
+    ".bllllllvvllllb.",
+    ".bllllllllllllb.",
+    ".bllllllvvllllb.",
+    ".bllllllvvllllb.",
+    ".bllllllllllllb.",
+    "..bbbbbbbbbbbb..",
+    "................",
+};
+
+std::optional<ItemCategory> parseCategory(std::string_view word) {
+    for (int i = 0; i <= static_cast<int>(ItemCategory::Misc); ++i) {
+        if (categoryName(static_cast<ItemCategory>(i)) == word) return static_cast<ItemCategory>(i);
+    }
+    return std::nullopt;
+}
+
+std::optional<WeaponClass> parseWeapon(std::string_view word) {
+    for (int i = 1; i <= static_cast<int>(WeaponClass::Staff); ++i) {
+        if (weaponClassName(static_cast<WeaponClass>(i)) == word) return static_cast<WeaponClass>(i);
+    }
+    return std::nullopt;
+}
+
+using Legend = std::unordered_map<char, Rgba8>;
+
+class Parser {
+public:
+    Parser(ItemDb& out, std::vector<std::string>& errors) : out_(out), errors_(errors) {}
+
+    void parseLine(int lineNumber, std::string_view raw) {
+        line_ = lineNumber;
+        const std::string_view text = engine::trim(engine::stripComment(raw));
+        if (rowsLeft_ > 0) {
+            parseIconRow(text);
+            return;
+        }
+        const std::vector<std::string_view> words = engine::splitWords(text);
+        if (words.empty()) return;
+        const std::string_view key = words[0];
+        // The rest of the line after the keyword, for names and descriptions.
+        const std::string_view rest = engine::trim(text.substr(key.size()));
+
+        if (key == "item") {
+            startItem(words);
+        } else if (key == "color") {
+            parseColor(words, current_ ? current_->legend : legend_);
+        } else if (!current_) {
+            error("expected 'item' or 'color', got '" + std::string(key) + "'");
+        } else if (key == "name") {
+            if (rest.empty()) return error("expected 'name <display name>'");
+            current_->def.name = rest;
+        } else if (key == "desc") {
+            current_->def.description = rest;
+        } else if (key == "category") {
+            const std::optional<ItemCategory> category = words.size() == 2 ? parseCategory(words[1]) : std::nullopt;
+            if (!category) return error("expected 'category material|food|tool|weapon|misc'");
+            current_->def.category = *category;
+        } else if (key == "weapon") {
+            const std::optional<WeaponClass> weapon = words.size() == 2 ? parseWeapon(words[1]) : std::nullopt;
+            if (!weapon) return error("expected 'weapon sword|axe|spear|dagger|hammer|bow|staff'");
+            current_->def.weapon = *weapon;
+        } else if (key == "stack") {
+            const std::optional<int> stack = words.size() == 2 ? engine::parseInt(words[1]) : std::nullopt;
+            if (!stack || *stack < 1 || *stack > 999) return error("expected 'stack <1..999>'");
+            current_->def.maxStack = *stack;
+        } else if (key == "damage" || key == "speed" || key == "reach") {
+            const std::optional<float> v = words.size() == 2 ? engine::parseFloat(words[1]) : std::nullopt;
+            if (!v || *v <= 0.0f || *v > 1000.0f) return error("expected '" + std::string(key) + " <positive number>'");
+            if (key == "damage") current_->def.damage = *v;
+            if (key == "speed") current_->def.attackSpeed = *v;
+            if (key == "reach") current_->def.reach = *v;
+        } else if (key == "tier") {
+            const std::optional<int> tier = words.size() == 2 ? engine::parseInt(words[1]) : std::nullopt;
+            if (!tier || *tier < 0 || *tier > 99) return error("expected 'tier <0..99>'");
+            current_->def.tier = *tier;
+        } else if (key == "size") {
+            const std::optional<float> size = words.size() == 2 ? engine::parseFloat(words[1]) : std::nullopt;
+            if (!size || *size <= 0.0f || *size > 4.0f) return error("expected 'size <meters, up to 4>'");
+            current_->def.size = *size;
+        } else if (key == "outline") {
+            if (words.size() != 2 || (words[1] != "on" && words[1] != "off")) return error("expected 'outline on|off'");
+            current_->outline = words[1] == "on";
+        } else if (key == "icon") {
+            if (words.size() != 1) return error("expected 'icon' alone, followed by 16 rows of 16 characters");
+            if (!current_->rows.empty()) return error("item '" + current_->def.id + "' has two icons");
+            rowsLeft_ = kIconSize;
+        } else {
+            error("unknown key '" + std::string(key) +
+                  "' (keys: item name category weapon stack damage speed reach tier size desc icon color outline)");
+        }
+    }
+
+    void finish() {
+        if (rowsLeft_ > 0) error("icon ends early: expected 16 rows");
+        for (Pending& item : pending_) {
+            if (item.rows.size() != kIconSize) {
+                errors_.push_back("line " + std::to_string(item.line) + ": item '" + item.def.id + "' has no icon");
+                continue;
+            }
+            bool ok = true;
+            for (int y = 0; y < kIconSize && ok; ++y) {
+                const std::string& row = item.rows[static_cast<std::size_t>(y)];
+                for (int x = 0; x < kIconSize; ++x) {
+                    const char c = row[static_cast<std::size_t>(x)];
+                    Rgba8 pixel = kClear;
+                    if (c != '.') {
+                        const auto local = item.legend.find(c);
+                        const auto global = legend_.find(c);
+                        if (local != item.legend.end()) {
+                            pixel = local->second;
+                        } else if (global != legend_.end()) {
+                            pixel = global->second;
+                        } else {
+                            errors_.push_back("line " + std::to_string(item.rowLines[static_cast<std::size_t>(y)]) +
+                                              ": icon color '" + std::string(1, c) +
+                                              "' isn't defined (add 'color " + std::string(1, c) + " <palette name>')");
+                            ok = false;
+                            break;
+                        }
+                    }
+                    item.def.icon[static_cast<std::size_t>(y * kIconSize + x)] = pixel;
+                }
+            }
+            if (!ok) continue;
+            if (item.outline) outlineIcon(item.def.icon);
+            if (item.def.name.empty()) item.def.name = item.def.id;
+            out_.add(std::move(item.def));
+        }
+    }
+
+private:
+    struct Pending {
+        ItemDef def;
+        int line = 0;
+        bool outline = true;
+        std::vector<std::string> rows;
+        std::vector<int> rowLines;
+        Legend legend;
+    };
+
+    void error(const std::string& message) {
+        errors_.push_back("line " + std::to_string(line_) + ": " + message);
+    }
+
+    void startItem(const std::vector<std::string_view>& words) {
+        current_ = nullptr;
+        if (words.size() != 2) return error("expected 'item <id>'");
+        for (const Pending& p : pending_) {
+            if (p.def.id == words[1]) return error("item '" + std::string(words[1]) + "' is defined twice");
+        }
+        Pending item;
+        item.def.id = std::string(words[1]);
+        item.line = line_;
+        pending_.push_back(std::move(item));
+        current_ = &pending_.back();
+    }
+
+    void parseColor(const std::vector<std::string_view>& words, Legend& legend) {
+        if (words.size() != 3 || words[1].size() != 1 || words[1] == ".") {
+            return error("expected 'color <one character other than .> <palette color>'");
+        }
+        const std::optional<engine::Rgb8> rgb = findColor(words[2]);
+        if (!rgb) return error("unknown color '" + std::string(words[2]) + "' (see game/palette.h)");
+        legend[words[1][0]] = engine::toRgba8(*rgb);
+    }
+
+    void parseIconRow(std::string_view text) {
+        --rowsLeft_;
+        if (text.size() != kIconSize) {
+            error("icon rows need exactly 16 characters, this one has " + std::to_string(text.size()));
+            text = "................";
+        }
+        current_->rows.emplace_back(text);
+        current_->rowLines.push_back(line_);
+    }
+
+    ItemDb& out_;
+    std::vector<std::string>& errors_;
+    std::vector<Pending> pending_;  // pointers into it stay valid: only the last one is current
+    Pending* current_ = nullptr;
+    Legend legend_;
+    int line_ = 0;
+    int rowsLeft_ = 0;
+};
+
+}  // namespace
+
+std::string_view categoryName(ItemCategory category) {
+    switch (category) {
+        case ItemCategory::Material: return "material";
+        case ItemCategory::Food: return "food";
+        case ItemCategory::Tool: return "tool";
+        case ItemCategory::Weapon: return "weapon";
+        case ItemCategory::Misc: return "misc";
+    }
+    return "misc";
+}
+
+std::string_view weaponClassName(WeaponClass weapon) {
+    switch (weapon) {
+        case WeaponClass::None: return "";
+        case WeaponClass::Sword: return "sword";
+        case WeaponClass::Axe: return "axe";
+        case WeaponClass::Spear: return "spear";
+        case WeaponClass::Dagger: return "dagger";
+        case WeaponClass::Hammer: return "hammer";
+        case WeaponClass::Bow: return "bow";
+        case WeaponClass::Staff: return "staff";
+    }
+    return "";
+}
+
+float ItemDef::groundSize() const {
+    if (size > 0.0f) return size;
+    switch (category) {
+        case ItemCategory::Weapon: return 0.8f;
+        case ItemCategory::Tool: return 0.6f;
+        case ItemCategory::Food: return 0.32f;
+        case ItemCategory::Material: return 0.4f;
+        case ItemCategory::Misc: return 0.3f;
+    }
+    return 0.4f;
+}
+
+bool ItemDb::parse(std::string_view text, ItemDb& out, std::vector<std::string>& errors) {
+    out = ItemDb{};
+    const std::size_t before = errors.size();
+    Parser parser(out, errors);
+    engine::forEachLine(text, [&](int number, std::string_view line) { parser.parseLine(number, line); });
+    parser.finish();
+    return errors.size() == before;
+}
+
+void ItemDb::add(ItemDef item) {
+    const auto found = index_.find(std::string_view(item.id));
+    if (found != index_.end()) {
+        item.iconLayer = static_cast<int>(found->second);
+        items_[found->second] = std::move(item);
+        return;
+    }
+    item.iconLayer = static_cast<int>(items_.size());
+    index_.emplace(item.id, items_.size());
+    items_.push_back(std::move(item));
+}
+
+const ItemDef* ItemDb::find(std::string_view id) const {
+    const auto found = index_.find(id);
+    return found == index_.end() ? nullptr : &items_[found->second];
+}
+
+int ItemDb::maxStack(std::string_view id) const {
+    const ItemDef* item = find(id);
+    return item ? item->maxStack : 1;
+}
+
+std::string_view ItemDb::name(std::string_view id) const {
+    const ItemDef* item = find(id);
+    return item ? std::string_view(item->name) : id;
+}
+
+int ItemDb::iconLayer(std::string_view id) const {
+    const ItemDef* item = find(id);
+    return item ? item->iconLayer : unknownIconLayer();
+}
+
+std::vector<Rgba8> ItemDb::iconPixels() const {
+    constexpr std::size_t kPixels = kIconSize * kIconSize;
+    std::vector<Rgba8> pixels((items_.size() + 1) * kPixels, kClear);
+    for (std::size_t i = 0; i < items_.size(); ++i) {
+        std::copy(items_[i].icon.begin(), items_[i].icon.end(), pixels.begin() + static_cast<std::ptrdiff_t>(i * kPixels));
+    }
+    Rgba8* unknown = pixels.data() + items_.size() * kPixels;
+    for (int y = 0; y < kIconSize; ++y) {
+        for (int x = 0; x < kIconSize; ++x) {
+            const char c = kUnknownIcon[y][x];
+            const Pal pal = c == 'b' ? Pal::Black : (c == 'l' ? Pal::LavenderLight : Pal::Violet);
+            if (c != '.') unknown[y * kIconSize + x] = engine::toRgba8(color(pal));
+        }
+    }
+    return pixels;
+}
+
+void outlineIcon(IconPixels& icon) {
+    const Rgba8 ink = engine::toRgba8(color(Pal::Black));
+    const IconPixels source = icon;
+    const auto opaque = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < kIconSize && y < kIconSize &&
+               source[static_cast<std::size_t>(y * kIconSize + x)].a > 0;
+    };
+    for (int y = 0; y < kIconSize; ++y) {
+        for (int x = 0; x < kIconSize; ++x) {
+            if (opaque(x, y)) continue;
+            if (opaque(x - 1, y) || opaque(x + 1, y) || opaque(x, y - 1) || opaque(x, y + 1)) {
+                icon[static_cast<std::size_t>(y * kIconSize + x)] = ink;
+            }
+        }
+    }
+}
+
+bool Items::load(const std::string& itemsPath, const std::string& lootPath) {
+    const std::optional<std::string> itemsText = engine::readTextFile(itemsPath);
+    const std::optional<std::string> lootText = engine::readTextFile(lootPath);
+    if (!itemsText || !lootText) return false;
+
+    ItemDb db;
+    LootTables loot;
+    std::vector<std::string> errors;
+    if (!ItemDb::parse(*itemsText, db, errors)) {
+        for (const std::string& e : errors) engine::logError("%s %s", itemsPath.c_str(), e.c_str());
+    }
+    std::vector<std::string> lootErrors;
+    if (!LootTables::parse(*lootText, loot, lootErrors) || !loot.validate(db, lootErrors)) {
+        for (const std::string& e : lootErrors) engine::logError("%s %s", lootPath.c_str(), e.c_str());
+    }
+    if (!errors.empty() || !lootErrors.empty()) {
+        engine::logError("items not reloaded: fix the errors above and press F5");
+        return false;
+    }
+    if (db.size() == 0) {
+        engine::logError("%s defines no items", itemsPath.c_str());
+        return false;
+    }
+    const std::vector<Rgba8> pixels = db.iconPixels();
+    icons_.upload(kIconSize, static_cast<int>(db.size()) + 1, pixels.data(), engine::TextureFilter::Pixel);
+    engine::logInfo("items: %d items, %d loot tables", static_cast<int>(db.size()), static_cast<int>(loot.size()));
+    db_ = std::move(db);
+    loot_ = std::move(loot);
+    return true;
+}
+
+}  // namespace rpg
