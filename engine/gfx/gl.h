@@ -169,6 +169,7 @@ inline constexpr GLenum LINK_STATUS     = 0x8B82;
 inline constexpr GLenum INFO_LOG_LENGTH = 0x8B84;
 
 inline constexpr GLenum DEBUG_OUTPUT_SYNCHRONOUS    = 0x8242;
+inline constexpr GLenum DEBUG_TYPE_PERFORMANCE      = 0x8250;
 inline constexpr GLenum DEBUG_SEVERITY_NOTIFICATION = 0x826B;
 inline constexpr GLenum DEBUG_SEVERITY_HIGH         = 0x9146;
 inline constexpr GLenum DEBUG_SEVERITY_MEDIUM       = 0x9147;

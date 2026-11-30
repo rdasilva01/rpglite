@@ -150,6 +150,28 @@ void Window::warpMouse(float x, float y) {
     SDL_WarpMouseInWindow(window_, x, y);
 }
 
+void Window::setFullscreen(bool fullscreen) {
+    if (window_ && fullscreen != this->fullscreen() && !SDL_SetWindowFullscreen(window_, fullscreen)) {
+        logError("fullscreen %d failed: %s", fullscreen ? 1 : 0, SDL_GetError());
+    }
+}
+
+bool Window::fullscreen() const {
+    return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+void Window::setVsync(bool vsync) {
+    if (!SDL_GL_SetSwapInterval(vsync ? 1 : 0)) logInfo("could not set vsync=%d: %s", vsync ? 1 : 0, SDL_GetError());
+}
+
+void Window::startTextInput() {
+    if (window_ && !SDL_TextInputActive(window_)) SDL_StartTextInput(window_);
+}
+
+void Window::stopTextInput() {
+    if (window_ && SDL_TextInputActive(window_)) SDL_StopTextInput(window_);
+}
+
 bool Window::takeVirtualWarp(float& x, float& y) {
     if (!warpPending_) return false;
     warpPending_ = false;

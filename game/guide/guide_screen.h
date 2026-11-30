@@ -33,8 +33,10 @@ public:
         const Items& items;
         ui::Canvas canvas;
         engine::Vec2 mouse;  // window pixels
+        bool toggle = false;  // the Guide's own key (Action::Guide) was pressed: it closes
+        std::string_view key = "J";  // that key's name, for the footer (Bindings::label)
     };
-    // Clicks, keys and the wheel; true when it asks to close (Esc or J).
+    // Clicks, keys and the wheel; true when it asks to close (Esc or its key).
     bool handleInput(const engine::Input& input, const Context& ctx);
     void draw(engine::UiBatch& batch, const Context& ctx) const;
 

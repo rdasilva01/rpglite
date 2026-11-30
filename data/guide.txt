@@ -1,5 +1,5 @@
 # rpglite guide: the journal that fills in as the player does things (the Guide window:
-# the pause menu's Guide button, or J for now). Edit this file while the game runs and press
+# the pause menu's Guide button, or its key: J by default). Edit this file while the game runs and press
 # F5 to reload it (with the other data files). Unlocks are saved by entry id, so keep ids
 # stable.
 #
@@ -68,7 +68,7 @@ entry moving
   start
   text W, A, S and D walk where the camera looks; the mouse turns the camera and the wheel zooms in and out.
   text Hold Shift to run. Caps Lock toggles always run: then W runs and Shift walks. Space jumps over logs and low rocks.
-  tip Esc lets the mouse go; a click in the game takes it back.
+  tip Esc opens the pause menu (the Guide, your look, saves and options) and stops the world until you resume.
 
 entry rolling
   title Rolling and sprinting

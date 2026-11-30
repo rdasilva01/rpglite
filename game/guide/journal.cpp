@@ -83,49 +83,55 @@ void RpgApp::noteGuide(const GuideEvent& event, bool quiet) {
     }
 }
 
-// Every World-view tick, before the world's: the temporary keys, then (while the Guide or the
-// editor is open) their input instead of the world's tick.
-bool RpgApp::tickJournal(engine::AppContext& ctx) {
-    using engine::Key;
-    const engine::Input& input = ctx.input;
-    const auto dt = static_cast<float>(ctx.tickSeconds);
-    if (!journal_.started) {  // --guide-unlock, --ui character:<race>
-        journal_.started = true;
-        const GuideDb& db = journal_.data.db();
-        for (std::size_t start = 0; start < options_.guideUnlock.size();) {
-            std::size_t end = options_.guideUnlock.find(',', start);
-            if (end == std::string::npos) end = options_.guideUnlock.size();
-            const std::string id = options_.guideUnlock.substr(start, end - start);
-            start = end + 1;
-            if (id == "all") {
-                for (const GuideEntry& e : db.entries()) journal_.guide.unlock(e.id);
-            } else if (db.find(id)) {
-                journal_.guide.unlock(id);
-            } else {
-                engine::logError("--guide-unlock: no entry '%s' in data/guide.txt", id.c_str());
-            }
-        }
-        const std::string& race = options_.characterUi;
-        if (journal_.editor.isOpen() && !race.empty() && race != "cycle") {
-            if (characters_.db().race(race)) {
-                Appearance look = journal_.editor.look();
-                look.race = race;
-                journal_.editor.setLook(characters_.db(), conformLook(characters_.db(), look, true));
-            } else {
-                engine::logError("--ui character: no race '%s' in data/characters.txt", race.c_str());
-            }
+// The start options that act on the Guide and the editor (--guide-unlock, --ui character:<race>),
+// once, before the first look: from the first World tick (tickJournal), or from the pause menu's
+// when the game starts in it (--ui pause), so its Guide button shows the dot.
+void RpgApp::startJournal() {
+    if (journal_.started) return;
+    journal_.started = true;
+    const GuideDb& db = journal_.data.db();
+    for (std::size_t start = 0; start < options_.guideUnlock.size();) {
+        std::size_t end = options_.guideUnlock.find(',', start);
+        if (end == std::string::npos) end = options_.guideUnlock.size();
+        const std::string id = options_.guideUnlock.substr(start, end - start);
+        start = end + 1;
+        if (id == "all") {
+            for (const GuideEntry& e : db.entries()) journal_.guide.unlock(e.id);
+        } else if (db.find(id)) {
+            journal_.guide.unlock(id);
+        } else {
+            engine::logError("--guide-unlock: no entry '%s' in data/guide.txt", id.c_str());
         }
     }
+    const std::string& race = options_.characterUi;
+    if (journal_.editor.isOpen() && !race.empty() && race != "cycle") {
+        if (characters_.db().race(race)) {
+            Appearance look = journal_.editor.look();
+            look.race = race;
+            journal_.editor.setLook(characters_.db(), conformLook(characters_.db(), look, true));
+        } else {
+            engine::logError("--ui character: no race '%s' in data/characters.txt", race.c_str());
+        }
+    }
+}
+
+// Every World-view tick, before the world's (and instead of the pause menu's while one of them
+// is open over it): their keys, then (while the Guide or the editor is open) their input instead
+// of the world's tick.
+bool RpgApp::tickJournal(engine::AppContext& ctx) {
+    const engine::Input& input = ctx.input;
+    const auto dt = static_cast<float>(ctx.tickSeconds);
+    startJournal();
     const std::uint64_t watchStart = engine::nowNs();
     watchGuide();
     journal_.watchNs += static_cast<double>(engine::nowNs() - watchStart);
     ++journal_.watchTicks;
 
-    // Until the pause menu's buttons: J opens the Guide, L the character editor.
-    if (!windowOpen() && !freeCamera_ && player_.alive()) {
-        if (input.pressed(Key::J)) {
+    // Their keys (bindable: Action::Guide, J; Action::Character, L), besides the pause menu's buttons.
+    if (!windowOpen() && !menuOpen() && !freeCamera_ && player_.alive()) {
+        if (bindings().pressed(input, Action::Guide)) {
             openGuide();
-        } else if (input.pressed(Key::L)) {
+        } else if (bindings().pressed(input, Action::Character)) {
             openCharacterEditor();
         }
         if (journal_.open()) {  // the key that opened it doesn't also close it
@@ -142,12 +148,14 @@ bool RpgApp::tickJournal(engine::AppContext& ctx) {
     const ui::Canvas canvas = ui::Canvas::forWindow(ctx.window.pixelWidth(), ctx.window.pixelHeight());
     const engine::Vec2 mouse{input.mouseX() * density, input.mouseY() * density};
     if (journal_.screen.isOpen()) {
-        const GuideScreen::Context c{journal_.data.db(), journal_.guide, items_, canvas, mouse};
+        const GuideScreen::Context c{journal_.data.db(), journal_.guide, items_, canvas, mouse,
+                                     bindings().pressed(input, Action::Guide)};
         if (journal_.screen.handleInput(input, c)) closeJournal();
     } else if (journal_.editor.isOpen()) {
         const CharacterDb& db = characters_.db();
         const CharacterEditor::Context c{db, canvas, mouse, &materials_.textures(),
-                                         [this](std::string_view name) { return materials_.layerOf(name); }};
+                                         [this](std::string_view name) { return materials_.layerOf(name); },
+                                         bindings().pressed(input, Action::Character)};
         switch (journal_.editor.handleInput(input, c)) {
             case CharacterEditor::Action::Apply: {
                 const Appearance look = journal_.editor.look();
@@ -378,7 +386,8 @@ void RpgApp::drawJournal(engine::AppContext& ctx, engine::UiBatch& batch, const 
     batch.rect({0.0f, 0.0f, static_cast<float>(canvas.pixelWidth), static_cast<float>(canvas.pixelHeight)},
                ui::rgba(Pal::Black, 0.35f));
     if (journal_.screen.isOpen()) {
-        journal_.screen.draw(batch, {journal_.data.db(), journal_.guide, items_, canvas, mouse});
+        const std::string key = bindings().label(Action::Guide);
+        journal_.screen.draw(batch, {journal_.data.db(), journal_.guide, items_, canvas, mouse, false, key});
     } else if (journal_.editor.isOpen()) {
         journal_.editor.drawPanel(batch, {characters_.db(), canvas, mouse, &materials_.textures(),
                                           [this](std::string_view name) { return materials_.layerOf(name); }});

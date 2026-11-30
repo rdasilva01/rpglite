@@ -115,6 +115,7 @@ public:
         // panel's slots work) and what it all gives.
         PlayerEquipment* equipment = nullptr;
         EquipStats equipStats{};
+        bool shiftHint = true;  // tooltips end with "Hold Shift: details" (Options)
     };
     // Mouse clicks and the wheel, once per tick. Stacks dropped outside the windows are
     // appended to `drops`; a click on Craft fills `craft`, one on a trade slot `trade`.

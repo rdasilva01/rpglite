@@ -1,6 +1,7 @@
 #include "engine/gfx/gl.h"
 
 #include <string>
+#include <unordered_set>
 
 #include "engine/core/log.h"
 
@@ -36,7 +37,7 @@ bool load(GetProcAddressFn getProc) {
 
 namespace {
 
-void RPGLITE_GLAPI onDebugMessage(GLenum, GLenum, GLuint id, GLenum severity, GLsizei length,
+void RPGLITE_GLAPI onDebugMessage(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei length,
                                   const GLchar* message, const void*) {
     if (severity == DEBUG_SEVERITY_NOTIFICATION) {
         return;
@@ -45,6 +46,13 @@ void RPGLITE_GLAPI onDebugMessage(GLenum, GLenum, GLuint id, GLenum severity, GL
                         : severity == DEBUG_SEVERITY_MEDIUM ? "medium"
                                                             : "low";
     const std::string text(message, length > 0 ? static_cast<std::size_t>(length) : std::string(message).size());
+    if (type == DEBUG_TYPE_PERFORMANCE) {
+        // Advice, not a mistake (a frame read back for a screenshot or the menu's backdrop is
+        // "synchronized" on purpose): logged as info, once per message id.
+        static std::unordered_set<GLuint> seen;
+        if (seen.insert(id).second) engine::logInfo("GL performance [%s] #%u: %s", level, id, text.c_str());
+        return;
+    }
     engine::logError("GL [%s] #%u: %s", level, id, text.c_str());
 }
 

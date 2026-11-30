@@ -18,8 +18,9 @@ struct FollowCamera {
     float distance = 4.5f;
 
     // look: apply mouse motion (the mouse is captured and no window is open).
-    // zoom: apply the wheel.
-    void applyInput(const engine::Input& input, bool look, bool zoom);
+    // zoom: apply the wheel. sensitivity scales the turning (1: the default); invertY turns
+    // the vertical look around.
+    void applyInput(const engine::Input& input, bool look, bool zoom, float sensitivity = 1.0f, bool invertY = false);
     engine::Vec3 forward() const;
 
     // Where the eye goes for this target, pushed up if it would be under the ground or sea.

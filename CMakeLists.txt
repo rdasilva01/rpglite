@@ -191,6 +191,20 @@ target_sources(game PRIVATE
   game/guide/journal.cpp
 )
 
+# The pause menu, options, rebindable controls and save slots (game/menu/).
+target_sources(engine PRIVATE engine/gfx/image.cpp)
+target_sources(game PRIVATE
+  game/menu/bindings.cpp
+  game/menu/menu_app.cpp
+  game/menu/menu_saves.cpp
+  game/menu/menu_style.cpp
+  game/menu/options_screen.cpp
+  game/menu/pause_menu.cpp
+  game/menu/save_screen.cpp
+  game/menu/save_slots.cpp
+  game/menu/settings.cpp
+)
+
 add_executable(rpglite game/main.cpp)
 target_link_libraries(rpglite PRIVATE game)
 rpglite_target_defaults(rpglite)
@@ -260,4 +274,9 @@ if(RPGLITE_BUILD_TESTS)
   add_test(NAME rpglite_tests COMMAND rpglite_tests)
   # The Guide and the character editor.
   target_sources(rpglite_tests PRIVATE tests/guide/guide_test.cpp)
+  # The pause menu, options, controls and save slots.
+  target_sources(rpglite_tests PRIVATE
+    tests/menu/bindings_test.cpp
+    tests/menu/menu_test.cpp
+  )
 endif()

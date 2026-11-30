@@ -49,6 +49,11 @@ public:
     std::size_t cachedModels() const { return models_.size(); }
     // A forged piece's model neither held nor in view for this many frames is dropped.
     static constexpr std::uint64_t kForgedKeepFrames = 600;
+    // Options: damage numbers (hits, crits and the player's) and creatures' health bars.
+    void setShown(bool numbers, bool bars) {
+        showNumbers_ = numbers;
+        showBars_ = bars;
+    }
     // Damage numbers, health bars, the crosshair and the defeat screen.
     void drawUi(engine::UiBatch& batch, const ui::Canvas& canvas, const engine::Mat4& viewProj,
                 const PlayerCombat& combat, const PlayerController& player, const Creatures& creatures, float alpha) const;
@@ -70,6 +75,8 @@ private:
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     std::uint64_t frame_ = 0;
     engine::Mesh arrow_;
+    bool showNumbers_ = true;
+    bool showBars_ = true;
 };
 
 }  // namespace rpg

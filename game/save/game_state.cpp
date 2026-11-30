@@ -1,6 +1,7 @@
 // Saving and loading the game: RpgApp's side (its members declared in rpg_app.h). The
 // running game is copied into a plain SaveGame (captureGame) and put back from one
-// (restoreGame); GameSaves does the file and the worker thread, save_game.cpp the format.
+// (restoreGame); save_game.cpp does the format, and game/menu/menu_saves.cpp the save slots
+// (their files and worker thread, quick save and load, autosaves, saving on quit).
 
 #include <algorithm>
 #include <cmath>
@@ -16,10 +17,6 @@ namespace rpg {
 namespace {
 
 using engine::Vec3;
-
-double msSince(std::uint64_t startNs) {
-    return static_cast<double>(engine::nowNs() - startNs) * 1e-6;
-}
 
 // A stack that falls from `at` and settles where it lands.
 GroundItem fallingItem(const std::string& item, int count, Vec3 at) {
@@ -39,57 +36,6 @@ GroundItem fallingItem(const ItemStack& stack, int count, Vec3 at) {
 }
 
 }  // namespace
-
-// Where saves go (the user data directory, or --save-dir; none in test runs), and this
-// world's save loaded. False: a new game.
-bool RpgApp::startSaves() {
-    std::string dir = options_.saveDir;
-    if (dir.empty()) {
-        if (options_.testRun) {
-            engine::logInfo("saves: off in this test run (the real save is left alone; --save-dir <dir> loads and "
-                            "saves there)");
-            return false;
-        }
-        const std::string user = engine::userDataDir("", "rpglite");
-        if (user.empty()) {
-            engine::logError("saves: off (no user data directory)");
-            return false;
-        }
-        dir = user + "saves";
-    }
-    saves_.configure(dir, seed_);
-    if (options_.newGame) {
-        engine::logInfo("saves: --new-game: %s isn't loaded (the next save replaces it, the old one becomes .bak)",
-                        saves_.path().c_str());
-        return false;
-    }
-    SaveGame game;
-    const GameSaves::LoadResult r = saves_.load(game);
-    switch (r.status) {
-        case GameSaves::Status::Off: return false;
-        case GameSaves::Status::None:
-            engine::logInfo("saves: no save at %s yet: a new game", saves_.path().c_str());
-            return false;
-        case GameSaves::Status::Damaged:
-            engine::logError("saves: %s is damaged (%s); kept as %s, and there's no good backup: a new game",
-                             saves_.path().c_str(), r.error.c_str(), r.asidePath.empty() ? "?" : r.asidePath.c_str());
-            hud_.toast("Save damaged: new game", {}, Pal::Rose);
-            return false;
-        case GameSaves::Status::Recovered:
-            engine::logError("saves: %s is damaged (%s); kept as %s, and its backup loaded", saves_.path().c_str(),
-                             r.error.c_str(), r.asidePath.empty() ? "?" : r.asidePath.c_str());
-            hud_.toast("Save damaged: backup loaded", {}, Pal::Rose);
-            break;
-        case GameSaves::Status::Loaded: break;
-    }
-    const std::uint64_t start = engine::nowNs();
-    restoreGame(game);
-    engine::logInfo("saves: loaded %s (%.1f KB): read %.2f ms, parse %.2f ms, restore %.2f ms", r.file.c_str(),
-                    static_cast<double>(r.bytes) / 1024.0, r.readMs, r.parseMs, msSince(start));
-    if (r.status == GameSaves::Status::Loaded) hud_.toast("Loaded", {}, Pal::Black);
-    newGame_ = false;
-    return true;
-}
 
 // Start options that set something a save also holds apply over it: the hour, the camera
 // (also set by the options that move the player, which frame the view from there), the look.
@@ -227,99 +173,6 @@ void RpgApp::restoreGame(const SaveGame& game) {
     }
     hud_.setHealth(player_.vitals().maxHealth, player_.vitals().maxHealth);
     hud_.setHealth(player_.vitals().health, player_.vitals().maxHealth);
-}
-
-void RpgApp::saveGame() {
-    autosaveTicks_ = 0;
-    if (!saves_.enabled()) {
-        hud_.toast("Saving is off in test runs", {}, Pal::Rose);
-        return;
-    }
-    const std::uint64_t start = engine::nowNs();
-    SaveGame game;
-    captureGame(game);
-    captureMs_ = msSince(start);
-    saves_.save(std::move(game));  // formatted and written on the save thread
-}
-
-void RpgApp::reloadGame() {
-    if (!saves_.enabled()) {
-        hud_.toast("Saving is off in test runs", {}, Pal::Rose);
-        return;
-    }
-    SaveGame game;
-    const GameSaves::LoadResult r = saves_.load(game);  // waits for a save in flight
-    switch (r.status) {
-        case GameSaves::Status::Off: return;
-        case GameSaves::Status::None: hud_.toast("No save yet", {}, Pal::Rose); return;
-        case GameSaves::Status::Damaged:
-            engine::logError("saves: %s is damaged (%s); kept as %s, and there's no good backup", saves_.path().c_str(),
-                             r.error.c_str(), r.asidePath.empty() ? "?" : r.asidePath.c_str());
-            hud_.toast("Save damaged: not loaded", {}, Pal::Rose);
-            return;
-        case GameSaves::Status::Recovered: hud_.toast("Save damaged: backup loaded", {}, Pal::Rose); break;
-        case GameSaves::Status::Loaded: break;
-    }
-    const std::uint64_t start = engine::nowNs();
-    restoreGame(game);
-    autosaveTicks_ = 0;  // the game is as saved
-    const Vec3 at = player_.body().position;
-    world_.preload(at);
-    villagers_.update(seed_, at, characters_.db(), ground_);
-    creatures_.update(seed_, at, creatureData_.db(), ground_);
-    engine::logInfo("saves: reloaded %s (%.1f KB): read %.2f ms, parse %.2f ms, restore and preload %.2f ms",
-                    r.file.c_str(), static_cast<double>(r.bytes) / 1024.0, r.readMs, r.parseMs, msSince(start));
-    if (r.status == GameSaves::Status::Loaded) hud_.toast("Loaded", {}, Pal::Black);
-}
-
-// F6 saves, F9 goes back to the last save, autosaves every few minutes of play (never
-// while defeated), and finished saves say so. Runs first in every World-view tick.
-void RpgApp::tickSaves(engine::AppContext& ctx) {
-    using engine::Key;
-    const auto ticks = [&](float seconds) { return static_cast<int>(std::lround(seconds / ctx.tickSeconds)); };
-    if (ctx.input.pressed(Key::F6)) saveGame();
-    const bool reloadNow = options_.reloadAfter > 0.0f && !timers_.reloaded && worldTicks_ >= ticks(options_.reloadAfter);
-    if (reloadNow) timers_.reloaded = true;  // --reload-after
-    if (ctx.input.pressed(Key::F9) || reloadNow) reloadGame();
-    if (saves_.enabled() && options_.autosaveSeconds > 0.0f && player_.alive() &&
-        ++autosaveTicks_ >= ticks(options_.autosaveSeconds)) {
-        saveGame();
-    }
-    if (const std::optional<GameSaves::Written> done = saves_.poll()) {
-        if (done->ok) {
-            hud_.toast("Saved", {}, Pal::Black);
-            engine::logInfo("saves: saved %s (%.1f KB): snapshot %.2f ms on the main thread; format %.2f ms and write "
-                            "%.2f ms on the save thread",
-                            saves_.path().c_str(), static_cast<double>(done->bytes) / 1024.0, captureMs_, done->formatMs,
-                            done->writeMs);
-        } else {
-            hud_.toast("Save failed", {}, Pal::Rose);
-            engine::logError("saves: saving failed: %s", done->error.c_str());
-        }
-    }
-}
-
-// On quit (F10, closing the window), and at the end of a --save-on-exit run.
-void RpgApp::saveOnExit(const engine::AppContext& ctx) {
-    if (!saves_.enabled()) {
-        if (options_.saveOnExit) engine::logError("saves: --save-on-exit does nothing in a test run without --save-dir");
-        return;
-    }
-    if (!ctx.quitRequested && !options_.saveOnExit) {  // the run ended by itself (--quit-after)
-        saves_.flush();
-        return;
-    }
-    saveGame();
-    saves_.flush();
-    if (const std::optional<GameSaves::Written> done = saves_.poll()) {
-        if (done->ok) {
-            engine::logInfo("saves: saved %s on exit (%.1f KB): snapshot %.2f ms, format %.2f ms, write %.2f ms",
-                            saves_.path().c_str(), static_cast<double>(done->bytes) / 1024.0, captureMs_, done->formatMs,
-                            done->writeMs);
-        } else {
-            engine::logError("saves: saving on exit failed: %s", done->error.c_str());
-        }
-    }
 }
 
 }  // namespace rpg

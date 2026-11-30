@@ -258,7 +258,7 @@ void CombatView::drawUi(engine::UiBatch& batch, const ui::Canvas& canvas, const 
 
     // --- health bars over creatures ------------------------------------------------------
     for (const HealthBar& b : combat.bars()) {
-        if (b.visible <= 0.0f) continue;
+        if (b.visible <= 0.0f || !showBars_) continue;
         const Creature* c = creatures.find(b.id);
         if (!c) continue;
         const Vec3 feet = engine::lerp(c->prevBody.position, c->body.position, alpha);
@@ -299,6 +299,9 @@ void CombatView::drawUi(engine::UiBatch& batch, const ui::Canvas& canvas, const 
 
     // --- floating numbers -----------------------------------------------------------------
     for (const DamageNumber& n : combat.numbers()) {
+        const bool amount = n.kind == DamageNumber::Kind::Hit || n.kind == DamageNumber::Kind::Crit ||
+                            n.kind == DamageNumber::Kind::Player;
+        if (amount && !showNumbers_) continue;
         const float t = n.age / DamageNumber::kLife;
         const float rise = 0.9f * (1.0f - (1.0f - t) * (1.0f - t));  // eases up and slows
         const Vec3 p = n.position + Vec3{0.0f, rise, 0.0f} + sideways * (n.drift * 0.35f * t);

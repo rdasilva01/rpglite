@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Paths are UTF-8 strings (what SDL hands out), also on Windows.
 
@@ -26,5 +27,15 @@ bool writeFileAtomic(const std::string& path, std::string_view data, bool backup
 // Renames `path` to "<path><suffix>" (or "<path><suffix>2", "3"... if that's taken), to keep
 // a file out of the way without deleting it. Returns the new path, or "" if it couldn't.
 std::string moveAside(const std::string& path, std::string_view suffix);
+
+// The names of the regular files in a directory (not its subdirectories), sorted; empty if
+// it doesn't exist.
+std::vector<std::string> listFiles(const std::string& dir);
+
+// Renames a file, replacing `to` if it exists. False if it couldn't.
+bool renameFile(const std::string& from, const std::string& to);
+
+// Deletes a file if it's there (a stale cache: never a save). False if it was there and stayed.
+bool removeFile(const std::string& path);
 
 }  // namespace engine

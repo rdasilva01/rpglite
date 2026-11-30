@@ -38,6 +38,7 @@ public:
         engine::Vec2 mouse;  // window pixels
         const engine::TextureArray* materials = nullptr;  // hair color swatches
         MaterialLookup layerOf;
+        bool toggle = false;  // the editor's own key (Action::Character) was pressed: it cancels
     };
     enum class Action { None, Apply, Cancel };
     Action handleInput(const engine::Input& input, const Context& ctx);

@@ -166,7 +166,7 @@ void GuideScreen::open(const GuideDb& db, Guide& guide, std::string_view entry) 
 
 bool GuideScreen::handleInput(const engine::Input& input, const Context& ctx) {
     if (!open_) return false;
-    if (input.pressed(Key::Escape) || input.pressed(Key::J)) return true;
+    if (input.pressed(Key::Escape) || ctx.toggle) return true;
     const GuideDb& db = ctx.db;
     if (db.chapters().empty()) return false;
     const Layout l = layout(ctx.canvas, db);
@@ -327,7 +327,8 @@ void GuideScreen::draw(engine::UiBatch& batch, const Context& ctx) const {
     } else {
         batch.text(l.page.x, l.page.y + u, "Nothing here yet.", s, rgba(Pal::Slate));
     }
-    std::string keys = "Up/Down: entries   Left/Right: chapters   Wheel: scroll   J or Esc: close";
+    std::string keys = "Up/Down: entries   Left/Right: chapters   Wheel: scroll   " +
+                       (ctx.key.empty() || ctx.key == "?" ? std::string() : std::string(ctx.key) + " or ") + "Esc: close";
     if (batch.textWidth(keys, s) > l.footer.w) keys = "Arrows: browse   Wheel: scroll   Esc: close";
     batch.text(l.footer.x + u, l.footer.y, keys, s, rgba(Pal::Umber));
 }

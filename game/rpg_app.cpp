@@ -105,6 +105,7 @@ void clearTo(Pal entry) {
 }  // namespace
 
 bool RpgApp::init(engine::AppContext& ctx) {
+    loadSettings(ctx);  // settings.txt: the controls, the camera, the UI scale... (game/menu)
     if (!loadShaders() || !loadMaterials() || !loadItems() || (!loadCharacters() && characters_.db().empty())) {
         return false;
     }
@@ -200,6 +201,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     applyCraftingOptions(ctx);
     applyForgeOptions(ctx);  // after --place and --skills
     applyTradeOptions(ctx);  // after --give and --coins
+    applyMenuOptions(ctx);   // --ui pause|options|save|load
     player_.place(player_.body().position, player_.body().facing);
     if (!loaded || moved) {  // a loaded game keeps its respawn point
         if (options_.spawnNearCreature.empty() && !options_.spawnAt) spawnPoint_ = player_.body().position;
@@ -207,10 +209,10 @@ bool RpgApp::init(engine::AppContext& ctx) {
     }
     prevFollow_ = follow_;
 
-    engine::logInfo("world seed %u | WASD: walk, Shift: run (Caps Lock: always run) | F1: next view | "
+    engine::logInfo("world seed %u | F1: next view | "
                     "F5: reload shaders + data | F2: lighting | F3: free camera | "
-                    "F4 (hold): fast-forward time | LMB/RMB: light/heavy attack, F: guard, C/Alt: dodge | Tab: inventory and crafting | K: skills | "
-                    "Esc: release mouse | F6: save | F9: reload the save | F10: quit", seed_);
+                    "F4 (hold): fast-forward time | Esc: pause menu (options, controls, save, load) | F10: quit | %s",
+                    seed_, controlsSummary(bindings()).c_str());
     return true;
 }
 
@@ -398,6 +400,7 @@ void RpgApp::buildShowcase() {
 }
 
 void RpgApp::tick(engine::AppContext& ctx) {
+    tickInputScript(ctx);  // --keys
     const engine::Input& input = ctx.input;
     if (input.pressed(engine::Key::F10)) {
         ctx.quitRequested = true;
@@ -411,7 +414,17 @@ void RpgApp::tick(engine::AppContext& ctx) {
     }
     if (input.pressed(engine::Key::F1)) {
         if (windowOpen()) closeWindow();
+        if (menuOpen()) closeMenu();
         view_ = nextView(view_);
+    }
+    // The pause menu: the world holds still. The Guide or the character editor opened from it
+    // runs instead (tickJournal, below); closing it goes back to the menu.
+    if (view_ == View::World && menuOpen() && !journal_.open()) {
+        startJournal();  // a game started in the menu (--ui pause): the Guide's first look, quietly
+        if (!journal_.watch.synced) watchGuide();
+        tickMenu(ctx);
+        syncCursor(ctx);
+        return;
     }
 
     player_.beginTick();
@@ -449,7 +462,7 @@ void RpgApp::tick(engine::AppContext& ctx) {
 }
 
 void RpgApp::syncCursor(engine::AppContext& ctx) {
-    const bool capture = view_ == View::World && cursorWanted_ && !windowOpen();
+    const bool capture = view_ == View::World && cursorWanted_ && !windowOpen() && !menuOpen();
     if (capture != cursorCaptured_) {
         ctx.window.setRelativeMouseMode(capture);
         cursorCaptured_ = capture;
@@ -490,7 +503,8 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
             flyCamera_.tick(input, dt, look, [&](float x, float z) { return std::max(ground_(x, z), kSeaLevel); });
         }
     } else {
-        follow_.applyInput(input, look, !windowOpen());
+        follow_.applyInput(input, look, !windowOpen(), static_cast<float>(settings_.mouseSensitivity) / 100.0f,
+                           settings_.invertY);
     }
     tickPlayer(ctx, dt, look);  // still falls and settles in free-camera mode
     updateSettlement();
@@ -554,8 +568,10 @@ void RpgApp::tickWorld(engine::AppContext& ctx) {
 }
 
 void RpgApp::render(engine::AppContext& ctx, float alpha) {
-    // The mouse cursor: the palette arrow, one size under the UI's pixel scale.
-    const int cursorScale = ui::cursorScale(ui::Canvas::forWindow(ctx.window.pixelWidth(), ctx.window.pixelHeight()));
+    // The mouse cursor: the palette arrow, one size under the UI's pixel scale (or Options' size).
+    const int cursorScale = settings_.cursorSize > 0
+                                ? settings_.cursorSize
+                                : ui::cursorScale(ui::Canvas::forWindow(ctx.window.pixelWidth(), ctx.window.pixelHeight()));
     if (cursorScale != cursorScale_) {
         const ui::CursorImage cursor = ui::cursorImage(cursorScale);
         ctx.window.setCursorImage(reinterpret_cast<const unsigned char*>(cursor.pixels.data()), cursor.width,
@@ -609,6 +625,11 @@ void RpgApp::render(engine::AppContext& ctx, float alpha) {
         alpha = 1.0f;
     }
 
+    if (view_ == View::World && menuOpen() && !journal_.open()) {  // the pause menu over the world as it froze
+        renderMenu(ctx);
+        return;
+    }
+    lastAlpha_ = alpha;
     switch (view_) {
         case View::World: renderWorld(ctx, alpha); break;
         case View::Showcase: renderShowcase(ctx, alpha); break;
@@ -789,7 +810,7 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
     particlesAlive_ += static_cast<double>(particles_.size());
     renderer_.drawEffects(fx_, frame);
 
-    if (!options_.noHud) renderUi(ctx, frame.viewProj, alpha);
+    if (!options_.noHud && !hideWorldUi_) renderUi(ctx, frame.viewProj, alpha);
 
     char place[96] = "wilds";
     if (currentSettlement_) {
@@ -810,11 +831,7 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
                   static_cast<int>(villagers_.size()), creatureView_.drawn(), creatures_.alive(),
                   static_cast<double>(player_.vitals().health), static_cast<int>(particles_.size()), ui_.lastDrawCalls(),
                   freeCamera_ ? "FREE CAMERA: mouse look, WASD, Space/Ctrl, Shift, F3 back"
-                              : "WASD walk, Shift run (Caps Lock: always run), Space jump, LMB light, "
-                                "RMB heavy/aim, F guard, C/Alt dodge, "
-                                "mouse look, wheel zoom, E interact, Q drop, Tab/I inventory, K skills, 1-8 hotbar, "
-                                "Esc mouse, F1 views, F3 free camera, F4 fast-forward time, F6 save, F9 load save, "
-                                "F10 quit");
+                              : controlsSummary(bindings()).c_str());
     ctx.status = status;
 }
 
@@ -832,6 +849,14 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
         if (v && v->talking()) view.showPrompt = false;
     }
     view.cursorReleased = !cursorWanted_ && !windowOpen();
+    view.controls = &controlsHelp_;  // Options: the bindings, and what the HUD shows
+    view.showToasts = settings_.toasts;
+    view.largePrompt = settings_.largePrompts;
+    view.showItemName = settings_.itemNames;
+    view.interactKey = "?";
+    for (int slot = kBindingSlots - 1; slot >= 0; --slot) {  // the Interact key the prompt shows: its first
+        if (const Binding b = bindings().get(Action::Interact, slot); !b.empty()) view.interactKey = bindingName(b);
+    }
     view.coins = trading_.coins();
     view.holdProgress = holdTarget_ ? holdTime_ / kHoldSeconds : 0.0f;
     if (!freeCamera_ && player_.alive()) {
@@ -842,7 +867,8 @@ void RpgApp::renderUi(engine::AppContext& ctx, const Mat4& viewProj, float alpha
         view.finisherAge = combo.finisherAge;
     }
     if (const std::optional<Placement>& preview = workshop_.preview(); preview && !freeCamera_) {
-        view.hint = preview->ok() ? std::string("LMB place   RMB turn") : std::string(placeBlockText(preview->block));
+        view.hint = preview->ok() ? bindings().label(Action::Attack) + " place   " + bindings().label(Action::HeavyAttack) + " turn"
+                                  : std::string(placeBlockText(preview->block));
         view.hintColor = preview->ok() ? Pal::Cream : Pal::Pink;
     }
     if (journal_.open()) {
@@ -897,6 +923,7 @@ InventoryScreen::Context RpgApp::screenContext(engine::AppContext& ctx) {
     context.values = &trading_.values();
     context.equipment = &equipment_;  // the inventory window's Equipment panel
     context.equipStats = equipmentStats();
+    context.shiftHint = settings_.shiftHint;
     if (screen_.mode() == InventoryScreen::Mode::Trade) {
         context.trade = trading_.desk();
         context.traderName = trading_.traderName();
@@ -910,25 +937,31 @@ InventoryScreen::Context RpgApp::screenContext(engine::AppContext& ctx) {
 void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
     using engine::Key;
     const engine::Input& input = ctx.input;
+    const Bindings& keys = bindings();  // the controls (Options); Esc is fixed: close, else pause
 
+    tickFocus(ctx);  // the window lost the focus: the mouse is let go (and the menu opens)
     if (input.pressed(Key::Escape)) {
         if (windowOpen()) {
             closeWindow();
         } else {
-            cursorWanted_ = false;
+            openMenu();
+            return;
         }
+    } else if (keys.pressed(input, Action::Pause) && !windowOpen()) {
+        openMenu();
+        return;
     } else if (!cursorWanted_ && !windowOpen() && input.mousePressed(engine::MouseButton::Left)) {
         cursorWanted_ = true;  // this click only takes the mouse back
     }
 
-    if ((input.pressed(Key::Tab) || input.pressed(Key::I)) && !forgeScreen_.isOpen()) {  // forging: Esc or Done only
+    if (keys.pressed(input, Action::Inventory) && !forgeScreen_.isOpen()) {  // forging: Esc or Done only
         if (windowOpen()) {
             closeWindow();
         } else {
             openInventory(ctx);
         }
     }
-    if (input.pressed(Key::K) && !forgeScreen_.isOpen()) {  // the Skills window (from the inventory: switches to it)
+    if (keys.pressed(input, Action::Skills) && !forgeScreen_.isOpen()) {  // the Skills window (from the inventory: switches to it)
         if (skillsScreen_.isOpen()) {
             closeWindow();
         } else {
@@ -937,9 +970,9 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
         }
     }
     for (int i = 0; i < PlayerInventory::kHotbarSlots; ++i) {
-        if (input.pressed(static_cast<Key>(static_cast<int>(Key::Num1) + i))) inventory_.selected = i;
+        if (keys.pressed(input, hotbarAction(i))) inventory_.selected = i;
     }
-    if (input.pressed(Key::E)) {
+    if (keys.pressed(input, Action::Interact)) {
         if (screen_.mode() == InventoryScreen::Mode::Chest || screen_.mode() == InventoryScreen::Mode::Crafting ||
             screen_.mode() == InventoryScreen::Mode::Trade) {
             closeWindow();
@@ -957,7 +990,7 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
         const std::optional<Interactable>& target = interactions_.target();
         if (!target || target->id != holdTarget_->id || windowOpen() || !player_.controllable()) {
             holdTarget_.reset();
-        } else if (input.down(Key::E)) {
+        } else if (keys.down(input, Action::Interact)) {
             holdTime_ += static_cast<float>(ctx.tickSeconds);
             if (holdTime_ >= kHoldSeconds) {  // held: pick it up
                 WorkshopWorld w = workshopWorld();
@@ -983,7 +1016,7 @@ void RpgApp::tickWindowsAndActions(engine::AppContext& ctx) {
         openTrade(ctx, pendingTrade_);
         pendingTrade_ = 0;
     }
-    if (input.pressed(Key::Q) && !windowOpen()) {  // Q drops one, Ctrl+Q the whole stack
+    if (keys.pressed(input, Action::Drop) && !windowOpen()) {  // Q drops one, Ctrl+Q the whole stack
         ItemStack& hand = inventory_.selectedStack();
         if (!hand.empty()) {
             ItemStack thrown = hand;  // its quality and shape go with it
@@ -1632,25 +1665,25 @@ void RpgApp::addSkillXp(std::string_view skill, float xp) {
 // The player's tick: what the keys and buttons ask for, combat (attacks, dodges, hits,
 // projectiles), movement, then health and defeat.
 void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
-    using engine::Key;
-    using engine::MouseButton;
     const engine::Input& input = ctx.input;
+    const Bindings& keys = bindings();  // the controls (Options)
     const bool control = !freeCamera_ && !windowOpen();
     PlayerIntent intent;
     if (control) {
-        intent.forward = (input.down(Key::W) ? 1.0f : 0.0f) - (input.down(Key::S) ? 1.0f : 0.0f);
-        intent.right = (input.down(Key::D) ? 1.0f : 0.0f) - (input.down(Key::A) ? 1.0f : 0.0f);
-        intent.jump = input.pressed(Key::Space);
+        intent.forward = (keys.down(input, Action::MoveForward) ? 1.0f : 0.0f) - (keys.down(input, Action::MoveBack) ? 1.0f : 0.0f);
+        intent.right = (keys.down(input, Action::MoveRight) ? 1.0f : 0.0f) - (keys.down(input, Action::MoveLeft) ? 1.0f : 0.0f);
+        intent.jump = keys.pressed(input, Action::Jump);
         // W walks, Shift runs (no stamina: stamina is for fighting and dodging); Caps Lock
         // toggles "always run", where W runs and Shift walks.
-        if (input.pressed(Key::CapsLock)) {
+        if (keys.pressed(input, Action::AlwaysRun)) {
             alwaysRun_ = !alwaysRun_;
-            hud_.toast(alwaysRun_ ? "Always run: on (Shift walks)" : "Always run: off (Shift runs)", {}, Pal::Black);
+            const std::string run = keys.label(Action::Run);
+            hud_.toast(alwaysRun_ ? "Always run: on (" + run + " walks)" : "Always run: off (" + run + " runs)", {}, Pal::Black);
         }
-        intent.walk = paceFor(input.down(Key::LShift) || input.down(Key::RShift), alwaysRun_) == Pace::Walk;
+        intent.walk = paceFor(keys.down(input, Action::Run), alwaysRun_) == Pace::Walk;
         // Holding the dodge key on after a roll sprints, paying stamina (PlayerController).
-        const bool dodgeDown = input.down(Key::C) || input.down(Key::LAlt);
-        if (input.pressed(Key::C) || input.pressed(Key::LAlt)) dodgeSprint_ = true;
+        const bool dodgeDown = keys.down(input, Action::Dodge);
+        if (keys.pressed(input, Action::Dodge)) dodgeSprint_ = true;
         if (!dodgeDown) dodgeSprint_ = false;
         intent.sprint = dodgeSprint_;
     } else {
@@ -1665,17 +1698,17 @@ void RpgApp::tickPlayer(engine::AppContext& ctx, float dt, bool look) {
 
     combat_.equip(handItem());
     CombatInput in;
-    if (control && look && playing()) {  // mouse buttons only while the game has the mouse
-        in.buttons.primaryPressed = input.mousePressed(MouseButton::Left);
-        in.buttons.primaryDown = input.mouseDown(MouseButton::Left);
-        in.buttons.secondaryPressed = input.mousePressed(MouseButton::Right);
-        in.buttons.secondaryDown = input.mouseDown(MouseButton::Right);
+    if (control && look && playing()) {  // the attacks only while the game has the mouse
+        in.buttons.primaryPressed = keys.pressed(input, Action::Attack);
+        in.buttons.primaryDown = keys.down(input, Action::Attack);
+        in.buttons.secondaryPressed = keys.pressed(input, Action::HeavyAttack);
+        in.buttons.secondaryDown = keys.down(input, Action::HeavyAttack);
         in.aim = in.buttons.secondaryDown;
     }
     if (control) {
-        in.buttons.dodgePressed = input.pressed(Key::C) || input.pressed(Key::LAlt);
-        in.buttons.guardPressed = input.pressed(Key::F);
-        in.buttons.guardDown = input.down(Key::F);
+        in.buttons.dodgePressed = keys.pressed(input, Action::Dodge);
+        in.buttons.guardPressed = keys.pressed(input, Action::Guard);
+        in.buttons.guardDown = keys.down(input, Action::Guard);
     }
     if (harvesting) {  // --autoharvest: face it and click
         in.move = harvest.move;

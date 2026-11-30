@@ -68,6 +68,13 @@ public:
         float comboOpen = 0.0f;        // 0..1
         std::string finisher{};
         float finisherAge = 1e9f;      // seconds since it struck
+        // Options (Interface): toasts shown, prompts at the full UI scale, the hand item's
+        // name on a change; the controls help's lines (null: the built-in ones).
+        bool showToasts = true;
+        bool largePrompt = false;
+        bool showItemName = true;
+        const std::vector<std::string>* controls = nullptr;
+        std::string interactKey = "E";  // the prompt's key (the Interact binding)
     };
     static constexpr float kFinisherSeconds = 1.4f;
     void draw(engine::UiBatch& batch, const ui::Canvas& canvas, const View& view) const;

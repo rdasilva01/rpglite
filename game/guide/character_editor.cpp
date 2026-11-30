@@ -115,7 +115,7 @@ CharacterEditor::Layout CharacterEditor::layout(const ui::Canvas& canvas, int ro
 
 CharacterEditor::Action CharacterEditor::handleInput(const engine::Input& input, const Context& ctx) {
     if (!open_) return Action::None;
-    if (input.pressed(Key::Escape) || input.pressed(Key::L)) return Action::Cancel;
+    if (input.pressed(Key::Escape) || ctx.toggle) return Action::Cancel;
     if (input.pressed(Key::Return)) return Action::Apply;
     const CharacterDb& db = ctx.db;
     const int rows = static_cast<int>(lookRows(db, look_).size());

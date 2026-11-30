@@ -58,7 +58,7 @@ constexpr std::string_view kTestOptions[] = {
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
     "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift", "--hurt",
-    "--guide-unlock", "--equip", "--equip-every",
+    "--guide-unlock", "--equip", "--equip-every", "--keys", "--keys-step",
 };
 
 }  // namespace
@@ -77,6 +77,7 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             config.screenshotPath = argv[++i];
         } else if (std::strcmp(arg, "--no-vsync") == 0) {
             config.vsync = false;
+            options.noVsync = true;
         } else if (std::strcmp(arg, "--no-hud") == 0) {
             options.noHud = true;
         } else if (std::strcmp(arg, "--shift") == 0) {
@@ -166,6 +167,12 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
                 options.window = StartWindow::Released;
             } else if (window == "skills") {
                 options.window = StartWindow::Skills;
+            } else if (window == "pause" || window == "save" || window == "load") {  // the pause menu (game/menu)
+                options.window = window == "pause" ? StartWindow::Pause : window == "save" ? StartWindow::SaveSlots
+                                                                                            : StartWindow::LoadSlots;
+            } else if (window == "options" || window.starts_with("options:")) {
+                options.window = StartWindow::Options;
+                options.optionsTab = window.size() > 8 ? std::string(window.substr(8)) : "gameplay";
             } else if (window == "crafting" || window.starts_with("crafting:")) {
                 options.window = StartWindow::Crafting;
                 if (window.size() > 9) {
@@ -183,7 +190,7 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             } else {
                 engine::logError("unknown --ui state '%s' (inventory, chest, chest:take, skills, "
                                  "crafting[:<station>[:<recipe>]], released, guide[:<entry>], "
-                                 "character[:cycle|:<race>])",
+                                 "character[:cycle|:<race>], pause, options[:<tab>], save, load)",
                                  argv[i]);
                 return false;
             }
@@ -302,6 +309,7 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.autoharvest = true;  // walk to the nearest thing the tool in hand can gather and work it
         } else if (std::strcmp(arg, "--seed") == 0 && hasValue) {
             options.seed = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            options.seedSet = true;
         } else if (std::strcmp(arg, "--save-dir") == 0 && hasValue) {
             options.saveDir = argv[++i];  // load and save the world's save in this directory
         } else if (std::strcmp(arg, "--new-game") == 0) {
@@ -310,6 +318,7 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.saveOnExit = true;  // save when the run ends by itself too (--quit-after)
         } else if (std::strcmp(arg, "--autosave") == 0 && hasValue) {
             options.autosaveSeconds = std::max(0.0f, std::strtof(argv[++i], nullptr));  // seconds between autosaves, 0: off
+            options.autosaveSet = true;
         } else if (std::strcmp(arg, "--reload-after") == 0 && hasValue) {
             options.reloadAfter = std::strtof(argv[++i], nullptr);  // simulated seconds, then F9 (reload the save) once
         } else if (std::strcmp(arg, "--guide-unlock") == 0 && hasValue) {
@@ -318,6 +327,10 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.equip = argv[++i];  // <item>[@<quality>],...|-<slot>: worn from the start (game/equipment)
         } else if (std::strcmp(arg, "--equip-every") == 0 && hasValue) {
             options.equipEvery = std::max(0.0f, std::strtof(argv[++i], nullptr));  // ...one every so many seconds instead
+        } else if (std::strcmp(arg, "--keys") == 0 && hasValue) {
+            options.keys = argv[++i];  // key presses for videos: <key>|wait:<s>|type:<text>|point:<x>:<y>|click,...
+        } else if (std::strcmp(arg, "--keys-step") == 0 && hasValue) {
+            options.keysStep = std::max(0.02f, std::strtof(argv[++i], nullptr));  // seconds between --keys steps
         } else if (std::strcmp(arg, "--foreground") == 0) {
             foreground = true;  // a scripted run that still takes the focus and the real mouse
         } else {
