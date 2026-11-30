@@ -112,9 +112,11 @@ engine::Image thumbnailOf(const engine::Image& frame) {
 
 std::string dayTimeText(double hours) {
     const auto day = static_cast<long long>(std::floor(hours / kHoursPerDay));
-    const auto minutes = static_cast<long long>(std::floor((hours - static_cast<double>(day) * kHoursPerDay) * 60.0));
-    char text[48];
-    std::snprintf(text, sizeof(text), "Day %lld, %02lld:%02lld", day + 1, minutes / 60, minutes % 60);
+    // Minutes into the day, 0..1439 (clamped, so the formatted text has a known size).
+    const auto minutes = static_cast<unsigned>(std::clamp(
+        std::floor((hours - static_cast<double>(day) * kHoursPerDay) * 60.0), 0.0, kHoursPerDay * 60.0 - 1.0));
+    char text[64];
+    std::snprintf(text, sizeof(text), "Day %lld, %02u:%02u", day + 1, minutes / 60u, minutes % 60u);
     return text;
 }
 
