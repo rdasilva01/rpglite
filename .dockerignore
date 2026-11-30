@@ -1,0 +1,7 @@
+build*/
+workspace/
+.git/
+.claude/
+.vs/
+.vscode/
+.cache/

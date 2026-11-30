@@ -1,5 +1,7 @@
 # rpglite
 
+[![build](https://github.com/rdasilva01/rpglite/actions/workflows/build.yml/badge.svg)](https://github.com/rdasilva01/rpglite/actions/workflows/build.yml)
+
 A 3D third-person action RPG on a small engine of its own, written in C++20 with OpenGL 3.3 and SDL3. Everything in
 it is generated: an endless world of hills, forests, shores and mountains, lone huts, villages and walled towns full of
 villagers, animals and monsters, and every texture, drawn from code in a pixelated pastel-and-black style. There are
@@ -27,7 +29,11 @@ Screenshots and videos: <https://rdasilva01.github.io/rpglite/>
 - **Trading**: every item has a value; shops and market stalls buy and sell, restock each morning and close at night.
 - **A living day**: a day/night cycle with a pastel sky, sun, moon, stars and clouds, rain, butterflies, fireflies,
   chimney smoke, lit windows and lamps.
-- **Saving**: one save per world seed, autosaved.
+- **Equipment**: head, chest, legs, feet, hands, back, a ring and an amulet; cloth, leather and five metals of armor
+  that show on the character and soften every blow.
+- **A guide**: a journal that fills in as you play, with hints toward what's still locked.
+- **A pause menu**: options in tabs, every key rebindable, a character editor, and saves in six slots plus autosave
+  and quicksave, each with a thumbnail.
 
 ## Building (Windows)
 
@@ -43,7 +49,24 @@ cmake --build build
 `ctest --test-dir build` runs the tests. `CLAUDE.md` describes the architecture, every system and the command-line
 options in detail.
 
+## Building (Linux and Docker)
+
+The same CMake build works on Linux with g++ (C++20), CMake, Ninja and the X11/Wayland/OpenGL headers SDL3 builds
+against (the package list is in the `Dockerfile`). The game needs a display and an OpenGL 3.3 driver.
+
+The `Dockerfile` builds everything on Ubuntu and runs the tests:
+
+```sh
+docker build -t rpglite .
+docker run --rm rpglite
+```
+
+GitHub Actions (`.github/workflows/build.yml`) builds and tests every push on Linux (that Docker image) and on Windows
+(MSYS2 MinGW-w64).
+
 ## Controls
 
-WASD walks and holding Shift runs (Caps Lock toggles always-run), the mouse turns the camera, Space jumps, E interacts, Tab opens the inventory and crafting, K the skills,
-left and right click attack, C or Left Alt dodges, F guards. Esc frees the mouse and shows the controls; F10 quits.
+WASD walks and holding Shift runs (Caps Lock toggles always-run), the mouse turns the camera, Space jumps, E interacts,
+Tab opens the inventory and crafting, K the skills, J the Guide, L the character editor, left and right click attack,
+C or Left Alt dodges (hold it on after the roll to sprint), F guards. Esc pauses: the menu has the Guide, your
+character, saves and loads, and the options, where every key can be rebound. F6 quick saves, F9 quick loads.

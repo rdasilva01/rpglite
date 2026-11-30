@@ -129,6 +129,7 @@ ctest --test-dir build --output-on-failure                # run all tests
 - The exit log also prints the average time to generate a world chunk (terrain and props) and to build a detail mesh, the villagers' and creatures' costs (simulation per tick, posing and drawing per frame), combat's (the player's combat and projectiles per tick, particles alive, moving them and building the effects batch), gathering's (per tick, and the props waiting to grow back), trading's (per tick) and the ambience's (ambient life per tick, the sky's draws, the ambient effects batch, and what's alive at exit).
 - In the World view the window title starts with the day and time (` rain` while it rains, ` >>` while F4 fast-forwards).
 - For performance checks, use a separate `build-release` dir configured with `-DCMAKE_BUILD_TYPE=Release`. Debug-build frame times are not meaningful.
+- Linux: the `Dockerfile` (Ubuntu 26.04: g++, CMake, Ninja and the X11/Wayland/OpenGL headers SDL3 needs) builds everything in Release and runs the tests (`docker build -t rpglite .`); the game itself needs a display, so the image only builds and tests. `.github/workflows/build.yml` runs that image and a Windows MSYS2 MinGW-w64 build with the tests on every push. Keep platform code behind `_WIN32` (see `gl.h`, `save_slots.cpp`) and `#include` paths in the files' exact case.
 - Executables are linked fully static (`-static`) and need only Windows system DLLs.
 
 ## Architecture
