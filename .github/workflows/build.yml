@@ -17,10 +17,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and test in the Linux image
         run: docker build --progress=plain -t rpglite .
+      # --init: run as the container's first process, xvfb-run hung with no output (most likely
+      # it never got the X server's "ready" signal there). Under an init process it is an
+      # ordinary child, as in the image build, where the same command works.
       - name: Screenshot of the game running on Linux
+        timeout-minutes: 10
         run: |
           mkdir -p out && chmod 777 out
-          docker run --rm -e LIBGL_ALWAYS_SOFTWARE=1 -v "$PWD/out:/out" rpglite \
+          docker run --rm --init -e LIBGL_ALWAYS_SOFTWARE=1 -v "$PWD/out:/out" rpglite \
             xvfb-run -a -s "-screen 0 1280x720x24" \
             ./build/rpglite --foreground --no-vsync --window 1280x720 --seed 7 --time 17 \
               --quit-after 400 --screenshot /out/linux.png
