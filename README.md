@@ -54,15 +54,26 @@ options in detail.
 The same CMake build works on Linux with g++ (C++20), CMake, Ninja and the X11/Wayland/OpenGL headers SDL3 builds
 against (the package list is in the `Dockerfile`). The game needs a display and an OpenGL 3.3 driver.
 
-The `Dockerfile` builds everything on Ubuntu and runs the tests:
+The `Dockerfile` builds everything on Ubuntu, runs the tests and starts the game once on a virtual screen:
 
 ```sh
 docker build -t rpglite .
-docker run --rm rpglite
+docker run --rm rpglite        # the tests again
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) builds and tests every push on Linux (that Docker image) and on Windows
-(MSYS2 MinGW-w64).
+To play from the image on a Linux desktop (X11, or Wayland through XWayland):
+
+```sh
+./docker-run.sh                      # Intel and AMD GPUs, through /dev/dri
+RPGLITE_NVIDIA=1 ./docker-run.sh     # NVIDIA, with the NVIDIA Container Toolkit
+RPGLITE_SOFTWARE=1 ./docker-run.sh   # no GPU: Mesa's software renderer (slow)
+```
+
+It lends the container the desktop's display and GPU and keeps saves and settings in the Docker volume
+`rpglite-saves`. Game options go after it (`./docker-run.sh --seed 42`).
+
+GitHub Actions (`.github/workflows/build.yml`) builds and tests every push on Linux (that Docker image, with a
+screenshot of the game running there kept as an artifact) and on Windows (MSYS2 MinGW-w64).
 
 ## Controls
 
