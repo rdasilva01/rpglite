@@ -55,8 +55,13 @@ std::uint32_t idHash(std::uint64_t id) {
 }
 
 // How far a creature notices the player: farther when they sprint, nearer when they stand still.
-float alertDistance(const CreatureDef& def, const CreaturePlayer& player) {
-    return def.alert * (player.sprinting ? 1.6f : (player.moving ? 1.0f : 0.55f));
+float alertDistance(float alert, const CreaturePlayer& player) {
+    return alert * (player.sprinting ? 1.6f : (player.moving ? 1.0f : 0.55f));
+}
+
+// The health below which a neutral creature gives up the fight and runs.
+float fleeHealth(const Creature& c) {
+    return 0.25f * (1.0f - 0.5f * c.stats.bold) * c.maxHealth;
 }
 
 bool fighting(State s) {
@@ -76,18 +81,21 @@ void Creatures::setLoot(const LootTables* tables, LootSink sink) {
     lootSink_ = std::move(sink);
 }
 
+float Creatures::typicalPace(int species) {
+    if (!db_ || species < 0 || species >= static_cast<int>(db_->size())) return 1.0f;
+    if (typicalPace_.size() != db_->size()) typicalPace_.assign(db_->size(), 0.0f);
+    float& pace = typicalPace_[static_cast<std::size_t>(species)];
+    if (pace <= 0.0f) pace = creatureShape(db_->species()[static_cast<std::size_t>(species)]).move.pace;
+    return pace;
+}
+
 void Creatures::reset() {
+    typicalPace_.clear();
     creatures_.clear();
     groups_.clear();
     cells_.clear();
-    shapes_.clear();
     ++changes_;
     ticksToUpdate_ = 0;
-}
-
-const CreatureShape& Creatures::shape(int species) const {
-    static const CreatureShape kNone;
-    return species >= 0 && species < static_cast<int>(shapes_.size()) ? shapes_[static_cast<std::size_t>(species)] : kNone;
 }
 
 void Creatures::update(std::uint32_t seed, Vec3 player, const CreatureDb& db, const GroundFn& ground) {
@@ -140,16 +148,12 @@ void Creatures::spawnGroup(const SpawnGroup& sg, const CreatureDb& db, const Gro
         reset();
         db_ = &db;
     }
-    if (shapes_.size() != db.size()) {
-        shapes_.clear();
-        for (const CreatureDef& def : db.species()) shapes_.push_back(creatureShape(def));
-    }
     if (group(sg.id) || sg.species < 0 || sg.species >= static_cast<int>(db.size())) return;
     const CreatureDef& def = db.species()[static_cast<std::size_t>(sg.species)];
-    const CreatureShape& sh = shapes_[static_cast<std::size_t>(sg.species)];
     auto g = std::make_unique<CreatureGroup>();
     g->id = sg.id;
     g->species = sg.species;
+    g->animal = sg.animal;
     g->home = sg.home;
     g->roam = sg.roam;
     for (const SpawnMember& m : sg.members) {
@@ -158,15 +162,27 @@ void Creatures::spawnGroup(const SpawnGroup& sg, const CreatureDb& db, const Gro
         c->id = m.id;
         c->group = sg.id;
         c->species = sg.species;
-        c->appearance = m.appearance;
-        const float s = m.appearance.scale;
+        // A member without genes of this family (a hand-made group) is the family's typical one.
+        c->genome = m.genome.family == def.key() ? m.genome : baseGenome(def);
+        c->mesh = meshGenome(c->genome);
+        const CreatureShape sh = creatureShape(c->mesh);
+        const float s = c->genome.value(Gene::Size);
+        c->scale = s;
+        c->move = sh.move;
+        c->legPairs = sh.legPairs;
+        c->stats = creatureStats(db, def, c->genome);
+        // Its body's pace against its family's typical one: longer legs are quicker, weight slower.
+        const float pace = engine::clamp(sh.move.pace / std::max(typicalPace(sg.species), 1e-4f), 0.8f, 1.25f);
+        c->stats.walkSpeed *= pace, c->stats.runSpeed *= pace;
+        c->stride = strideAt(c->move, c->stats.walkSpeed, s);
+        c->motion.pep = c->genome.value(Gene::Pep);
         c->radius = sh.radius * s;
         c->height = sh.height * s;
         c->length = sh.length * s;
         c->solid = def.solid.value_or(c->radius >= 0.32f);
         c->body.position = {m.position.x, ground ? ground(m.position.x, m.position.y) : 0.0f, m.position.y};
         c->body.facing = m.yaw;
-        c->health = c->maxHealth = def.health;
+        c->health = c->maxHealth = c->stats.health;
         c->rolls = 1;
         c->motion.time = 50.0f * roll(*c);
         c->motion.deadSide = roll(*c) < 0.5f ? -1.0f : 1.0f;
@@ -272,14 +288,14 @@ float Creatures::roll(Creature& c) const {
 
 PlayerTuning Creatures::tuning(const Creature& c, const CreatureDef& def) const {
     PlayerTuning t;
-    t.walkSpeed = def.walkSpeed;
-    t.sprintSpeed = def.runSpeed;
+    t.walkSpeed = c.stats.walkSpeed;
+    t.sprintSpeed = c.stats.runSpeed;
     t.groundAccel = 16.0f;
     t.airAccel = 3.0f;
     t.jumpSpeed = 0.0f;
     t.maxWadeDepth = def.swims ? 1000.0f : 0.12f;
-    t.turnSpeed = def.plan == BodyPlan::Bird ? 9.0f : 6.5f;
-    t.strideLength = shape(c.species).stride * c.appearance.scale * (1.0f + 1.1f * c.motion.run);
+    t.turnSpeed = c.legPairs == 1 ? 9.0f : 6.5f;  // two-legged things turn on the spot
+    t.strideLength = c.stride;
     t.radius = c.radius;
     t.height = c.height;
     if (c.slowed > 0.0f) {
@@ -373,7 +389,7 @@ void Creatures::tick(float dt, const CreaturePlayer& player, const CreatureWorld
             noticed = noticed || c->notice >= 1.0f;
         }
         g.alarm = std::max(0.0f, g.alarm - dt);
-        const float alertRadius = alertDistance(def, player);
+        const float alertRadius = alertDistance(def.alert, player);
         switch (def.temper) {
             case Temper::Skittish:
                 if (g.alarm > 0.0f) {
@@ -490,8 +506,12 @@ void Creatures::tick(float dt, const CreaturePlayer& player, const CreatureWorld
         c.motion.walkPhase = c.body.walkPhase;
         c.motion.walkAmount = c.body.walkAmount;
         const float speed = std::hypot(c.body.velocity.x, c.body.velocity.z);
-        approach(c.motion.run, engine::clamp((speed - def.walkSpeed) / std::max(0.1f, def.runSpeed - def.walkSpeed), 0.0f, 1.0f),
-                 8.0f, dt);
+        // How much of a run that is for its legs, and what a cycle covers at it: eased, as the
+        // feet are placed by it (quickly longer, over a few ticks shorter, like the characters').
+        approach(c.motion.run, runAt(c.move, speed, c.scale), 8.0f, dt);
+        const float want = strideAt(c.move, speed, c.scale);
+        c.stride += (want - c.stride) * std::min(1.0f, (want > c.stride ? 30.0f : 8.0f) * dt);
+        c.motion.stride = c.stride / c.scale;
         approach(c.motion.air, c.body.onGround ? 0.0f : 1.0f, c.body.onGround ? 18.0f : 10.0f, dt);
         approach(c.motion.graze, c.state == State::Graze ? 1.0f : 0.0f, 3.0f, dt);
         const bool afloat = def.swims && world.ground &&
@@ -554,7 +574,7 @@ void Creatures::think(Creature& c, CreatureGroup& g, const CreatureDef& def, flo
     }
 
     // Noticing the player: sooner up close and when they sprint.
-    float alertRadius = alertDistance(def, player);
+    float alertRadius = alertDistance(c.stats.alert, player);
     if (!player.targetable || c.calm > 0.0f) alertRadius = 0.0f;
     if (d < alertRadius) {
         const float rate = (player.sprinting ? 2.5f : 1.0f) * (d < alertRadius * 0.5f ? 3.0f : 1.0f) / kNoticeSeconds;
@@ -721,11 +741,11 @@ void Creatures::fight(Creature& c, CreatureGroup& g, const CreatureDef& def, flo
     const float d = engine::length(toPlayer);
     const float faceYaw = yawFacing(toPlayer);
     c.provoked += dt;
-    if (d < std::max(def.alert, 8.0f)) c.provoked = 0.0f;  // still in sight
+    if (d < std::max(c.stats.alert, 8.0f)) c.provoked = 0.0f;  // still in sight
 
     // Give up: too far from home, lost the player, near a settlement, or the player is down.
     const bool keepAway = def.settlements == SettlementRule::Away && world.settlementGap;
-    const bool tooFar = engine::length(me - g.home) > def.leash || d > std::max(def.alert * 3.0f, 30.0f) || c.provoked > 15.0f;
+    const bool tooFar = engine::length(me - g.home) > c.stats.leash || d > std::max(c.stats.alert * 3.0f, 30.0f) || c.provoked > 15.0f;
     if (!player.targetable || tooFar || def.attack.damage <= 0.0f || (keepAway && world.settlementGap(me) < 6.0f)) {
         c.hostile = false;
         c.state = State::Return;
@@ -736,8 +756,8 @@ void Creatures::fight(Creature& c, CreatureGroup& g, const CreatureDef& def, flo
         if (g.attacker == c.id) g.attacker = 0;
         return;
     }
-    // Neutral ones run when badly hurt.
-    if (def.temper == Temper::Neutral && c.health < 0.25f * c.maxHealth) {
+    // Neutral ones run when badly hurt (the timid sooner, the fierce later).
+    if (def.temper == Temper::Neutral && c.health < fleeHealth(c)) {
         c.hostile = false;
         g.alarm = 6.0f;
         g.threat = pp;
@@ -759,7 +779,7 @@ void Creatures::fight(Creature& c, CreatureGroup& g, const CreatureDef& def, flo
                 const float lunge = 2.0f + 2.5f * def.attack.range;
                 c.body.velocity.x += f.x * lunge;
                 c.body.velocity.z += f.y * lunge;
-                if (def.gait == Gait::Hop || def.gait == Gait::Bounce) {
+                if (c.move.leaps() > 0.5f) {
                     c.body.velocity.y = 3.0f;
                     c.body.onGround = false;
                 }
@@ -779,7 +799,7 @@ void Creatures::fight(Creature& c, CreatureGroup& g, const CreatureDef& def, flo
                     CreatureAttack a;
                     a.creature = c.id;
                     a.species = c.species;
-                    a.damage = def.attack.damage;
+                    a.damage = c.stats.damage;
                     a.from = c.body.position;
                     const Vec2 dir = dist > 1e-3f ? to / dist : forwardOf(c.body.facing);
                     a.direction = {dir.x, 0.0f, dir.y};
@@ -837,7 +857,7 @@ void Creatures::fight(Creature& c, CreatureGroup& g, const CreatureDef& def, flo
 void Creatures::provoke(Creature& c, CreatureGroup& g, const CreatureDef& def, Vec3 source) {
     c.notice = 1.0f;
     const bool fights = def.attack.damage > 0.0f && (def.temper == Temper::Neutral || def.temper == Temper::Aggressive);
-    if (!fights || (def.temper == Temper::Neutral && c.health < 0.25f * c.maxHealth)) {
+    if (!fights || (def.temper == Temper::Neutral && c.health < fleeHealth(c))) {
         g.alarm = std::max(g.alarm, 5.0f);
         g.threat = xz(source);
         g.watch = 0.0f;
@@ -859,7 +879,7 @@ HitResult Creatures::hit(std::uint64_t id, const CreatureHit& h, CreatureEvents*
     if (!c || !c->alive() || !db_) return {};
     CreatureGroup* g = groupOf(*c);
     const CreatureDef& def = db_->species()[static_cast<std::size_t>(c->species)];
-    c->health = std::max(0.0f, c->health - std::max(0.0f, h.damage));
+    c->health = std::max(0.0f, c->health - std::max(0.0f, h.damage) / c->stats.defense);
     c->flash = 1.0f;
     c->motion.hurt = 1.0f;
 

@@ -69,6 +69,33 @@ struct LoftRing {
     int surface = 0;
 };
 
+// One ring of MeshData::addSweep: a cross-section of a body swept along any curve. It lies
+// in the plane through `center` spanned by the unit vectors `right` and `up`, reaching
+// `halfWidth` to either side along `right` at the center's height, `top` above the center
+// and `bottom` below it along `up` (so the center is where the ring is widest: put it low
+// for full cheeks or a deep chest). `round` is the superellipse exponent of its outline: 2
+// an ellipse, more a rounded box, less a diamond. All sizes 0 is a pole: it closes that end.
+struct SweepRing {
+    Vec3 center;
+    Vec3 right{1.0f, 0.0f, 0.0f};
+    Vec3 up{0.0f, 1.0f, 0.0f};
+    float halfWidth = 0.0f;
+    float top = 0.0f;
+    float bottom = 0.0f;
+    float round = 2.0f;
+    int surface = 0;
+
+    // The point of the ring at angle phi (radians from `right` toward `up`).
+    Vec3 point(float phi) const;
+};
+
+// A few key rings made into a smooth run of them for addSweep: `perSpan` rings a key, the
+// ones in between on a Catmull-Rom curve through the keys' centers and sizes (sizes never
+// overshoot the two keys they're between), and rounded like the end of an egg next to a
+// pole. Two keys at one place are a crisp edge (a change of paint): both are kept, and
+// each side is smoothed on its own.
+std::vector<SweepRing> smoothSweep(std::span<const SweepRing> keys, int perSpan);
+
 // CPU-side geometry, built with no GL calls and uploaded to the GPU later by Mesh.
 // Fronts face counter-clockwise (GL default), and back faces are culled.
 //
@@ -110,6 +137,17 @@ struct MeshData {
     // from +X toward +Z; the front is 3pi/2) makes an open panel.
     void addLoft(std::span<const LoftRing> rings, std::span<const Surface> surfaces, int segments = 12,
                  float arcFrom = 0.0f, float arcTo = kLoftFullCircle);
+
+    // Smooth surface through rings standing anywhere, in order along a curve (shared
+    // vertices, smooth normals, outline-able): addLoft for bodies that bend, such as an
+    // animal from its rump over the back and the neck to its nose, a leg down into its paw,
+    // or a tail. End it with poles to close it. Consecutive rings shouldn't cross. Rings
+    // may turn either way along the curve: faces always come out counter-clockwise from
+    // outside. u runs around (from `right` toward `up`) and v along, in world units divided
+    // by each ring's surface's tileSize. Each ring adds segments + 1 vertices (the seam is
+    // doubled for the texture), ring by ring, so vertex (ring i, step j) is at
+    // first + i * (segments + 1) + j.
+    void addSweep(std::span<const SweepRing> rings, std::span<const Surface> surfaces, int segments = 12);
 
     // Flat-shaded prism standing on `base` along +Y: `sides` flat side faces (3 = triangular,
     // 6 = hexagonal...), tapering from bottomRadius to topRadius. A topRadius of 0 makes a

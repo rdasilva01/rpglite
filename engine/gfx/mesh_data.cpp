@@ -180,6 +180,131 @@ void MeshData::addLathe(std::span<const Vec2> profile, const Surface& surface, i
     }
 }
 
+Vec3 SweepRing::point(float phi) const {
+    const float c = std::cos(phi), s = std::sin(phi);
+    const float e = 2.0f / std::max(round, 0.5f);
+    const float x = (c < 0.0f ? -1.0f : 1.0f) * std::pow(std::fabs(c), e) * halfWidth;
+    const float y = std::pow(std::fabs(s), e) * (s < 0.0f ? -bottom : top);
+    return center + right * x + up * y;
+}
+
+std::vector<SweepRing> smoothSweep(std::span<const SweepRing> keys, int perSpan) {
+    const int n = static_cast<int>(keys.size());
+    std::vector<SweepRing> out;
+    if (n < 2 || perSpan <= 1) {
+        out.assign(keys.begin(), keys.end());
+        return out;
+    }
+    const auto isPole = [](const SweepRing& r) { return r.halfWidth <= 0.0f && r.top <= 0.0f && r.bottom <= 0.0f; };
+    const auto spline = [](const auto& p0, const auto& p1, const auto& p2, const auto& p3, float t) {
+        const float t2 = t * t, t3 = t2 * t;
+        return (p1 * 2.0f + (p2 - p0) * t + (p0 * 2.0f - p1 * 5.0f + p2 * 4.0f - p3) * t2 + (p1 * 3.0f - p0 - p2 * 3.0f + p3) * t3) * 0.5f;
+    };
+    int start = 0;
+    while (start < n) {
+        int end = start;  // a run of keys, up to a crisp edge
+        while (end + 1 < n && length(keys[static_cast<std::size_t>(end + 1)].center - keys[static_cast<std::size_t>(end)].center) > 1e-6f) ++end;
+        const auto key = [&](int k) -> const SweepRing& { return keys[static_cast<std::size_t>(std::clamp(k, start, end))]; };
+        for (int k = start; k <= end; ++k) {
+            out.push_back(key(k));
+            if (k == end) break;
+            const SweepRing &a = key(k - 1), &b = key(k), &c = key(k + 1), &d = key(k + 2);
+            for (int i = 1; i < perSpan; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(perSpan);
+                SweepRing r = isPole(b) ? c : b;
+                r.surface = b.surface;
+                const auto size = [&](float SweepRing::* m) {
+                    if (isPole(c)) return b.*m * std::sqrt(1.0f - t * t);
+                    if (isPole(b)) return c.*m * std::sqrt(1.0f - (1.0f - t) * (1.0f - t));
+                    return std::clamp(spline(a.*m, b.*m, c.*m, d.*m, t), std::min(b.*m, c.*m), std::max(b.*m, c.*m));
+                };
+                r.halfWidth = size(&SweepRing::halfWidth), r.top = size(&SweepRing::top), r.bottom = size(&SweepRing::bottom);
+                if (isPole(b) || isPole(c)) {
+                    r.center = b.center + (c.center - b.center) * t;
+                } else {
+                    r.center = spline(a.center, b.center, c.center, d.center, t);
+                    r.round = b.round + (c.round - b.round) * t;
+                    const Vec3 right = b.right + (c.right - b.right) * t, up = b.up + (c.up - b.up) * t;
+                    if (length(right) > 1e-5f) r.right = normalize(right);
+                    if (length(up) > 1e-5f) r.up = normalize(up);
+                }
+                out.push_back(r);
+            }
+        }
+        start = end + 1;
+    }
+    return out;
+}
+
+void MeshData::addSweep(std::span<const SweepRing> rings, std::span<const Surface> surfaces, int segments) {
+    const int n = static_cast<int>(rings.size());
+    if (n < 2 || surfaces.empty()) return;
+    segments = std::max(segments, 3);
+    const auto base = static_cast<std::uint32_t>(vertices.size());
+    const auto ringAt = [&](int i) -> const SweepRing& { return rings[static_cast<std::size_t>(std::clamp(i, 0, n - 1))]; };
+    const auto pole = [&](int i) {
+        const SweepRing& r = ringAt(i);
+        return r.halfWidth <= 0.0f && r.top <= 0.0f && r.bottom <= 0.0f;
+    };
+    // Which way the rings turn as seen along the curve: decides the winding.
+    float turn = 0.0f, widest = 0.0f;
+    for (int i = 0; i + 1 < n; ++i) turn += dot(cross(ringAt(i).right, ringAt(i).up), ringAt(i + 1).center - ringAt(i).center);
+    for (const SweepRing& r : rings) widest = std::max({widest, r.halfWidth, r.top, r.bottom});
+    const bool flip = turn < 0.0f;
+
+    std::vector<Vec3> points(static_cast<std::size_t>(n * (segments + 1)));
+    const auto p = [&](int i, int j) -> Vec3& {
+        return points[static_cast<std::size_t>(i * (segments + 1) + ((j % segments) + segments) % segments)];
+    };
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < segments; ++j) {
+            p(i, j) = ringAt(i).point(kLoftFullCircle * static_cast<float>(j) / static_cast<float>(segments));
+        }
+    }
+    float along = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const SweepRing& r = ringAt(i);
+        if (i > 0) along += length(r.center - ringAt(i - 1).center);
+        const Surface& surface = surfaces[static_cast<std::size_t>(std::clamp(r.surface, 0, static_cast<int>(surfaces.size()) - 1))];
+        const auto layer = static_cast<float>(surface.layer);
+        const Rgba8 color = vertexColor(surface);
+        const float uSpan = kLoftFullCircle * widest / surface.tileSize;
+        // The nearest rings on either side that stand somewhere else (doubled rings are one edge).
+        int before = i, after = i;
+        while (before > 0 && length(ringAt(before).center - r.center) < 1e-6f) --before;
+        while (after < n - 1 && length(ringAt(after).center - r.center) < 1e-6f) ++after;
+        for (int j = 0; j <= segments; ++j) {
+            Vec3 normal;
+            if (pole(i)) {
+                // A pole points away from the ring next to it.
+                const Vec3 away = r.center - ringAt(i == 0 ? after : before).center;
+                normal = length(away) > 1e-7f ? normalize(away) : Vec3{0.0f, 1.0f, 0.0f};
+            } else {
+                const Vec3 around = p(i, j + 1) - p(i, j - 1);
+                const Vec3 forward = (pole(after) ? ringAt(after).center : p(after, j)) -
+                                     (pole(before) ? ringAt(before).center : p(before, j));
+                normal = cross(around, forward);
+                if (flip) normal = normal * -1.0f;
+                const Vec3 out = p(i, j) - r.center;
+                normal = length(normal) > 1e-12f ? normalize(normal) : (length(out) > 1e-7f ? normalize(out) : r.up);
+            }
+            const float u = static_cast<float>(j) / static_cast<float>(segments);
+            vertices.push_back({p(i, j), normal, {u * uSpan, along / surface.tileSize}, layer, color});
+        }
+    }
+    const auto at = [&](int i, int j) { return base + static_cast<std::uint32_t>(i * (segments + 1) + j); };
+    for (int i = 0; i + 1 < n; ++i) {
+        for (int j = 0; j < segments; ++j) {
+            const std::uint32_t a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1);
+            if (flip) {
+                indices.insert(indices.end(), {a, c, d, a, b, c});
+            } else {
+                indices.insert(indices.end(), {a, d, c, a, c, b});
+            }
+        }
+    }
+}
+
 void MeshData::addLoft(std::span<const LoftRing> rings, std::span<const Surface> surfaces, int segments, float arcFrom,
                        float arcTo) {
     const int n = static_cast<int>(rings.size());

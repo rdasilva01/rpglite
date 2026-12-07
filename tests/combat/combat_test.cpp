@@ -177,7 +177,9 @@ const WeaponDb& testWeapons() {
 
 const char* kDummySpecies = R"(
 creature dummy
-  body quadruped
+  spine 0.44x0.44 0.3 0.5x0.5 0.3 0.42x0.44 0.16/30 0.3x0.3
+  legs at=0 length=0.17,0.17 thick=0.09,0.06,0.05
+  legs at=2 length=0.17,0.17 thick=0.09,0.06,0.05
   temper passive
   speed 1 2
   health 500
@@ -189,6 +191,7 @@ const CreatureDb& dummyDb() {
         CreatureDb out;
         std::vector<std::string> errors;
         CreatureDb::parse(kDummySpecies, out, errors);
+        for (const std::string& e : errors) MESSAGE(e);
         return out;
     }();
     return db;

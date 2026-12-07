@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 #include "engine/math/hash.h"
@@ -18,6 +19,10 @@ using engine::Vec2;
 using engine::Vec3;
 
 constexpr std::uint8_t kDetail = engine::kVertexNoOutline;
+const Vec3 kRight{1.0f, 0.0f, 0.0f};
+float sq(float v) {
+    return v * v;
+}
 
 // --- geometry helpers ------------------------------------------------------------------------
 
@@ -26,6 +31,7 @@ Mat4 orient(Vec3 base, Vec3 dir, Vec3 facing = {0.0f, 0.0f, -1.0f}) {
     const Vec3 y = engine::normalize(dir);
     Vec3 z = facing - y * engine::dot(facing, y);
     if (engine::length(z) < 1e-4f) z = engine::cross({1.0f, 0.0f, 0.0f}, y);
+    if (engine::length(z) < 1e-4f) z = engine::cross({0.0f, 0.0f, 1.0f}, y);
     z = engine::normalize(z);
     const Vec3 x = engine::cross(y, z);
     Mat4 m;
@@ -36,18 +42,12 @@ Mat4 orient(Vec3 base, Vec3 dir, Vec3 facing = {0.0f, 0.0f, -1.0f}) {
     return m;
 }
 
-// A frame whose +Z points out along `out` (a surface normal), +Y as close to up as it gets.
-Mat4 facingFrame(Vec3 center, Vec3 out) {
-    const Vec3 z = engine::normalize(out);
-    Vec3 up{0.0f, 1.0f, 0.0f};
-    if (std::fabs(engine::dot(up, z)) > 0.95f) up = {0.0f, 0.0f, -1.0f};
-    const Vec3 x = engine::normalize(engine::cross(up, z));
-    const Vec3 y = engine::cross(z, x);
+Mat4 frame(Vec3 at, Vec3 x, Vec3 y, Vec3 z) {
     Mat4 m;
     m.at(0, 0) = x.x, m.at(1, 0) = x.y, m.at(2, 0) = x.z;
     m.at(0, 1) = y.x, m.at(1, 1) = y.y, m.at(2, 1) = y.z;
     m.at(0, 2) = z.x, m.at(1, 2) = z.y, m.at(2, 2) = z.z;
-    m.at(0, 3) = center.x, m.at(1, 3) = center.y, m.at(2, 3) = center.z;
+    m.at(0, 3) = at.x, m.at(1, 3) = at.y, m.at(2, 3) = at.z;
     return m;
 }
 
@@ -73,221 +73,250 @@ std::vector<Vec2> taperProfile(float length, float r0, float r1) {
     return p;
 }
 
-// --- layout: where everything goes, without any geometry -------------------------------------
+// --- the shape: what the skeleton alone says -----------------------------------------------------
 
-struct Layout {
-    float s = 1.0f;
-    Vec3 bodyC, bodyR;
-    float tilt = 0.0f;
-    Mat4 tiltM;
-    Vec3 legPivot[4];  // FL, FR, BL, BR (two-legged plans: left, right)
-    float legRadius = 0.05f;
-    Vec3 neckBase, neckTop, neckDir;
-    float neckR = 0.1f;
-    Vec3 headC;
-    float headR = 0.2f;
-    Vec3 snoutC, snoutR;
-    Vec3 tailPivot;
-    Vec3 wingPivot;  // right wing (birds)
-    Vec3 capPivot;   // mushrooms
-    float stemR = 0.15f, stemH = 0.3f, capR = 0.3f, feetH = 0.05f;
-    float blobR = 0.3f, blobH = 0.5f;
-    CreatureShape shape;
-
-    Vec3 toBody(Vec3 local) const { return bodyC + engine::transformDir(tiltM, local); }
-};
-
-Layout layoutOf(const CreatureDef& def) {
-    Layout l;
-    const BodyParams& p = def.body;
-    const float s = def.size;
-    l.s = s;
-    CreatureShape& sh = l.shape;
-    sh.plan = def.plan;
-    sh.gait = def.gait;
-    const float L = p.length * s * 0.5f, H = p.height * s * 0.5f, W = p.width * s * 0.5f;
-    const float legs = p.legs * s;
-    l.legRadius = p.thickness * s;
-    l.headR = p.head * s;
-    l.tilt = engine::radians(p.tilt);
-    l.tiltM = engine::rotationX(l.tilt);
-    const float slope = engine::radians(p.slope);
-    l.neckDir = {0.0f, std::sin(slope), -std::cos(slope)};
-    const float hr = l.headR;
-    const float low = std::sqrt(H * H * std::cos(l.tilt) * std::cos(l.tilt) + L * L * std::sin(l.tilt) * std::sin(l.tilt));
-
-    switch (def.plan) {
-        case BodyPlan::Quadruped: {
-            l.bodyR = {W, H, L};
-            l.bodyC = {0.0f, legs + low, 0.0f};
-            l.legPivot[0] = l.toBody({-0.55f * W, -0.5f * H, -0.55f * L});
-            l.legPivot[1] = l.toBody({0.55f * W, -0.5f * H, -0.55f * L});
-            l.legPivot[2] = l.toBody({-0.55f * W, -0.5f * H, 0.58f * L});
-            l.legPivot[3] = l.toBody({0.55f * W, -0.5f * H, 0.58f * L});
-            l.neckBase = l.toBody({0.0f, 0.3f * H, -0.78f * L});
-            l.neckTop = l.neckBase + l.neckDir * (p.neck * s);
-            l.neckR = std::min(0.5f * hr, 0.8f * std::min(H, W));
-            l.headC = l.neckTop + Vec3{0.0f, 0.25f * hr, -0.3f * hr};
-            l.snoutR = Vec3{0.5f, 0.42f, 0.28f + 0.3f * p.snout} * hr;
-            l.snoutC = l.headC + Vec3{0.0f, -0.3f * hr, -(0.55f + 0.32f * p.snout) * hr};
-            l.tailPivot = l.toBody({0.0f, 0.3f * H, 0.95f * L});
-            const float front = std::min(l.snoutC.z - l.snoutR.z, l.bodyC.z - L);
-            sh.length = (l.bodyC.z + L) - front;
-            sh.height = std::max(l.headC.y + 0.95f * hr, l.bodyC.y + low);
-            sh.radius = std::max(W * 1.05f, L * 0.72f);
-            sh.bodyY = l.bodyC.y;
-            sh.lieDrop = std::max(0.0f, l.bodyC.y - W * 0.92f);
-            sh.legLength = 0.5f * (l.legPivot[0].y + l.legPivot[2].y);
-            sh.stride = std::max(0.5f, sh.legLength * 3.4f);
-            sh.hopHeight = 0.45f * sh.height;
-            // How far the neck bends to bring the muzzle down to the grass.
-            {
-                const Vec3 tip = l.snoutC - Vec3{0.0f, 0.8f * l.snoutR.y, 0.0f} - l.neckBase;
-                sh.neckSlope = 1.6f;
-                for (float a = 0.0f; a < 1.6f; a += 0.02f) {
-                    if (l.neckBase.y + tip.y * std::cos(a) + tip.z * std::sin(a) <= 0.03f * s) {
-                        sh.neckSlope = a;
-                        break;
-                    }
-                }
-            }
-            sh.head = l.headC;
-            break;
-        }
-        case BodyPlan::Bird: {
-            l.bodyR = {W, H, L};
-            l.bodyC = {0.0f, legs + low * 0.92f, 0.0f};
-            l.legPivot[0] = {-0.42f * W, l.bodyC.y - 0.45f * H, 0.05f * L};
-            l.legPivot[1] = {0.42f * W, l.bodyC.y - 0.45f * H, 0.05f * L};
-            l.neckBase = l.toBody({0.0f, 0.5f * H, -0.6f * L});
-            l.neckTop = l.neckBase + l.neckDir * (p.neck * s);
-            l.neckR = 0.55f * hr;
-            l.headC = l.neckTop + Vec3{0.0f, 0.62f * hr, -0.18f * hr};
-            l.snoutR = Vec3{0.36f, 0.12f, 0.42f * p.snout} * hr;
-            l.snoutC = l.headC + Vec3{0.0f, -0.22f * hr, -(0.85f + 0.3f * p.snout) * hr};
-            l.wingPivot = l.toBody({0.8f * W, 0.3f * H, -0.35f * L});
-            l.tailPivot = l.toBody({0.0f, 0.3f * H, 0.85f * L});
-            sh.length = 2.0f * L + 0.9f * hr;
-            sh.height = l.headC.y + hr;
-            sh.radius = std::max(W, L * 0.8f);
-            sh.bodyY = l.bodyC.y;
-            sh.lieDrop = std::max(0.0f, l.bodyC.y - W * 0.9f);
-            sh.legLength = l.legPivot[0].y;
-            sh.stride = std::max(0.25f, legs * 4.5f);
-            sh.hopHeight = 0.0f;
-            sh.neckSlope = 1.1f;
-            sh.head = l.headC;
-            break;
-        }
-        case BodyPlan::Blob: {
-            l.blobR = p.width * s * 0.5f;
-            l.blobH = p.height * s;
-            l.bodyC = {0.0f, 0.5f * l.blobH, 0.0f};
-            l.headC = {0.0f, 0.5f * l.blobH, -l.blobR};
-            sh.length = 2.0f * l.blobR;
-            sh.height = l.blobH;
-            sh.radius = l.blobR * 0.9f;
-            sh.bodyY = 0.0f;
-            sh.lieDrop = 0.0f;
-            sh.legLength = 0.0f;
-            sh.stride = std::max(0.6f, l.blobR * 3.2f);
-            sh.hopHeight = 0.5f * l.blobH;
-            sh.neckSlope = 0.0f;
-            sh.head = l.headC;
-            break;
-        }
-        case BodyPlan::Mushroom: {
-            l.stemR = p.width * s * 0.5f;
-            l.stemH = p.height * s;
-            l.capR = p.head * s;
-            l.feetH = p.legs * s;
-            l.bodyC = {0.0f, l.feetH + 0.5f * l.stemH, 0.0f};
-            l.legPivot[0] = {-0.5f * l.stemR, l.feetH, 0.0f};
-            l.legPivot[1] = {0.5f * l.stemR, l.feetH, 0.0f};
-            l.capPivot = {0.0f, l.feetH + 0.9f * l.stemH, 0.0f};
-            l.headC = {0.0f, l.feetH + 0.5f * l.stemH, -l.stemR};
-            sh.length = 2.0f * l.capR;
-            sh.height = l.capPivot.y + 0.62f * l.capR;
-            sh.radius = std::max(l.stemR * 1.3f, l.capR * 0.75f);
-            sh.bodyY = l.bodyC.y;
-            sh.lieDrop = std::max(0.0f, l.bodyC.y - l.capR * 0.7f);
-            sh.legLength = l.feetH;
-            sh.stride = std::max(0.5f, l.stemR * 4.0f);
-            sh.hopHeight = 0.35f * l.stemH;
-            sh.neckSlope = 0.0f;
-            sh.head = l.headC;
-            break;
-        }
+CreatureShape shapeOf(const Skeleton& sk, const CreatureForm& form) {
+    CreatureShape s;
+    s.move = locomotionOf(sk);
+    s.rootBone = sk.root, s.headBone = sk.head;
+    s.spineBones = sk.spineBones, s.spine = sk.spine;
+    s.tailBones = sk.tailBones, s.tail = sk.tail;
+    s.limbCount = static_cast<int>(std::min<std::size_t>(sk.limbs.size(), kMaxLimbPairs));
+    for (int i = 0; i < s.limbCount; ++i) s.limbs[static_cast<std::size_t>(i)] = sk.limbs[static_cast<std::size_t>(i)];
+    s.legPairs = sk.legPairs;
+    for (std::size_t i = 0; i < sk.joints.size() && i < s.joints.size(); ++i) s.joints[i] = sk.joints[i];
+    s.head = sk.skull, s.forward = sk.forward;
+    if (form.part(CreaturePartKind::Ears)) {
+        s.earR = static_cast<int>(sk.rig.size());
+        s.earL = s.earR + 1;
     }
-    return l;
+
+    // The body's extents: the spine with the head, each joint's section where it points.
+    const SkinChain& body = sk.chains[0];
+    const int n = static_cast<int>(body.joints.size());
+    float top = 0.0f, front = 1e9f, back = -1e9f, wide = 0.0f, torso = 0.0f, clear = 1e9f;
+    for (int i = 0; i < n; ++i) {
+        const SkinJoint& j = body.joints[static_cast<std::size_t>(i)];
+        Vec3 axis = body.joints[static_cast<std::size_t>(std::min(i + 1, n - 1))].at - body.joints[static_cast<std::size_t>(std::max(i - 1, 0))].at;
+        axis = length(axis) > 1e-5f ? normalize(axis) : sk.forward;
+        const Vec3 up = cross(kRight, axis);
+        const float r = std::min(j.w, j.h);
+        top = std::max(top, j.at.y + std::sqrt(sq(j.h * up.y) + sq(r * axis.y)));
+        const float reach = std::sqrt(sq(j.h * up.z) + sq(r * axis.z));
+        front = std::min(front, j.at.z - reach), back = std::max(back, j.at.z + reach);
+        wide = std::max(wide, j.w);
+        if (i < sk.spineBones) torso = std::max(torso, j.w), clear = std::min(clear, j.at.y - j.h);
+    }
+    float behind = back;
+    for (const Vec3& t : sk.tailJoints) behind = std::max(behind, t.z);
+    s.neckFrom = std::max(sk.spineBones - 1, 0);
+    bool anyLimb = false;
+    for (const SkeletonLimb& l : sk.limbs) {
+        if (l.kind == LimbKind::Wing) continue;
+        for (int i = 0; i <= l.segments; ++i) wide = std::max(wide, l.joint[static_cast<std::size_t>(i)].x + l.thick[static_cast<std::size_t>(i)]);
+        s.neckFrom = anyLimb ? std::max(s.neckFrom, l.at) : l.at;
+        anyLimb = true;
+    }
+    s.neckFrom = std::clamp(s.neckFrom, 0, std::max(sk.spineBones - 1, 0));
+    s.height = top;
+    s.length = back - front;
+    s.radius = std::max(1.05f * wide, 0.26f * s.length);
+    s.bodyY = sk.joints[0].y;
+    s.legLength = sk.legLength;
+    s.clearance = std::max(clear, 0.0f);
+    s.lieDrop = std::max(0.0f, s.bodyY - 0.9f * torso);
+    s.boundsMin = {-wide, 0.0f, front};
+    s.boundsMax = {wide, top, behind};
+
+    s.stride = strideAt(s.move, speedAt(s.move, 0.0f));
+
+    // Grazing: how far the neck turns down for the nose to reach the ground.
+    const Vec3 pivot = sk.joints[static_cast<std::size_t>(s.neckFrom)];
+    const Vec3 v = sk.nose - pivot;
+    const float len = std::max(length(v), 1e-4f);
+    const float now = std::atan2(v.y, -v.z);
+    const float want = -std::asin(std::clamp((pivot.y - 0.03f) / len, -1.0f, 1.0f));
+    s.graze = std::clamp(now - want, 0.0f, 1.25f);
+    return s;
 }
 
 // --- the builder -------------------------------------------------------------------------------
 
 class Builder {
 public:
-    Builder(const CreatureDef& def, int look, std::uint32_t features, const MaterialLookup& layerOf)
-        : def_(def), look_(look), features_(features), layerOf_(layerOf), l_(layoutOf(def)) {
-        seed_ = engine::hashCombine(engine::hashString(def.id), static_cast<std::uint32_t>(look));
+    Builder(const CreatureForm& form, const CreatureDb& db, const MaterialLookup& layerOf, float detail)
+        : f_(form), db_(db), aspect_(db.aspect(form.aspect)), layerOf_(layerOf), detail_(detail) {
+        seed_ = engine::hashCombine(0x5EEDu, form.pattern);
     }
 
     CreatureBuild build() {
-        out_.shape = l_.shape;
-        switch (def_.plan) {
-            case BodyPlan::Quadruped: quadruped(); break;
-            case BodyPlan::Bird: bird(); break;
-            case BodyPlan::Blob: blob(); break;
-            case BodyPlan::Mushroom: mushroom(); break;
-        }
+        sk_ = buildSkeleton(f_.skeleton);
+        out_.shape = shapeOf(sk_, f_);
+        out_.rig = sk_.rig;
+        mirror_ = sk_.mirror;
+        chains_ = sk_.chains;
+        r_ = sk_.skullLength;
+        muzzle_ = static_cast<float>(chains_[0].joints.size()) > sk_.skullAt + 1.5f;
+
+        paintBody();
+        ears();
+        wool();
+        mane();
+        crest();
+        // The eyes' place is kept clear of everything but the head itself.
+        placeEyes();
+        for (std::size_t c = 1; c < chains_.size(); ++c) chains_[c].yields = true;
+        // (Along the line the eye is put on, from inside the skull to well in front of it:
+        // wherever on it the head's skin turns out to be, nothing else covers the eye.)
+        const Vec3 eyeOut = normalize(headDir(eyeDir_));
+        const float skullNear = length(skullPoint(eyeDir_, 1.0f) - sk_.skull);
+        const float skullFar = std::max({sk_.skullWidth, sk_.skullHeight, r_});
+        const SkinClear clear{sk_.skull + eyeOut * (0.5f * skullNear), 0.34f * eye_, sk_.skull + eyeOut * (1.15f * skullFar + 0.6f * eye_ + 0.02f)};
+        skin_.shape(chains_, mirror_, detail_, {&clear, 1});
+        spots();
+        coatElement();
+        if (f_.aspect > 0) aspectMarks(aspect_, 0x200u, false);
+        skin_.finish(paints_, marks_);
+        out_.mesh = std::move(skin_.mesh);
+        out_.skin = skin_.stats;
+        // Fallen over, it lies on the widest of it: its skin (a cap wider than its stem), or
+        // the wings folded on its flanks.
+        Vec3 lo, hi;
+        out_.mesh.bounds(lo, hi);
+        lieWidth_ = hi.x;
+
+        face();
+        nose();
+        horns();
+        tusks();
+        beard();
+        spines();
+        wings();
+        for (const Spot& d : small_) decal(d.at, d.a, d.b, d.color, d.turn, d.lift, 0.0f, true);
+        if (f_.aspect > 0) aspectMarks(aspect_, 0x200u, true);
         out_.mesh.bounds(out_.shape.boundsMin, out_.shape.boundsMax);
+        out_.shape.lieDrop = std::max(0.0f, out_.shape.bodyY - 0.9f * lieWidth_);
         return std::move(out_);
     }
 
 private:
     // --- paints ---
+    int elementOf(ElementSlot slot) const { return f_.elements[static_cast<std::size_t>(slot)]; }
+    const ElementDef& slotElement(ElementSlot slot) const { return db_.element(elementOf(slot)); }
+    // A part's color: its own gene's, unless its slot carries an element: then the part
+    // wears that element's colors (the coat keeps its own). A gene that says `element`
+    // follows the slot's element even when that's the plain one.
+    Pal pal(CreatureColor part) const {
+        const std::uint8_t v = f_.colors[static_cast<std::size_t>(part)];
+        if (v >= kAspectColor) return aspect_.colors[std::min<std::size_t>(v - kAspectColor, 2)];
+        const ElementSlot slot = colorSlot(part);
+        const std::array<Pal, 3>& own = slotElement(slot).colors;
+        if (v >= kElementColor) return own[std::min<std::size_t>(v - kElementColor, 2)];
+        if (slot != ElementSlot::Coat && elementOf(slot) > 0) {
+            switch (part) {
+                case CreatureColor::Inner:
+                case CreatureColor::Tip: return own[1];
+                case CreatureColor::Feet: return own[2];
+                default: return own[0];
+            }
+        }
+        return static_cast<Pal>(std::min<std::uint8_t>(v, static_cast<std::uint8_t>(Pal::Count) - 1));
+    }
+    int layer(const std::string& name) const { return !name.empty() && layerOf_ ? layerOf_(name) : -1; }
     Surface flat(Pal c) const { return engine::flatSurface(engine::toRgba8(color(c))); }
-    Surface paint(const Dye& d, float tile = 0.5f) const {
-        if (d.kind == Dye::Kind::Material) {
-            const int layer = layerOf_ ? layerOf_(d.material) : -1;
-            return layer >= 0 ? engine::texturedSurface(layer, tile) : flat(Pal::Stone);
+    Surface skinOf(CreatureColor part) const { return flat(pal(part)); }
+    // A part the coat covers: fur or feathers in its color.
+    Surface coatOf(CreatureColor part, float tile = 0.5f) const {
+        const Pal c = pal(part);
+        const int l = f_.coat == Coat::Plain ? -1 : layer(coatMaterial(coatName(f_.coat), c));
+        return l >= 0 ? engine::texturedSurface(l, tile) : flat(c);
+    }
+    // The skin's paints, shared where they are the same.
+    int paint(Pal c, int l, float tile = 0.5f) {
+        SkinPaint p;
+        p.color = engine::toRgba8(color(c));
+        p.layer = l, p.tile = tile;
+        for (std::size_t i = 0; i < paints_.size(); ++i) {
+            const SkinPaint& q = paints_[i];
+            if (q.layer == p.layer && q.color.r == p.color.r && q.color.g == p.color.g && q.color.b == p.color.b) return static_cast<int>(i);
         }
-        return flat(d.color);
+        paints_.push_back(p);
+        return static_cast<int>(paints_.size()) - 1;
     }
-    Surface part(CreaturePart p, float tile = 0.5f) const { return paint(def_.paint(p, look_), tile); }
-    // A feature, if this individual has it.
-    const CreatureFeature* has(CreatureFeatureKind kind) const {
-        for (std::size_t i = 0; i < def_.features.size() && i < 32; ++i) {
-            if (def_.features[i].kind == kind && (features_ & (1u << i))) return &def_.features[i];
-        }
-        return nullptr;
+    int coatPaint(CreatureColor part) {
+        const Pal c = pal(part);
+        return paint(c, f_.coat == Coat::Plain ? -1 : layer(coatMaterial(coatName(f_.coat), c)));
     }
-    Surface featurePaint(const CreatureFeature& f, CreaturePart fallback) const {
-        return f.paint ? paint(*f.paint) : part(fallback);
+    int flatPaint(CreatureColor part) { return paint(pal(part), -1); }
+    // A mark on the coat: the coat's own fur or feathers in another color.
+    int markPaint(Pal c) { return paint(c, f_.coat == Coat::Plain ? -1 : layer(coatMaterial(coatName(f_.coat), c))); }
+    static void zone(SkinChain& chain, float from, int paint, int belly = -1) {
+        if (belly == paint) belly = -1;
+        if (!chain.zones.empty() && chain.zones.back().paint == paint && chain.zones.back().belly == belly) return;
+        chain.zones.push_back({chain.zones.empty() ? 0.0f : from, paint, belly});
     }
+    const PartForm& part(CreaturePartKind kind) const { return f_.part(kind); }
     float dice(std::uint32_t salt) const { return engine::unitFloat(engine::hashCombine(seed_, salt)); }
+
+    // --- the head's frame: x to its right, y up, z back, in skull radii ---
+    Vec3 headDir(Vec3 d) const { return kRight * d.x + sk_.up * d.y - sk_.forward * d.z; }
+    // A point of the skull's own ball (before the skin exists), `k` of the way out.
+    Vec3 skullPoint(Vec3 d, float k) const {
+        d = normalize(d);
+        return sk_.skull + (kRight * (d.x * sk_.skullWidth) + sk_.up * (d.y * std::max(r_, 0.85f * sk_.skullHeight)) - sk_.forward * (d.z * r_)) * k;
+    }
+    // Where the skin is, from the middle of the skull out along a direction of its frame.
+    Vec3 onHead(Vec3 d) const { return skin_.surface(sk_.skull, headDir(d)); }
+
+    // The spine with the head, anywhere along it (in joints, as chain 0 counts them).
+    struct Along {
+        Vec3 at, axis, up;
+        float w = 0.1f, h = 0.1f;
+        int bone = 0;
+    };
+    Along along(float u) const {
+        const SkinChain& c = sk_.chains[0];
+        const int n = static_cast<int>(c.joints.size());
+        u = std::clamp(u, 0.0f, static_cast<float>(n - 1));
+        const int i = std::min(static_cast<int>(u), n - 2);
+        const float t = u - static_cast<float>(i);
+        const SkinJoint& a = c.joints[static_cast<std::size_t>(i)];
+        const SkinJoint& b = c.joints[static_cast<std::size_t>(i + 1)];
+        Along out;
+        out.at = lerp(a.at, b.at, t);
+        out.w = engine::lerp(a.w, b.w, t), out.h = engine::lerp(a.h, b.h, t);
+        out.axis = length(b.at - a.at) > 1e-5f ? normalize(b.at - a.at) : sk_.forward;
+        out.up = normalize(cross(kRight, out.axis));
+        out.bone = c.bones[static_cast<std::size_t>(std::min(i, static_cast<int>(c.bones.size()) - 1))];
+        return out;
+    }
+    // Where the torso ends and the neck begins, along chain 0.
+    float torsoEnd() const {
+        return std::max(0.5f, std::min(sk_.napeAt - 0.35f, static_cast<float>(out_.shape.neckFrom) + 0.45f));
+    }
 
     // --- appending ---
     void add(int bone, const MeshData& m, const Mat4& transform = {}, std::uint8_t flags = 0) {
         out_.mesh.append(m, transform, bone, flags);
     }
-    void ellipsoid(int bone, Vec3 c, Vec3 r, const Surface& s, std::uint8_t flags = 0) {
-        MeshData m;
-        const int seg = segmentsFor(std::max({r.x, r.y, r.z}));
-        m.addEllipsoid(c, r, s, seg, std::max(6, seg * 2 / 3));
-        add(bone, m, {}, flags);
-    }
-    // An ellipsoid in a frame (radii along the frame's axes).
-    void ellipsoid(int bone, const Mat4& frame, Vec3 r, const Surface& s, std::uint8_t flags = 0) {
+    void ellipsoid(int bone, const Mat4& at, Vec3 r, const Surface& s, std::uint8_t flags = 0) {
         MeshData m;
         const int seg = segmentsFor(std::max({r.x, r.y, r.z}));
         m.addEllipsoid({}, r, s, seg, std::max(6, seg * 2 / 3));
-        add(bone, m, frame, flags);
+        add(bone, m, at, flags);
+    }
+    void ball(int bone, Vec3 c, Vec3 r, const Surface& s, std::uint8_t flags = 0) {
+        ellipsoid(bone, engine::translation(c), r, s, flags);
+    }
+    // An ellipsoid in the head's frame.
+    void headBall(Vec3 c, Vec3 r, const Surface& s, std::uint8_t flags = 0) {
+        ellipsoid(sk_.head, frame(c, kRight, sk_.up, sk_.forward * -1.0f), r, s, flags);
     }
     // A capsule-like ellipsoid from a to b.
     void limb(int bone, Vec3 a, Vec3 b, float radius, const Surface& s, std::uint8_t flags = 0) {
         const Vec3 d = b - a;
         const float len = engine::length(d);
-        if (len < 1e-4f) return ellipsoid(bone, a, {radius, radius, radius}, s, flags);
+        if (len < 1e-4f) return ball(bone, a, {radius, radius, radius}, s, flags);
         ellipsoid(bone, orient((a + b) * 0.5f, d), {radius, len * 0.5f + radius * 0.6f, radius}, s, flags);
     }
     // A tapered cone from `base` along `dir`, flattened across `facing` by `flatten`.
@@ -298,640 +327,858 @@ private:
         m.addLathe(profile, s, std::max(8, segmentsFor(r0) - 2));
         add(bone, m, orient(base, dir, facing) * engine::scaling({1.0f, 1.0f, flatten}), flags);
     }
-    // Builds the right side (+x) with `build`, then mirrors what it added onto the left,
-    // moving vertices bound to boneR to boneL.
-    template <typename Fn>
-    void bothSides(int boneR, int boneL, Fn build) {
-        const std::size_t first = out_.mesh.vertices.size();
-        const std::size_t firstIndex = out_.mesh.indices.size();
-        build();
+    // Mirrors everything added since `firstVertex` / `firstIndex` onto the other side, each
+    // bone to its twin.
+    struct Mark {
+        std::size_t vertex, index;
+    };
+    Mark mark() const { return {out_.mesh.vertices.size(), out_.mesh.indices.size()}; }
+    void mirrorFrom(Mark from) {
         const std::size_t last = out_.mesh.vertices.size(), lastIndex = out_.mesh.indices.size();
-        const auto offset = static_cast<std::uint32_t>(last - first);
-        for (std::size_t i = first; i < last; ++i) {
+        const auto offset = static_cast<std::uint32_t>(last - from.vertex);
+        const auto twin = [&](std::uint8_t b) {
+            return b < mirror_.size() ? static_cast<std::uint8_t>(mirror_[b]) : b;
+        };
+        for (std::size_t i = from.vertex; i < last; ++i) {
             engine::SkinnedVertex v = out_.mesh.vertices[i];
             v.position.x = -v.position.x;
             v.normal.x = -v.normal.x;
-            if (boneR >= 0 && v.bone == static_cast<std::uint8_t>(boneR)) v.bone = static_cast<std::uint8_t>(boneL);
-            if (boneR >= 0 && v.bone2 == static_cast<std::uint8_t>(boneR)) v.bone2 = static_cast<std::uint8_t>(boneL);
+            v.bone = twin(v.bone), v.bone2 = twin(v.bone2);
             out_.mesh.vertices.push_back(v);
         }
-        for (std::size_t i = firstIndex; i + 2 < lastIndex; i += 3) {  // a mirror flips the winding back
+        for (std::size_t i = from.index; i + 2 < lastIndex; i += 3) {  // a mirror flips the winding back
             out_.mesh.indices.push_back(out_.mesh.indices[i] + offset);
             out_.mesh.indices.push_back(out_.mesh.indices[i + 2] + offset);
             out_.mesh.indices.push_back(out_.mesh.indices[i + 1] + offset);
         }
     }
-    int bone(const char* name, int parent, Vec3 modelPivot) {
-        const Vec3 parentPivot = parent >= 0 ? out_.rig.restPivot(parent) : Vec3{};
-        return out_.rig.addBone(name, parent, modelPivot - parentPivot);
-    }
 
-    // --- faces ---
-    // Big round eyes with a glint, and blushing cheeks, on a head of radius r around `c`:
-    // `yaw` from straight ahead, `pitch` up. Built on the right and mirrored.
-    void face(int bone, Vec3 c, Vec3 radii, float yaw, float pitch, float size, bool blush) {
-        const float r = std::min({radii.x, radii.y, radii.z});
-        bothSides(-1, -1, [&] {
-            const Vec3 dir{std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
-            const Vec3 at = c + dir * radii * 0.96f;
-            const Mat4 f = facingFrame(at, dir);
-            const Dye eyes = def_.paint(CreaturePart::Eyes, look_);
-            ellipsoid(bone, f, Vec3{0.15f, 0.2f, 0.07f} * r * size, paint(eyes), kDetail);
-            ellipsoid(bone, f * engine::translation(Vec3{-0.04f, 0.075f, 0.05f} * r * size),
-                      Vec3{0.055f, 0.06f, 0.04f} * r * size, flat(Pal::Cream), kDetail);
-            if (blush) {
-                const float by = yaw + 0.22f, bp = pitch - 0.3f;
-                const Vec3 bd{std::sin(by) * std::cos(bp), std::sin(bp), -std::cos(by) * std::cos(bp)};
-                ellipsoid(bone, facingFrame(c + bd * radii * 0.97f, bd), Vec3{0.12f, 0.065f, 0.04f} * r * size,
-                          flat(Pal::Pink), kDetail);
-            }
-        });
-    }
-    bool blushes() const { return !(def_.temper == Temper::Aggressive && def_.plan == BodyPlan::Quadruped); }
-
-    // --- quadrupeds ---
-    void quadruped() {
-        CreatureBones& b = out_.shape.bones;
-        const Layout& l = l_;
-        const float hr = l.headR;
-        b.root = bone("root", -1, l.bodyC);
-        b.body = bone("body", b.root, l.bodyC);
-        b.neck = bone("neck", b.body, l.neckBase);
-        b.head = bone("head", b.neck, l.neckTop);
-        const CreatureFeature* ears = has(CreatureFeatureKind::Ears);
-        if (ears) {
-            const Vec3 pivot = earPivot(static_cast<CreatureEars>(ears->shape));
-            b.earL = bone("ear_l", b.head, {-pivot.x, pivot.y, pivot.z});
-            b.earR = bone("ear_r", b.head, pivot);
-        }
-        b.legFL = bone("leg_fl", b.root, l.legPivot[0]);
-        b.legFR = bone("leg_fr", b.root, l.legPivot[1]);
-        b.legBL = bone("leg_bl", b.root, l.legPivot[2]);
-        b.legBR = bone("leg_br", b.root, l.legPivot[3]);
-        const CreatureFeature* tail = has(CreatureFeatureKind::Tail);
-        if (tail) {
-            b.tail1 = bone("tail_1", b.body, l.tailPivot);
-            const auto shape = static_cast<CreatureTail>(tail->shape);
-            if (shape == CreatureTail::Bushy || shape == CreatureTail::Thin) {
-                b.tail2 = bone("tail_2", b.tail1, l.tailPivot + tailDir(shape) * tailLength(*tail) * 0.55f);
+    // A mark painted on the skin: an oval of half extents a (across) and b (up, turned by
+    // `turn`) around a point of the skin, every vertex laid on the skin and following the
+    // bones the skin follows there. `dome` raises its middle (eyes).
+    void decal(Vec3 at, float a, float b, Pal c, float turn = 0.0f, float lift = 0.002f, float dome = 0.0f, bool shaded = false) {
+        const Vec3 n = skin_.normal(at);
+        Vec3 ref{0.0f, 1.0f, 0.0f};
+        if (std::fabs(dot(ref, n)) > 0.9f) ref = {0.0f, 0.0f, -1.0f};
+        const Vec3 x0 = normalize(cross(ref, n)), y0 = cross(n, x0);
+        const Vec3 x = x0 * std::cos(turn) + y0 * std::sin(turn), y = y0 * std::cos(turn) - x0 * std::sin(turn);
+        // Finer than the skin under it, so it can't sink into it between its own vertices.
+        const int kRings = std::clamp(static_cast<int>(std::ceil(std::max(a, b) / (0.7f * skin_.cell()))), 2, 5);
+        const int kSegments = kRings > 2 ? 16 : 12;
+        const auto first = static_cast<std::uint32_t>(out_.mesh.vertices.size());
+        const engine::Rgba8 rgb = engine::toRgba8(color(c));
+        const auto push = [&](Vec3 on, float rise) {
+            const engine::SkinWeights w = skin_.weights(on);
+            engine::SkinnedVertex v;
+            const Vec3 here = shaded ? skin_.normal(on) : n;
+            v.position = on + here * rise;
+            v.normal = here;
+            v.uv = {0.0f, 0.0f};
+            v.layer = -1.0f;
+            v.color = {rgb.r, rgb.g, rgb.b, 255};
+            v.bone = static_cast<std::uint8_t>(std::max(w.bone, 0));
+            v.bone2 = w.bone2 < 0 ? v.bone : static_cast<std::uint8_t>(w.bone2);
+            v.weight = w.bone2 < 0 ? 0 : static_cast<std::uint8_t>(std::lround(engine::clamp(w.weight, 0.0f, 1.0f) * 255.0f));
+            v.flags = kDetail;
+            out_.mesh.vertices.push_back(v);
+        };
+        push(at, lift + dome);
+        for (int r = 1; r <= kRings; ++r) {
+            const float rr = static_cast<float>(r) / static_cast<float>(kRings);
+            for (int s = 0; s < kSegments; ++s) {
+                const float phi = engine::kTwoPi * static_cast<float>(s) / static_cast<float>(kSegments);
+                push(skin_.project(at + x * (a * rr * std::cos(phi)) + y * (b * rr * std::sin(phi))), lift + dome * (1.0f - rr * rr));
             }
         }
-
-        // Body, with wool or a belly patch.
-        const CreatureFeature* wool = has(CreatureFeatureKind::Wool);
-        const Surface bodyPaint = wool ? featurePaint(*wool, CreaturePart::Wool) : part(CreaturePart::Body);
-        ellipsoid(b.body, engine::translation(l.bodyC) * l.tiltM, l.bodyR, bodyPaint);
-        if (wool) woolPuffs(*wool);
-        if (!wool && !(def_.paint(CreaturePart::Belly, look_) == def_.paint(CreaturePart::Body, look_))) {
-            ellipsoid(b.body, engine::translation(l.toBody(Vec3{0.0f, -0.22f, -0.42f} * l.bodyR)) * l.tiltM,
-                      l.bodyR * Vec3{0.74f, 0.74f, 0.62f}, part(CreaturePart::Belly), kDetail);
-        }
-        if (const CreatureFeature* spots = has(CreatureFeatureKind::Spots)) bodySpots(*spots);
-
-        // Neck and mane.
-        const float neckLength = engine::length(l.neckTop - l.neckBase);
-        if (neckLength > 0.03f) {
-            limb(b.neck, l.neckBase - l.neckDir * (0.25f * l.neckR), l.neckTop, l.neckR,
-                 wool ? bodyPaint : part(CreaturePart::Body));
-        }
-        if (const CreatureFeature* mane = has(CreatureFeatureKind::Mane)) {
-            const float m = mane->size;
-            ellipsoid(b.body, l.neckBase + l.neckDir * (0.15f * neckLength) + Vec3{0.0f, -0.05f, 0.02f} * l.s,
-                      Vec3{l.bodyR.x * 0.98f, l.bodyR.y * 0.72f, l.bodyR.y * 0.6f} * m,
-                      featurePaint(*mane, CreaturePart::Mane));
-        }
-
-        // Head, snout and face.
-        ellipsoid(b.head, l.headC, Vec3{hr, hr * 0.95f, hr * 1.02f}, part(CreaturePart::Head));
-        if (wool) {
-            const Surface w = featurePaint(*wool, CreaturePart::Wool);
-            ellipsoid(b.head, l.headC + Vec3{0.0f, 0.72f, 0.12f} * hr, Vec3{0.42f, 0.3f, 0.4f} * hr, w);
-            ellipsoid(b.head, l.headC + Vec3{0.28f, 0.6f, 0.2f} * hr, Vec3{0.3f, 0.26f, 0.3f} * hr, w);
-            ellipsoid(b.head, l.headC + Vec3{-0.28f, 0.6f, 0.2f} * hr, Vec3{0.3f, 0.26f, 0.3f} * hr, w);
-        }
-        const CreatureFeature* nose = has(CreatureFeatureKind::Nose);
-        const CreatureNose noseShape = nose ? static_cast<CreatureNose>(nose->shape) : CreatureNose::Button;
-        if (def_.body.snout > 0.05f) {
-            ellipsoid(b.head, l.snoutC, l.snoutR, part(CreaturePart::Snout));
-            const Vec3 tip = l.snoutC + Vec3{0.0f, 0.15f * l.snoutR.y, -0.9f * l.snoutR.z};
-            if (noseShape == CreatureNose::Pig) {
-                const Vec3 disc = l.snoutC + Vec3{0.0f, 0.0f, -0.92f * l.snoutR.z};
-                ellipsoid(b.head, disc, Vec3{0.78f * l.snoutR.x, 0.72f * l.snoutR.y, 0.14f * hr}, part(CreaturePart::Snout));
-                bothSides(-1, -1, [&] {
-                    ellipsoid(b.head, disc + Vec3{0.3f * l.snoutR.x, 0.0f, -0.12f * hr}, Vec3{0.07f, 0.1f, 0.04f} * hr,
-                              flat(Pal::Black), kDetail);
-                });
-            } else {
-                ellipsoid(b.head, tip, Vec3{0.2f, 0.14f, 0.12f} * hr, flat(Pal::Black), kDetail);
+        const auto ring = [&](int r, int s) { return first + 1 + static_cast<std::uint32_t>((r - 1) * kSegments + s % kSegments); };
+        // Where the skin under it folds away (the edge of an ear, a crease) the mark stops:
+        // a face turned over there would show its dark back.
+        const auto face = [&](std::uint32_t i, std::uint32_t j, std::uint32_t k) {
+            const engine::SkinnedVertex& p = out_.mesh.vertices[i];
+            const engine::SkinnedVertex& q = out_.mesh.vertices[j];
+            const engine::SkinnedVertex& w = out_.mesh.vertices[k];
+            if (dot(cross(q.position - p.position, w.position - p.position), p.normal + q.normal + w.normal) < 0.0f) return;
+            out_.mesh.indices.insert(out_.mesh.indices.end(), {i, j, k});
+        };
+        for (int s = 0; s < kSegments; ++s) {
+            face(first, ring(1, s), ring(1, s + 1));
+            for (int r = 1; r < kRings; ++r) {
+                face(ring(r, s), ring(r + 1, s), ring(r + 1, s + 1));
+                face(ring(r, s), ring(r + 1, s + 1), ring(r, s + 1));
             }
         }
-        face(b.head, l.headC, Vec3{hr, hr * 0.95f, hr * 1.02f}, 0.6f, 0.12f, 1.0f, blushes());
-        if (ears) quadrupedEars(*ears);
-        if (const CreatureFeature* horns = has(CreatureFeatureKind::Horns)) quadrupedHorns(*horns);
-        if (const CreatureFeature* beard = has(CreatureFeatureKind::Beard)) {
-            ellipsoid(b.head, l.snoutC + Vec3{0.0f, -0.55f * l.snoutR.y - 0.1f * hr, 0.25f * l.snoutR.z},
-                      Vec3{0.14f, 0.26f, 0.12f} * hr * beard->size, featurePaint(*beard, CreaturePart::Wool));
+    }
+
+    // --- the skin's paint ---
+    void paintBody() {
+        const int body = coatPaint(CreatureColor::Body);
+        SkinChain& spine = chains_[0];
+        spine.belly = 2.1f;
+        // A coat of fire glows toward the belly, one of water is countershaded: a light underside.
+        const ElementDef& coat = slotElement(ElementSlot::Coat);
+        const bool lit = elementOf(ElementSlot::Coat) > 0 && (coat.shape == ElementShape::Flames || coat.shape == ElementShape::Fins);
+        zone(spine, 0.0f, body, lit ? markPaint(coat.colors[1]) : coatPaint(CreatureColor::Belly));
+        zone(spine, sk_.napeAt - 0.2f, coatPaint(CreatureColor::Head));
+        if (muzzle_) zone(spine, sk_.skullAt + 0.75f, coatPaint(CreatureColor::Snout));
+        if (sk_.tailChain >= 0) {
+            SkinChain& tail = chains_[static_cast<std::size_t>(sk_.tailChain)];
+            zone(tail, 0.0f, coatPaint(CreatureColor::Tail));
+            zone(tail, 0.66f * static_cast<float>(sk_.tailBones), coatPaint(CreatureColor::Tip));
         }
-
-        // Legs, hooves or paws.
-        const Surface legs = part(CreaturePart::Legs), feet = part(CreaturePart::Feet);
-        const float th = l.legRadius;
-        for (int i = 0; i < 2; ++i) {  // front, back
-            const int boneR = i == 0 ? b.legFR : b.legBR;
-            const int boneL = i == 0 ? b.legFL : b.legBL;
-            const Vec3 pivot = l.legPivot[i == 0 ? 1 : 3];
-            const float feetLength = i == 0 ? 1.0f : def_.body.feet;
-            bothSides(boneR, boneL, [&] {
-                const Vec3 foot{pivot.x, th * 0.9f, pivot.z};
-                limb(boneR, pivot, foot, th, legs);
-                ellipsoid(boneR, Vec3{pivot.x, th * 0.62f, pivot.z - th * 0.2f * feetLength},
-                          Vec3{th * 1.15f, th * 0.66f, th * 1.3f * feetLength}, feet);
-            });
-        }
-
-        if (tail) quadrupedTail(*tail);
-    }
-
-    Vec3 earPivot(CreatureEars shape) const {
-        const float hr = l_.headR;
-        switch (shape) {
-            case CreatureEars::Round: return l_.headC + Vec3{0.6f, 0.62f, 0.08f} * hr;
-            case CreatureEars::Pointed: return l_.headC + Vec3{0.5f, 0.7f, 0.1f} * hr;
-            case CreatureEars::Long: return l_.headC + Vec3{0.32f, 0.82f, 0.12f} * hr;
-            case CreatureEars::Floppy: return l_.headC + Vec3{0.78f, 0.35f, 0.05f} * hr;
-        }
-        return l_.headC;
-    }
-
-    void quadrupedEars(const CreatureFeature& f) {
-        const CreatureBones& b = out_.shape.bones;
-        const float hr = l_.headR * f.size;
-        const auto shape = static_cast<CreatureEars>(f.shape);
-        const Vec3 pivot = earPivot(shape);
-        const Surface ear = featurePaint(f, CreaturePart::Ears), inner = part(CreaturePart::Inner);
-        bothSides(b.earR, b.earL, [&] {
-            switch (shape) {
-                case CreatureEars::Round: {
-                    const Mat4 frame = facingFrame(pivot + Vec3{0.05f, 0.1f, 0.0f} * hr, {0.25f, 0.2f, -1.0f});
-                    ellipsoid(b.earR, frame, Vec3{0.26f, 0.26f, 0.12f} * hr, ear);
-                    ellipsoid(b.earR, frame * engine::translation(Vec3{0.0f, 0.0f, 0.06f} * hr), Vec3{0.15f, 0.15f, 0.06f} * hr,
-                              inner, kDetail);
-                    break;
-                }
-                case CreatureEars::Pointed: {
-                    const Vec3 dir{0.4f, 1.0f, 0.08f};
-                    taper(b.earR, pivot - engine::normalize(dir) * 0.1f * hr, dir, 0.72f * hr, 0.26f * hr, 0.0f, ear,
-                          {0.0f, 0.0f, -1.0f}, 0.5f);
-                    taper(b.earR, pivot + Vec3{0.0f, 0.02f, -0.07f} * hr, dir, 0.5f * hr, 0.15f * hr, 0.0f, inner,
-                          {0.0f, 0.0f, -1.0f}, 0.4f, kDetail);
-                    break;
-                }
-                case CreatureEars::Long: {
-                    const Vec3 dir = engine::normalize(Vec3{0.18f, 1.0f, 0.14f});
-                    const float len = 1.35f * hr;
-                    ellipsoid(b.earR, orient(pivot + dir * (0.45f * len), dir), {0.21f * hr, 0.55f * len, 0.11f * hr}, ear);
-                    ellipsoid(b.earR, orient(pivot + dir * (0.48f * len) + Vec3{0.0f, 0.0f, -0.06f} * hr, dir),
-                              {0.12f * hr, 0.42f * len, 0.06f * hr}, inner, kDetail);
-                    break;
-                }
-                case CreatureEars::Floppy: {
-                    const Vec3 dir = engine::normalize(Vec3{1.0f, -0.45f, 0.12f});
-                    const float len = 0.8f * hr;
-                    const Mat4 frame = orient(pivot + dir * (0.42f * len), dir, {0.0f, 0.15f, -1.0f});
-                    ellipsoid(b.earR, frame, {0.22f * hr, 0.55f * len, 0.1f * hr}, ear);
-                    ellipsoid(b.earR, frame * engine::translation(Vec3{0.0f, 0.02f, -0.06f} * hr),
-                              {0.12f * hr, 0.38f * len, 0.05f * hr}, inner, kDetail);
-                    break;
-                }
-            }
-        });
-    }
-
-    void quadrupedHorns(const CreatureFeature& f) {
-        const CreatureBones& b = out_.shape.bones;
-        const Layout& l = l_;
-        const float hr = l.headR * f.size;
-        const Vec3 h = l.headC;
-        const Surface horn = featurePaint(f, CreaturePart::Horns);
-        bothSides(-1, -1, [&] {
-            switch (static_cast<CreatureHorns>(f.shape)) {
-                case CreatureHorns::Nubs:
-                    taper(b.head, h + Vec3{0.38f, 0.72f, 0.05f} * l.headR, {0.35f, 1.0f, 0.15f}, 0.32f * hr, 0.11f * hr,
-                          0.0f, horn);
-                    break;
-                case CreatureHorns::Curled: {
-                    // A spiral of overlapping balls around the ear: up, back, down and forward.
-                    const int n = 14;
-                    const float r0 = 0.42f * hr;
-                    const Vec3 center = h + Vec3{0.0f, 0.26f * l.headR, 0.08f * l.headR};
-                    for (int i = 0; i < n; ++i) {
-                        const float t = static_cast<float>(i) / static_cast<float>(n - 1);
-                        const float a = t * 1.7f * engine::kPi;
-                        const float r = r0 * (1.0f - 0.42f * t);
-                        const Vec3 p = center + Vec3{(0.62f + 0.22f * t) * l.headR, r * std::cos(a), r * std::sin(a)};
-                        const float br = (0.19f - 0.09f * t) * hr;
-                        ellipsoid(b.head, p, {br, br, br}, horn);
-                    }
-                    break;
-                }
-                case CreatureHorns::Antlers: {
-                    const Vec3 base = h + Vec3{0.3f, 0.78f, 0.08f} * l.headR;
-                    const Vec3 beam = engine::normalize(Vec3{0.85f, 1.0f, 0.3f});
-                    const float len = 1.6f * hr;
-                    taper(b.head, base, beam, len, 0.13f * hr, 0.08f * hr, horn);
-                    const Vec3 tines[] = {{0.1f, 0.7f, -0.7f}, {0.2f, 0.9f, -0.4f}, {0.6f, 0.8f, 0.2f}};
-                    const float at[] = {0.3f, 0.65f, 0.97f};
-                    for (int i = 0; i < 3; ++i) {
-                        taper(b.head, base + beam * (len * at[i]), tines[i], (i == 2 ? 0.5f : 0.58f) * hr, 0.09f * hr,
-                              0.0f, horn);
-                    }
-                    break;
-                }
-                case CreatureHorns::Swept: {
-                    const Vec3 base = h + Vec3{0.3f, 0.72f, 0.0f} * l.headR;
-                    const Vec3 d1 = engine::normalize(Vec3{0.2f, 1.0f, 0.5f});
-                    const float l1 = 0.45f * hr;
-                    taper(b.head, base, d1, l1, 0.11f * hr, 0.075f * hr, horn);
-                    taper(b.head, base + d1 * (l1 * 0.92f), {0.25f, 0.35f, 1.0f}, 0.42f * hr, 0.08f * hr, 0.0f, horn);
-                    break;
-                }
-                case CreatureHorns::Tusks: {
-                    const Vec3 base = l.snoutC + Vec3{0.62f * l.snoutR.x, -0.25f * l.snoutR.y, -0.2f * l.snoutR.z};
-                    taper(b.head, base, {0.4f, 1.0f, -0.35f}, 0.32f * hr, 0.07f * hr, 0.0f, horn, {0.0f, 0.0f, -1.0f}, 1.0f,
-                          kDetail);
-                    break;
-                }
-            }
-        });
-    }
-
-    Vec3 tailDir(CreatureTail shape) const {
-        switch (shape) {
-            case CreatureTail::Bushy: return engine::normalize(Vec3{0.0f, -0.45f, 1.0f});
-            case CreatureTail::Thin: return engine::normalize(Vec3{0.0f, -1.0f, 0.3f});
-            default: return engine::normalize(Vec3{0.0f, 0.6f, 1.0f});
-        }
-    }
-    float tailLength(const CreatureFeature& f) const {
-        const auto shape = static_cast<CreatureTail>(f.shape);
-        const float body = 2.0f * l_.bodyR.z;
-        switch (shape) {
-            case CreatureTail::Bushy: return 0.62f * body * f.size;
-            case CreatureTail::Thin: return 1.1f * l_.bodyR.y * f.size;
-            default: return 0.2f * body * f.size;
+        for (const SkeletonLimb& l : sk_.limbs) {
+            if (l.chain < 0) continue;
+            SkinChain& c = chains_[static_cast<std::size_t>(l.chain)];
+            const float n = static_cast<float>(l.segments);
+            zone(c, 0.0f, body);
+            zone(c, l.segments >= 2 ? 0.92f : 0.3f, coatPaint(CreatureColor::Legs));
+            zone(c, n - (l.segments >= 2 ? 0.3f : 0.22f), flatPaint(CreatureColor::Feet));
         }
     }
 
-    void quadrupedTail(const CreatureFeature& f) {
-        const CreatureBones& b = out_.shape.bones;
-        const Layout& l = l_;
-        const auto shape = static_cast<CreatureTail>(f.shape);
-        const Surface tail = featurePaint(f, CreaturePart::Tail);
-        const Vec3 p = l.tailPivot;
-        const Vec3 d = tailDir(shape);
-        const float len = tailLength(f);
-        const float base = std::min(l.bodyR.x, l.bodyR.y);
-        switch (shape) {
-            case CreatureTail::Puff: {
-                const float r = 0.32f * base * f.size;
-                const CreatureFeature* wool = has(CreatureFeatureKind::Wool);
-                ellipsoid(b.tail1, p + Vec3{0.0f, 0.2f * r, 0.45f * r}, {r, r, r},
-                          f.paint ? tail : (wool ? featurePaint(*wool, CreaturePart::Wool) : tail));
+    // --- soft parts: more chains in the one skin ---
+    void ears() {
+        const PartForm& e = part(CreaturePartKind::Ears);
+        if (!e) return;
+        const float u = r_ * e.size;
+        SkinChain c;
+        c.paired = true;
+        Vec3 pivot;
+        const auto joint = [&](Vec3 at, float w, float h) { c.joints.push_back({at, w * u, h * u}); };
+        // An ear is a broad flat leaf, its cupped face (the inner paint) turned forward and a
+        // little out, so it has area from the front and from the side alike.
+        const auto turned = [&](float angle) { return normalize(kRight * std::cos(angle) - sk_.forward * std::sin(angle)); };
+        switch (static_cast<EarStyle>(e.style)) {
+            case EarStyle::Round: {
+                const Vec3 dir{0.66f, 0.72f, 0.1f}, d = normalize(headDir({0.55f, 0.84f, 0.05f}));
+                const Vec3 root = skullPoint(dir, 0.8f);
+                pivot = skullPoint(dir, 1.0f);
+                c.side = turned(0.5f);
+                joint(root, 0.3f, 0.17f), joint(root + d * (0.34f * u), 0.44f, 0.16f), joint(root + d * (0.62f * u), 0.3f, 0.13f);
                 break;
             }
-            case CreatureTail::Short: {
-                const Mat4 frame = orient(p + d * (0.35f * len), d, {0.0f, -1.0f, 0.0f});
-                ellipsoid(b.tail1, frame, {0.26f * base * f.size, 0.6f * len, 0.16f * base * f.size}, tail);
-                ellipsoid(b.tail1, frame * engine::translation(Vec3{0.0f, 0.05f * len, 0.06f * base}),
-                          {0.18f * base * f.size, 0.45f * len, 0.1f * base * f.size}, part(CreaturePart::Belly), kDetail);
+            case EarStyle::Long: {
+                // A rabbit's paddles: narrow at the root, broad for most of their length.
+                const Vec3 dir{0.34f, 0.9f, 0.22f}, d = normalize(headDir({0.2f, 1.0f, 0.24f}));
+                const Vec3 root = skullPoint(dir, 0.78f);
+                pivot = skullPoint(dir, 1.0f);
+                c.side = turned(0.95f);
+                joint(root, 0.2f, 0.15f), joint(root + d * (0.55f * u), 0.31f, 0.15f), joint(root + d * (1.25f * u), 0.36f, 0.14f);
+                joint(root + d * (1.85f * u), 0.26f, 0.12f), joint(root + d * (2.15f * u), 0.09f, 0.07f);
                 break;
             }
-            case CreatureTail::Bushy: {
-                const float r = 0.36f * base * f.size;
-                const Vec3 mid = p + d * (0.55f * len);
-                ellipsoid(b.tail1, orient(p + d * (0.3f * len), d), {r * 0.85f, 0.38f * len, r * 0.85f}, tail);
-                ellipsoid(b.tail2, orient(mid + d * (0.18f * len), d), {r, 0.3f * len, r}, tail);
-                ellipsoid(b.tail2, orient(mid + d * (0.42f * len), d), {r * 0.72f, 0.16f * len, r * 0.72f},
-                          part(CreaturePart::Belly));
+            case EarStyle::Floppy: {
+                // Out from the side of the head and drooping toward its tip: a flap as broad
+                // as it is long. (It stands clear of the cheek: lying against it, the two
+                // would run together in patches, and its ink would come and go.)
+                const Vec3 dir{0.92f, 0.42f, 0.1f};
+                const Vec3 out = normalize(headDir({1.0f, 0.1f, 0.12f})), down = normalize(headDir({0.5f, -1.0f, 0.15f}));
+                const Vec3 root = skullPoint(dir, 0.8f);
+                pivot = skullPoint(dir, 1.0f);
+                c.side = sk_.forward * -1.0f;
+                joint(root, 0.22f, 0.12f), joint(root + out * (0.6f * u), 0.33f, 0.11f);
+                joint(root + out * (1.1f * u) + down * (0.2f * u), 0.34f, 0.1f);
+                joint(root + out * (1.45f * u) + down * (0.5f * u), 0.14f, 0.07f);
                 break;
             }
-            case CreatureTail::Thin: {
-                const Vec3 mid = p + d * (0.55f * len);
-                limb(b.tail1, p, mid, 0.05f * base * f.size + 0.008f, tail);
-                limb(b.tail2, mid, p + d * len, 0.045f * base * f.size + 0.008f, tail);
-                const float r = 0.13f * base * f.size + 0.02f;
-                ellipsoid(b.tail2, p + d * (len + 0.4f * r), {r, r * 1.4f, r}, part(CreaturePart::Spots));
-                break;
-            }
-            case CreatureTail::Curly: {
-                const float r = 0.09f * base * f.size + 0.01f;
-                for (int i = 0; i < 6; ++i) {
-                    const float a = static_cast<float>(i) * 0.95f;
-                    const float rad = 0.6f * len * (1.0f - 0.08f * static_cast<float>(i));
-                    const Vec3 q = p + Vec3{0.25f * rad * std::sin(a), rad * (0.3f + 0.5f * std::sin(a)), rad * (0.5f + 0.5f * std::cos(a))};
-                    ellipsoid(b.tail1, q, {r, r, r}, tail);
-                }
-                break;
-            }
-            case CreatureTail::Fan: {
-                for (int i = -1; i <= 1; ++i) {
-                    const Vec3 dir = engine::normalize(Vec3{0.4f * static_cast<float>(i), 1.0f, 0.7f});
-                    ellipsoid(b.tail1, orient(p + dir * (0.4f * len), dir, {0.0f, 0.0f, 1.0f}),
-                              {0.22f * base, 0.55f * len, 0.07f * base}, tail);
-                }
+            default: {  // pointed: a wide triangle
+                const Vec3 dir{0.52f, 0.8f, 0.14f}, d = normalize(headDir({0.36f, 1.0f, 0.06f}));
+                const Vec3 root = skullPoint(dir, 0.76f);
+                pivot = skullPoint(dir, 1.0f);
+                c.side = turned(0.8f);
+                joint(root, 0.58f, 0.22f), joint(root + d * (0.5f * u), 0.5f, 0.17f), joint(root + d * (0.95f * u), 0.23f, 0.11f);
+                joint(root + d * (1.25f * u), 0.04f, 0.04f);
                 break;
             }
         }
+        const int earR = out_.rig.addBone("ear_r", sk_.head, pivot - out_.rig.restPivot(sk_.head));
+        const int earL = out_.rig.addBone("ear_l", sk_.head, Vec3{-pivot.x, pivot.y, pivot.z} - out_.rig.restPivot(sk_.head));
+        mirror_.resize(out_.rig.size());
+        mirror_[static_cast<std::size_t>(earR)] = earL, mirror_[static_cast<std::size_t>(earL)] = earR;
+        c.bones.assign(c.joints.size() - 1, earR);
+        c.blend = 0.5f * c.joints[0].h;
+        c.belly = 1.85f;
+        const int outer = coatPaint(CreatureColor::Ears);
+        zone(c, 0.0f, outer);
+        zone(c, 0.3f, outer, flatPaint(CreatureColor::Inner));
+        chains_.push_back(std::move(c));
     }
 
-    // Puffy wool: balls spread over the body (a golden spiral, upper part).
-    void woolPuffs(const CreatureFeature& f) {
-        const Layout& l = l_;
-        const Surface wool = featurePaint(f, CreaturePart::Wool);
-        const int count = 16;
-        const float golden = engine::kPi * (3.0f - std::sqrt(5.0f));
-        const float base = std::min(l.bodyR.x, l.bodyR.y);
-        for (int i = 0; i < count; ++i) {
-            const float y = 0.95f - 1.25f * (static_cast<float>(i) + 0.5f) / static_cast<float>(count);  // 0.95 .. -0.3
-            const float ring = std::sqrt(std::max(0.0f, 1.0f - y * y));
-            const float a = golden * static_cast<float>(i);
-            const Vec3 unit{ring * std::cos(a), y, ring * std::sin(a)};
-            const Vec3 at = l.toBody(unit * l.bodyR * 0.82f);
-            const float r = base * (0.36f + 0.1f * dice(100u + static_cast<std::uint32_t>(i))) * f.size;
-            ellipsoid(out_.shape.bones.body, at, {r, r * 0.92f, r}, wool);
+    // A fleece: a coat of wool over the torso (the legs, the neck and the tail left out) with
+    // rows of puffs on it, each a ball melted into the coat only a little, so the outline is
+    // scalloped like a cloud's.
+    void wool() {
+        const PartForm& f = part(CreaturePartKind::Wool);
+        if (!f) return;
+        const Pal c = pal(CreatureColor::Wool);
+        const int wool = paint(c, layer(coatMaterial("wool", c)));
+        const float end = torsoEnd();
+        // The coat itself: the torso a little thicker.
+        {
+            SkinChain coat;
+            const int count = std::clamp(static_cast<int>(end / 0.4f) + 2, 3, 7);
+            for (int i = 0; i < count; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(count - 1);
+                const Along a = along(t * end);
+                Vec3 at = a.at;
+                if (i == 0) at = at - a.axis * (0.3f * std::min(a.w, a.h));
+                coat.joints.push_back({at, 1.07f * a.w + 0.006f, 1.07f * a.h + 0.006f});
+                if (i > 0) coat.bones.push_back(along((t - 0.5f / static_cast<float>(count - 1)) * end).bone);
+            }
+            coat.blend = 0.02f;
+            zone(coat, 0.0f, wool);
+            chains_.push_back(std::move(coat));
+        }
+        const int coatChain = static_cast<int>(chains_.size()) - 1;
+        // The puffs: rings round the torso, every other ring turned half a step.
+        float girth = 0.0f, reach = 0.0f;
+        for (int i = 0; i <= 8; ++i) {
+            const Along a = along(end * static_cast<float>(i) / 8.0f), b = along(end * static_cast<float>(std::min(i + 1, 8)) / 8.0f);
+            girth = std::max(girth, std::max(a.w, a.h));
+            reach += length(b.at - a.at);
+        }
+        const float puff = 0.44f * girth * (0.75f + 0.25f * f.size);
+        const int rings = std::clamp(static_cast<int>(std::lround(reach / (1.15f * puff))) + 1, 3, 6);
+        const auto ball = [&](Vec3 at, float r, int bone, bool paired) {
+            SkinChain p;
+            p.joints.push_back({at, r, r});
+            p.bones.push_back(bone);
+            p.paired = paired;
+            p.blend = 0.08f * r;
+            p.partOf = coatChain;
+            zone(p, 0.0f, wool);
+            chains_.push_back(std::move(p));
+        };
+        std::uint32_t salt = 0x300u;
+        for (int ring = 0; ring < rings; ++ring) {
+            const float t = (static_cast<float>(ring) + 0.25f) / (static_cast<float>(rings) - 0.5f);
+            const Along a = along(std::min(t, 1.0f) * end);
+            const bool odd = ring % 2 == 1;
+            // Angles round the section from its top: the back's puff sits in the middle on even rings.
+            for (const float angle : odd ? std::array{0.42f, 1.22f, 1.98f, -1.0f} : std::array{0.0f, 0.82f, 1.6f, 2.3f}) {
+                if (angle < -0.5f) continue;
+                const float r = puff * (0.88f + 0.24f * dice(salt++)) * (angle > 2.1f ? 0.8f : 1.0f);
+                const Vec3 out = kRight * (a.w * std::sin(angle)) + a.up * (a.h * std::cos(angle));
+                const float far = std::max(length(out), 1e-4f);
+                const Vec3 at = a.at + out * std::max(1.0f - 0.3f * r / far, 0.0f) + a.axis * ((dice(salt++) - 0.5f) * 0.3f * r);
+                ball(angle == 0.0f ? Vec3{0.0f, at.y, at.z} : at, r, a.bone, angle != 0.0f);
+            }
+        }
+        // One over the rump, so it ends round.
+        {
+            const Along a = along(0.0f);
+            const float r = puff * 1.05f;
+            ball(a.at - a.axis * (0.75f * std::min(a.w, a.h)) + a.up * (0.2f * a.h), r, a.bone, false);
         }
     }
 
-    // Patches (a cow's) or dots (a fawn's) on the body, laid on its surface.
-    void bodySpots(const CreatureFeature& f) {
-        const Layout& l = l_;
-        const Surface spot = featurePaint(f, CreaturePart::Spots);
-        const bool dots = static_cast<CreatureSpots>(f.shape) == CreatureSpots::Dots;
-        const int count = dots ? 10 : 6;
-        for (int i = 0; i < count; ++i) {
-            const auto salt = static_cast<std::uint32_t>(200 + i * 4);
-            // Upper half and sides, spread along the body.
-            const float along = dots ? (static_cast<float>(i) / static_cast<float>(count - 1)) * 1.4f - 0.7f
-                                     : (dice(salt) * 1.6f - 0.8f);
-            const float around = dots ? (i % 2 == 0 ? 0.35f : -0.35f) + (dice(salt + 1) - 0.5f) * 0.3f
-                                      : (dice(salt + 1) - 0.5f) * 2.6f;
-            const float up = dots ? 0.75f : 0.1f + 0.7f * dice(salt + 2);
-            Vec3 unit{std::sin(around) * std::sqrt(std::max(0.0f, 1.0f - up * up)), up, along};
-            unit = engine::normalize(unit);
-            const Vec3 local = unit * l.bodyR;
-            const Vec3 normal = engine::normalize(Vec3{unit.x / l.bodyR.x, unit.y / l.bodyR.y, unit.z / l.bodyR.z});
-            const Vec3 at = l.toBody(local);
-            const Vec3 n = engine::transformDir(l.tiltM, normal);
-            const float size = dots ? 0.07f * std::min(l.bodyR.x, l.bodyR.y) : (0.22f + 0.14f * dice(salt + 3)) *
-                                                                                    std::min(l.bodyR.x, l.bodyR.y);
-            ellipsoid(out_.shape.bones.body, facingFrame(at - n * (0.25f * size), n), {size * 1.3f, size, size * 0.4f},
-                      spot, kDetail);
-        }
-    }
-
-    // --- birds ---
-    void bird() {
-        CreatureBones& b = out_.shape.bones;
-        const Layout& l = l_;
-        const float hr = l.headR;
-        b.root = bone("root", -1, l.bodyC);
-        b.body = bone("body", b.root, l.bodyC);
-        b.neck = bone("neck", b.body, l.neckBase);
-        b.head = bone("head", b.neck, l.neckTop);
-        b.wingL = bone("wing_l", b.body, {-l.wingPivot.x, l.wingPivot.y, l.wingPivot.z});
-        b.wingR = bone("wing_r", b.body, l.wingPivot);
-        b.tail1 = bone("tail_1", b.body, l.tailPivot);
-        b.legFL = bone("leg_l", b.root, l.legPivot[0]);
-        b.legFR = bone("leg_r", b.root, l.legPivot[1]);
-
-        const Surface body = part(CreaturePart::Body);
-        ellipsoid(b.body, engine::translation(l.bodyC) * l.tiltM, l.bodyR, body);
-        if (!(def_.paint(CreaturePart::Belly, look_) == def_.paint(CreaturePart::Body, look_))) {
-            ellipsoid(b.body, engine::translation(l.toBody(Vec3{0.0f, -0.25f, -0.35f} * l.bodyR)) * l.tiltM,
-                      l.bodyR * Vec3{0.78f, 0.72f, 0.7f}, part(CreaturePart::Belly), kDetail);
-        }
-        const float neckLength = engine::length(l.neckTop - l.neckBase);
-        if (neckLength > 0.02f) limb(b.neck, l.neckBase, l.neckTop + l.neckDir * (0.3f * hr), l.neckR, part(CreaturePart::Head));
-        ellipsoid(b.head, l.headC, {hr, hr, hr}, part(CreaturePart::Head));
-
-        // Beak or bill.
-        const CreatureFeature* nose = has(CreatureFeatureKind::Nose);
-        const Surface beak = part(CreaturePart::Beak);
-        if (nose && static_cast<CreatureNose>(nose->shape) == CreatureNose::Bill) {
-            ellipsoid(b.head, l.snoutC, l.snoutR * Vec3{1.0f, 1.0f, nose->size}, beak);
-        } else {
-            taper(b.head, l.headC + Vec3{0.0f, -0.12f, -0.78f} * hr, {0.0f, -0.2f, -1.0f}, 0.52f * hr * def_.body.snout,
-                  0.27f * hr, 0.0f, beak, {0.0f, 1.0f, 0.0f}, 0.8f);
-        }
-        if (const CreatureFeature* comb = has(CreatureFeatureKind::Comb)) {
-            const Surface c = featurePaint(*comb, CreaturePart::Comb);
-            const float k = comb->size;
+    // A ruff round the neck, or a ridge down the back of it.
+    void mane() {
+        const PartForm& f = part(CreaturePartKind::Mane);
+        if (!f) return;
+        const int paintOf = coatPaint(CreatureColor::Mane);
+        SkinChain c;
+        if (static_cast<ManeStyle>(f.style) == ManeStyle::Ruff) {
+            // It stays behind the face: where a ruff would reach the eyes' side of the skull
+            // (a short thick neck, a body that is all head) it sits further back, and grows
+            // only as far as leaves that side free.
+            const float grow[] = {1.16f, 1.4f, 1.24f};
+            const float at[] = {-1.0f, -0.52f, -0.04f};
+            const Vec3 face = skullPoint(faceDir(0.63f, 0.15f), 1.0f);
+            const float margin = 0.4f * std::min(sk_.skullWidth, r_);
+            bool shows = false;
             for (int i = 0; i < 3; ++i) {
-                const float z = (-0.38f + 0.3f * static_cast<float>(i)) * hr;
-                const float r = (0.2f - 0.03f * static_cast<float>(i)) * hr * k;
-                ellipsoid(b.head, l.headC + Vec3{0.0f, 0.88f * hr + 0.4f * r, z}, {0.55f * r, r, r}, c);
+                const float u = std::max(sk_.napeAt + at[i], 0.05f * static_cast<float>(i));
+                const Along a = along(u);
+                const float wide = std::max(a.w, a.h);
+                float k = 1.0f + (grow[i] - 1.0f) * f.size;
+                Vec3 middle = a.at;
+                for (int tries = 0; tries < 2; ++tries) {
+                    const float over = wide * k + margin - length(face - middle);
+                    if (over > 0.0f) middle = a.at - a.axis * std::min(length(middle - a.at) + over, 0.8f * wide * k);
+                }
+                k = std::min(k, (length(face - middle) - margin) / wide);
+                if (k < 1.05f) k = 0.9f, middle = a.at;  // no room: this end of it stays under the coat
+                shows = shows || k > 1.0f;
+                c.joints.push_back({middle, a.w * k, a.h * k});
+                if (i > 0) c.bones.push_back(along(u - 0.2f).bone);
             }
-            ellipsoid(b.head, l.headC + Vec3{0.0f, -0.6f, -0.62f} * hr, Vec3{0.1f, 0.18f, 0.1f} * hr * k, c, kDetail);
+            if (!shows) return;
+            c.blend = 0.015f;
+        } else {
+            // From the shoulders up over the nape to between the ears: a thin crest of lumps.
+            const float from = std::max(torsoEnd() - 0.5f, 0.0f), to = sk_.skullAt - 0.1f;
+            const int count = std::clamp(static_cast<int>((to - from) / 0.35f) + 2, 3, 7);
+            for (int i = 0; i < count; ++i) {
+                const float u = engine::lerp(from, to, static_cast<float>(i) / static_cast<float>(count - 1));
+                const Along a = along(u);
+                const float tall = (i % 2 == 1 ? 0.5f : 0.32f) * f.size * a.h;
+                c.joints.push_back({a.at + a.up * (0.82f * a.h), 0.24f * a.w * f.size, tall});
+                if (i > 0) c.bones.push_back(along(u - 0.1f).bone);
+            }
+            c.blend = 0.02f;
         }
-        face(b.head, l.headC, {hr, hr, hr}, 0.72f, 0.12f, 0.9f, true);
+        zone(c, 0.0f, paintOf);
+        chains_.push_back(std::move(c));
+    }
 
-        // Wings, tail.
-        const Surface wing = part(CreaturePart::Tail);
-        bothSides(b.wingR, b.wingL, [&] {
-            const Vec3 c = l.wingPivot + engine::transformDir(l.tiltM, Vec3{0.06f * l.bodyR.x, -0.42f * l.bodyR.y, 0.38f * l.bodyR.z});
-            ellipsoid(b.wingR, engine::translation(c) * l.tiltM * engine::rotationZ(-0.12f),
-                      {0.24f * l.bodyR.x, 0.58f * l.bodyR.y, 0.76f * l.bodyR.z}, wing);
-        });
-        if (const CreatureFeature* tail = has(CreatureFeatureKind::Tail)) {
-            const float len = 0.9f * l.bodyR.y * tail->size;
-            const Surface t = featurePaint(*tail, CreaturePart::Tail);
-            for (int i = -1; i <= 1; ++i) {
-                const Vec3 dir = engine::normalize(Vec3{0.38f * static_cast<float>(i), 1.0f, 0.75f});
-                ellipsoid(b.tail1, orient(l.tailPivot + dir * (0.4f * len), dir, {0.0f, 0.0f, 1.0f}),
-                          {0.2f * l.bodyR.x, 0.55f * len, 0.08f * l.bodyR.x}, t);
+    void crest() {
+        const PartForm& f = part(CreaturePartKind::Crest);
+        if (!f) return;
+        const float u = r_ * f.size;
+        const int own = flatPaint(CreatureColor::Crest);
+        SkinChain c;
+        switch (static_cast<CrestStyle>(f.style)) {
+            case CrestStyle::Comb: {
+                // Three lobes in a row over the crown, back to front.
+                const float tall[] = {0.2f, 0.12f, 0.3f, 0.14f, 0.26f, 0.1f};
+                for (int i = 0; i < 6; ++i) {
+                    const float a = 0.75f - 0.36f * static_cast<float>(i);  // from behind the crown to the brow
+                    const Vec3 d{0.0f, std::cos(a), std::sin(a)};
+                    c.joints.push_back({skullPoint(d, 0.94f) + headDir(d) * (0.5f * tall[i] * u), 0.1f * u, tall[i] * u});
+                }
+                c.blend = 0.012f;
+                break;
+            }
+            case CrestStyle::Tuft: {
+                const Vec3 root = skullPoint({0.0f, 1.0f, 0.1f}, 0.8f);
+                c.joints.push_back({root, 0.24f * u, 0.22f * u});
+                c.joints.push_back({root + headDir({0.0f, 0.5f, 0.05f}) * u, 0.2f * u, 0.18f * u});
+                c.joints.push_back({root + headDir({0.0f, 0.86f, -0.3f}) * u, 0.07f * u, 0.07f * u});
+                c.blend = 0.02f;
+                break;
+            }
+            case CrestStyle::Cap: {
+                // A mushroom's cap: a lens over the skull, level, its underside paler.
+                const float wide = 1.75f * std::max(sk_.skullWidth, r_) * f.size, tall = 0.52f * wide;
+                const Vec3 middle = sk_.skull + Vec3{0.0f, 0.95f * r_ + 0.25f * tall, 0.0f};
+                for (const float t : {0.9f, 0.6f, 0.25f, -0.25f, -0.6f, -0.9f}) {
+                    const float k = std::sqrt(1.0f - t * t);
+                    c.joints.push_back({middle + Vec3{0.0f, 0.12f * tall * k, t * wide}, wide * k, tall * (0.3f + 0.7f * k)});
+                }
+                c.blend = 0.0f;
+                c.belly = 2.0f;
+                c.bones.assign(c.joints.size() - 1, sk_.head);
+                zone(c, 0.0f, own, flatPaint(CreatureColor::Belly));
+                capTop_ = middle + Vec3{0.0f, tall, 0.0f}, capWide_ = wide;
+                chains_.push_back(std::move(c));
+                return;
+            }
+            default: return;  // spines are hard parts
+        }
+        c.bones.assign(c.joints.size() - 1, sk_.head);
+        zone(c, 0.0f, own);
+        chains_.push_back(std::move(c));
+    }
+
+    // --- the face ---
+    // Big eyes with two shines, and blush: painted on the skin, wherever the head's shape
+    // puts it. Built on the right and mirrored.
+    static Vec3 faceDir(float yaw, float pitch) {
+        return Vec3{std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+    }
+    // Where the eyes go and how big they are, before there is a skin. Their size follows the
+    // skull, but never under kEyeFloor of the creature's bulk (as far as the skull has room).
+    void placeEyes() {
+        faceR_ = std::min(sk_.skullWidth, std::max(r_, 0.8f * sk_.skullHeight));
+        const float bulk = std::sqrt(std::max(out_.shape.height, 0.0f) * std::max(out_.shape.length, 0.0f));
+        const float room = 1.7f * std::min(sk_.skullWidth, std::max(r_, sk_.skullHeight));
+        eye_ = std::max(faceR_ * f_.eyeSize, std::min(kEyeFloor * bulk / 0.27f, room));
+        // (A blob's eyes sit wide apart, so one still shows when it is seen from the side.)
+        eyeYaw_ = muzzle_ ? 0.66f : capWide_ > 0.0f ? 0.44f : 0.6f;
+        eyePitch_ = muzzle_ ? 0.2f : (capWide_ > 0.0f ? -0.12f : 0.1f);
+        eyeDir_ = faceDir(eyeYaw_, eyePitch_);
+    }
+    void face() {
+        const float eye = eye_;
+        const Pal head = pal(CreatureColor::Head), color = eyeColorOn(pal(CreatureColor::Eyes), head);
+        const Pal shine = lightness(color) > 0.6f ? Pal::Black : Pal::Cream;  // a light eye's shines are its pupils
+        const Mark from = mark();
+        const Vec3 at = onHead(eyeDir_);
+        decal(at, 0.2f * eye, 0.27f * eye, color, 0.0f, 0.0025f, 0.004f);
+        const Vec3 side = normalize(cross(sk_.up, skin_.normal(at)));  // across the eye, toward the nose
+        const Vec3 big = skin_.project(at + side * (0.065f * eye) + sk_.up * (0.11f * eye));
+        decal(big, 0.075f * eye, 0.082f * eye, shine, 0.0f, 0.0075f);
+        const Vec3 small = skin_.project(at - side * (0.07f * eye) - sk_.up * (0.1f * eye));
+        decal(small, 0.038f * eye, 0.038f * eye, shine, 0.0f, 0.007f);
+        if (f_.blush) {
+            decal(onHead(faceDir(eyeYaw_ + 0.3f, eyePitch_ - 0.42f)), 0.13f * faceR_, 0.07f * faceR_, Pal::Pink, 0.0f, 0.002f, 0.0f, true);
+        }
+        mirrorFrom(from);
+        out_.face = {at, skin_.normal(at), 0.2f * eye, 0.27f * eye, color, head};
+    }
+
+    void nose() {
+        const PartForm& f = part(CreaturePartKind::Nose);
+        const auto style = static_cast<NoseStyle>(f.style);
+        const float n = r_ * f.size;
+        const SkinJoint& tip = chains_[0].joints.back();
+        switch (style) {
+            case NoseStyle::Beak: {
+                const Vec3 base = muzzle_ ? sk_.nose - sk_.forward * (0.4f * tip.h) : sk_.skull + sk_.forward * (0.7f * r_) - sk_.up * (0.14f * r_);
+                const float wide = muzzle_ ? 0.9f * tip.w : 0.3f * r_;
+                taper(sk_.head, base, sk_.forward - sk_.up * 0.22f, 0.85f * n, wide, 0.0f, skinOf(CreatureColor::Snout), sk_.up, 0.8f);
+                break;
+            }
+            case NoseStyle::Bill: {
+                const Vec3 base = muzzle_ ? sk_.nose : sk_.skull + sk_.forward * (0.78f * r_) - sk_.up * (0.2f * r_);
+                headBall(base + sk_.forward * (0.42f * n), {0.4f * r_, 0.13f * r_, 0.62f * n}, skinOf(CreatureColor::Snout));
+                break;
+            }
+            case NoseStyle::Pig: {
+                // A disc on the end of the muzzle, or flat on a face that has none.
+                const float w = muzzle_ ? tip.w : 0.3f * r_, h = muzzle_ ? tip.h : 0.26f * r_;
+                const Vec3 disc = muzzle_ ? sk_.nose + sk_.forward * (0.72f * std::min(w, h)) : onHead({0.0f, -0.2f, -1.0f}) + sk_.forward * (0.1f * h);
+                headBall(disc, {0.86f * w * f.size, 0.8f * h * f.size, 0.3f * h}, skinOf(CreatureColor::Snout));
+                const Mark from = mark();
+                headBall(disc + kRight * (0.34f * w * f.size) + sk_.forward * (0.24f * h), Vec3{0.14f * w, 0.2f * h, 0.1f * h} * f.size, flat(Pal::Black),
+                         kDetail);
+                mirrorFrom(from);
+                break;
+            }
+            default: {
+                if (!muzzle_) break;  // a button nose wants a muzzle to sit on
+                const Vec3 at = skin_.surface(sk_.nose, sk_.forward + sk_.up * 0.55f);
+                const float k = std::min(0.16f * n, 0.62f * tip.w);
+                headBall(at, {k, 0.68f * k, 0.6f * k}, flat(Pal::Black), kDetail);
+                break;
             }
         }
+    }
 
-        // Legs with three toes.
-        const Surface feet = part(CreaturePart::Feet);
-        const float th = l.legRadius;
-        bothSides(b.legFR, b.legFL, [&] {
-            const Vec3 pivot = l.legPivot[1];
-            const Vec3 foot{pivot.x, th * 0.8f, pivot.z - 0.01f};
-            limb(b.legFR, pivot, foot, th, part(CreaturePart::Legs));
-            for (int t = -1; t <= 1; ++t) {
-                const Vec3 dir = engine::normalize(Vec3{0.5f * static_cast<float>(t), 0.0f, -1.0f});
-                ellipsoid(b.legFR, orient(foot + dir * (1.6f * th) + Vec3{0.0f, -0.25f * th, 0.0f}, dir),
-                          {0.75f * th, 1.9f * th, 0.55f * th}, feet);
+    // --- hard parts, seated in the skin ---
+    void horns() {
+        const PartForm& f = part(CreaturePartKind::Horns);
+        if (!f) return;
+        const float hr = r_ * f.size;
+        const Surface horn = skinOf(CreatureColor::Horns);
+        const auto style = static_cast<HornStyle>(f.style);
+        const int head = sk_.head;
+        // A point of the head's skin, sunk in a little so the horn's root is buried.
+        const auto seat = [&](Vec3 d) { return onHead(d) - normalize(headDir(d)) * (0.12f * hr); };
+        if (style == HornStyle::Single) {  // one horn, in the middle
+            taper(head, seat({0.0f, 0.86f, -0.4f}), headDir({0.0f, 1.0f, -0.42f}), 1.05f * hr, 0.15f * hr, 0.0f, horn, sk_.forward);
+            return;
+        }
+        const Mark from = mark();
+        switch (style) {
+            case HornStyle::Nubs:
+                taper(head, seat({0.38f, 0.72f, 0.05f}), headDir({0.45f, 1.0f, 0.1f}), 0.5f * hr, 0.17f * hr, 0.0f, horn, sk_.forward);
+                break;
+            case HornStyle::Curled: {
+                // A spiral of overlapping balls beside the head: up, back, down and forward.
+                const int n = 14;
+                const float r0 = 0.42f * hr;
+                const Vec3 center = sk_.skull + headDir({0.0f, 0.3f, 0.1f}) * r_;
+                for (int i = 0; i < n; ++i) {
+                    const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+                    const float a = t * 1.7f * engine::kPi;
+                    const float r = r0 * (1.0f - 0.42f * t);
+                    const Vec3 p = center + kRight * ((0.7f + 0.22f * t) * sk_.skullWidth) + sk_.up * (r * std::cos(a)) - sk_.forward * (r * std::sin(a));
+                    const float br = (0.19f - 0.09f * t) * hr;
+                    ball(head, p, {br, br, br}, horn);
+                }
+                break;
             }
-        });
+            case HornStyle::Antlers: {
+                const Vec3 base = seat({0.3f, 0.78f, 0.08f});
+                const Vec3 beam = normalize(headDir({0.85f, 1.0f, 0.3f}));
+                const float len = 1.6f * hr;
+                taper(head, base, beam, len, 0.13f * hr, 0.08f * hr, horn, sk_.forward);
+                const Vec3 tines[] = {{0.1f, 0.7f, -0.7f}, {0.2f, 0.9f, -0.4f}, {0.6f, 0.8f, 0.2f}};
+                const float at[] = {0.3f, 0.65f, 0.97f};
+                for (int i = 0; i < 3; ++i) {
+                    taper(head, base + beam * (len * at[i]), headDir(tines[i]), (i == 2 ? 0.5f : 0.58f) * hr, 0.09f * hr, 0.0f, horn, sk_.forward);
+                }
+                break;
+            }
+            case HornStyle::Swept: {
+                const Vec3 base = seat({0.3f, 0.72f, 0.0f});
+                const Vec3 d1 = normalize(headDir({0.2f, 1.0f, 0.5f}));
+                const float l1 = 0.58f * hr;
+                taper(head, base, d1, l1, 0.14f * hr, 0.095f * hr, horn, sk_.forward);
+                taper(head, base + d1 * (l1 * 0.92f), headDir({0.3f, 0.45f, 1.0f}), 0.55f * hr, 0.1f * hr, 0.0f, horn, sk_.forward);
+                break;
+            }
+            default: break;
+        }
+        mirrorFrom(from);
     }
 
-    // --- blobs ---
-    // The gumdrop's radius at height y (0..blobH).
-    static std::vector<Vec2> blobProfile(float r, float h) {
-        return {{0.0f, h},          {0.42f * r, 0.97f * h}, {0.72f * r, 0.85f * h}, {0.92f * r, 0.62f * h},
-                {r, 0.38f * h},     {0.97f * r, 0.18f * h}, {0.86f * r, 0.05f * h}, {0.62f * r, 0.0f},
-                {0.0f, -0.01f * h}};
+    // Tusks curve up from the sides of the mouth; fangs hang from it.
+    void tusks() {
+        const PartForm& f = part(CreaturePartKind::Tusks);
+        if (!f) return;
+        const float hr = r_ * f.size;
+        const Surface ivory = skinOf(CreatureColor::Horns);
+        const bool fangs = static_cast<TuskStyle>(f.style) == TuskStyle::Fangs;
+        const Mark from = mark();
+        if (muzzle_) {
+            const SkinJoint& root = chains_[0].joints[chains_[0].joints.size() - 2];
+            const Vec3 along = lerp(root.at, sk_.nose, fangs ? 0.8f : 0.55f);
+            if (fangs) {
+                const Vec3 at = skin_.surface(along, headDir({0.5f, -1.0f, 0.0f}));
+                taper(sk_.head, at + sk_.up * (0.06f * hr), headDir({0.05f, -1.0f, -0.1f}), 0.26f * hr, 0.07f * hr, 0.0f, ivory, sk_.forward, 1.0f, kDetail);
+            } else {
+                const Vec3 at = skin_.surface(along, headDir({1.0f, -0.3f, 0.0f}));
+                taper(sk_.head, at - kRight * (0.06f * hr), headDir({0.45f, 1.0f, -0.35f}), 0.36f * hr, 0.075f * hr, 0.0f, ivory, sk_.forward, 1.0f, kDetail);
+            }
+        } else {
+            const Vec3 at = onHead({0.3f, -0.42f, -1.0f});
+            taper(sk_.head, at, fangs ? headDir({0.05f, -1.0f, -0.25f}) : headDir({0.4f, 1.0f, -0.6f}), 0.28f * hr, 0.07f * hr, 0.0f, ivory, sk_.forward,
+                  1.0f, kDetail);
+        }
+        mirrorFrom(from);
     }
-    static float blobRadiusAt(const std::vector<Vec2>& profile, float y) {
-        for (std::size_t i = 0; i + 1 < profile.size(); ++i) {
-            const Vec2 a = profile[i], b = profile[i + 1];
-            if (y <= a.y && y >= b.y) {
-                const float t = a.y - b.y > 1e-5f ? (a.y - y) / (a.y - b.y) : 0.0f;
-                return engine::lerp(a.x, b.x, t);
+
+    void beard() {
+        const PartForm& f = part(CreaturePartKind::Beard);
+        if (!f) return;
+        const float u = r_ * f.size;
+        Vec3 chin = onHead({0.0f, -1.0f, -0.55f});
+        if (muzzle_) {
+            const SkinJoint& root = chains_[0].joints[chains_[0].joints.size() - 2];
+            chin = skin_.surface(lerp(root.at, sk_.nose, 0.45f), sk_.up * -1.0f);
+        }
+        // A head that rests on the ground (a blob's) wears it higher up its front, and no
+        // beard hangs lower than the ground.
+        for (const float under : {-0.6f, -0.3f}) {
+            if (chin.y > 0.5f * u) break;
+            chin = onHead({0.0f, under, -0.9f});
+        }
+        const float hang = std::min(0.27f * u, 0.6f * std::max(chin.y - 0.01f, 0.0f));
+        if (hang < 0.02f * u) return;
+        headBall(chin - sk_.up * (0.6f * hang), {0.14f * u, hang, 0.12f * u}, coatOf(CreatureColor::Mane));
+    }
+
+    // A row of spines down the back of the head and the neck.
+    void spines() {
+        const PartForm& f = part(CreaturePartKind::Crest);
+        if (!f || static_cast<CrestStyle>(f.style) != CrestStyle::Spines) return;
+        const Surface s = skinOf(CreatureColor::Crest);
+        const float from = sk_.skullAt + 0.1f, to = std::max(torsoEnd() - 0.6f, 0.0f);
+        const int count = 5;
+        for (int i = 0; i < count; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(count - 1);
+            const Along a = along(engine::lerp(from, to, t));
+            const Vec3 at = skin_.surface(a.at, a.up);
+            const float k = (1.0f - 0.2f * std::fabs(static_cast<float>(i) - 1.5f)) * f.size * std::min(a.h, 1.4f * r_);
+            taper(a.bone, at - a.up * (0.1f * k), a.up - a.axis * 0.5f, 0.62f * k, 0.2f * k, 0.0f, s, kRight, 0.55f);
+        }
+    }
+
+    // Wings: their own pieces on the wing limbs' bones, lying folded along the body.
+    void wings() {
+        PartForm f = part(CreaturePartKind::Wings);
+        if (!f) f.style = static_cast<int>(WingStyle::Feather);
+        const Surface wing = coatOf(CreatureColor::Wings), inner = skinOf(CreatureColor::Inner), arm = skinOf(CreatureColor::Feet);
+        for (const SkeletonLimb& l : sk_.limbs) {
+            if (l.kind != LimbKind::Wing) continue;
+            // How far the flank is beyond the shoulder the wing hangs from: it lies on it.
+            const Vec3 hip = l.joint[0];
+            const float flank = std::max(skin_.surface(hip, kRight).x - hip.x, 0.0f);
+            const Mark from = mark();
+            for (int i = 0; i < l.segments; ++i) {
+                const Vec3 a = l.joint[static_cast<std::size_t>(i)], b = l.joint[static_cast<std::size_t>(i + 1)];
+                const Vec3 d = b - a;
+                const float len = std::max(length(d), 1e-4f);
+                const int bone = l.right[static_cast<std::size_t>(i)];
+                const bool last = i + 1 == l.segments;
+                const float thick = l.thick[static_cast<std::size_t>(i)];
+                // As deep as its size says, but a folded wing never trails on the ground.
+                const float room = (std::min(a.y, b.y) - 0.02f) / 1.2f;
+                const float tall = std::max(std::min(1.9f * thick * f.size, room), 0.5f * thick), thin = 0.42f * thick + 0.008f;
+                const Mat4 on = orient(a + kRight * (flank + 0.4f * thin), d, kRight);  // x up the wing, y along it, z out
+                lieWidth_ = std::max(lieWidth_, std::max(a.x, b.x) + flank + 1.4f * thin);
+                const auto at = [&](float up, float along, float out) { return on * engine::translation({up, along, out}); };
+                switch (static_cast<WingStyle>(f.style)) {
+                    case WingStyle::Bat:
+                        limb(bone, transformPoint(on, {0.0f, 0.0f, 0.0f}), transformPoint(on, {0.0f, len, 0.0f}), 0.5f * thick, arm);
+                        ellipsoid(bone, at(-0.75f * tall, 0.5f * len, 0.0f), {0.85f * tall, 0.6f * len, 0.5f * thin}, wing);
+                        break;
+                    case WingStyle::Fairy:
+                        ellipsoid(bone, at(0.45f * tall, 0.55f * len, 0.0f) * engine::rotationZ(0.3f), {0.8f * tall, 0.62f * len, 0.4f * thin}, wing);
+                        ellipsoid(bone, at(0.5f * tall, 0.62f * len, 0.3f * thin) * engine::rotationZ(0.3f), {0.36f * tall, 0.26f * len, 0.3f * thin}, inner, kDetail);
+                        if (i == 0) ellipsoid(bone, at(-0.5f * tall, 0.38f * len, 0.0f) * engine::rotationZ(-0.25f), {0.5f * tall, 0.4f * len, 0.4f * thin}, wing);
+                        break;
+                    default:  // feathers: a lobe a segment, and flight feathers past the tip
+                        ellipsoid(bone, at(-0.15f * tall, (last ? 0.6f : 0.5f) * len, 0.0f), {tall, (last ? 0.68f : 0.6f) * len, thin}, wing);
+                        if (last) {
+                            ellipsoid(bone, at(-0.75f * tall, 0.95f * len, 0.2f * thin), {0.42f * tall, 0.4f * len, 0.8f * thin}, wing);
+                            ellipsoid(bone, at(0.05f * tall, 1.05f * len, 0.2f * thin), {0.4f * tall, 0.42f * len, 0.8f * thin}, wing);
+                        }
+                        break;
+                }
+            }
+            mirrorFrom(from);
+        }
+    }
+
+    // --- what's painted on the body ---
+    // A point of the torso's skin: `u` along the spine, `phi` round it from the top (+: its right).
+    Vec3 onTorso(float u, float phi) const {
+        const Along a = along(u);
+        return skin_.surface(a.at, a.up * std::cos(phi) + kRight * std::sin(phi));
+    }
+    // A mark on the coat: an oval of half extents a and b (turned by `turn`) round a point of
+    // the skin. Big ones are painted into the skin itself; ones too small for its mesh to
+    // draw are laid on it afterwards.
+    void spot(Vec3 at, float a, float b, Pal c, float turn = 0.0f, float lift = 0.002f) {
+        if (std::min(a, b) < 1.7f * skin_.cell()) {
+            small_.push_back({at, a, b, c, turn, lift});
+            return;
+        }
+        const Vec3 n = skin_.normal(at);
+        Vec3 ref{0.0f, 1.0f, 0.0f};
+        if (std::fabs(dot(ref, n)) > 0.9f) ref = {0.0f, 0.0f, -1.0f};
+        const Vec3 x0 = normalize(cross(ref, n)), y0 = cross(n, x0);
+        SkinMark m;
+        m.at = at;
+        m.x = (x0 * std::cos(turn) + y0 * std::sin(turn)) * a;
+        m.y = (y0 * std::cos(turn) - x0 * std::sin(turn)) * b;
+        m.depth = 0.75f * std::max(a, b);
+        m.paint = markPaint(c);
+        marks_.push_back(m);
+    }
+    void spots() {
+        const PartForm& f = part(CreaturePartKind::Spots);
+        if (!f) return;
+        const Pal c = pal(CreatureColor::Spots);
+        const float end = torsoEnd();
+        const Along mid = along(0.5f * end);
+        const float u = std::min(mid.w, mid.h) * f.size;
+        if (capWide_ > 0.0f) {  // a mushroom wears its spots on its cap
+            for (int i = 0; i < 7; ++i) {
+                const auto s = static_cast<std::uint32_t>(0x90 + i * 3);
+                const float a = engine::kTwoPi * (static_cast<float>(i) + 0.6f * dice(s)) / 7.0f, out = i == 0 ? 0.0f : 0.4f + 0.3f * dice(s + 1);
+                const Vec3 at = skin_.surface(capTop_ - Vec3{0.0f, 0.5f * capWide_, 0.0f}, Vec3{out * std::cos(a), 1.0f, out * std::sin(a)});
+                const float k = (0.13f + 0.08f * dice(s + 2)) * capWide_ * f.size;
+                spot(at, k, k, c);
+            }
+            return;
+        }
+        switch (static_cast<SpotStyle>(f.style)) {
+            case SpotStyle::Patches:
+                for (int i = 0; i < 6; ++i) {
+                    const auto s = static_cast<std::uint32_t>(0x40 + i * 4);
+                    const float along = (0.1f + 0.85f * (static_cast<float>(i) + dice(s)) / 6.0f) * end;
+                    const float round = (i % 2 == 0 ? 1.0f : -1.0f) * (0.25f + 1.0f * dice(s + 1));
+                    spot(onTorso(along, round), (0.5f + 0.35f * dice(s + 2)) * u, (0.42f + 0.3f * dice(s + 3)) * u, c, 3.0f * dice(s + 1));
+                }
+                break;
+            case SpotStyle::Dots:
+                for (int i = 0; i < 10; ++i) {
+                    const auto s = static_cast<std::uint32_t>(0x60 + i * 3);
+                    const float k = (0.13f + 0.07f * dice(s + 2)) * u;
+                    spot(onTorso((0.05f + 0.9f * dice(s)) * end, (i % 2 == 0 ? 1.0f : -1.0f) * (0.15f + 1.15f * dice(s + 1))), k, k, c);
+                }
+                break;
+            case SpotStyle::Stripes:
+                for (int i = 0; i < 5; ++i) {
+                    const float along = (0.12f + 0.19f * static_cast<float>(i)) * end;
+                    const Along a = this->along(along);
+                    const Vec3 top = skin_.surface(a.at, a.up);
+                    // Across the back: the mark's long side runs from flank to flank.
+                    const Vec3 n = skin_.normal(top);
+                    const Vec3 across = normalize(cross(Vec3{0.0f, 1.0f, 0.0f}, n));
+                    const float turn = std::fabs(across.x) > 0.7f ? 0.0f : engine::kPi * 0.5f;
+                    spot(top, 0.8f * a.w, 0.11f * u, c, turn);
+                }
+                break;
+            default: break;
+        }
+    }
+
+    // --- the coat's element: a pattern over the body, in its colors ---
+    // Fire: tongues of flame licking up the flanks from a glowing belly. Water: a light belly
+    // and a line of shine down each side of the back. Earth: plates of stone over the back.
+    // Wind: slanted streaks along the flanks. Lightning: jagged stripes down the flanks.
+    void coatElement() {
+        if (elementOf(ElementSlot::Coat) <= 0) return;
+        const ElementDef& e = slotElement(ElementSlot::Coat);
+        const std::array<Pal, 3>& c = e.colors;
+        const float end = torsoEnd();
+        const Along mid = along(0.5f * end);
+        const float u = std::min(mid.w, mid.h);
+        // Meters along the back to joints along the spine, about.
+        const float joints = end / std::max(length(along(end).at - along(0.0f).at), 0.5f * u);
+        const auto roll = [&](int i, int k) { return dice(0x300u + static_cast<std::uint32_t>(i * 5 + k)); };
+        const bool fleece = part(CreaturePartKind::Wool).style != 0;
+        for (int i = 0; i < 10; ++i) {
+            const float side = i % 2 == 0 ? 1.0f : -1.0f;
+            const int n = i / 2;  // five a side
+            const float at = (0.1f + 0.8f * (static_cast<float>(n) + 0.25f + 0.5f * roll(i, 0)) / 5.0f) * end;
+            switch (e.shape) {
+                case ElementShape::Flames: {
+                    const float tall = (0.75f + 0.4f * roll(i, 1)) * u;
+                    spot(onTorso(at, side * 1.5f), 0.3f * u, tall, c[0], side * 0.3f);
+                    spot(onTorso(at, side * 1.8f), 0.16f * u, 0.5f * tall, c[1], side * 0.3f);
+                    break;
+                }
+                case ElementShape::Fins:
+                    if (n < 4) spot(onTorso((0.14f + 0.24f * static_cast<float>(n)) * end, side * 0.7f), 0.1f * end / joints, 0.12f * u, c[1]);
+                    break;
+                case ElementShape::Stone:
+                    spot(onTorso(at, side * (0.3f + 0.75f * roll(i, 1))), (0.3f + 0.16f * roll(i, 2)) * u, (0.24f + 0.12f * roll(i, 3)) * u,
+                         n % 2 == 0 ? c[0] : c[2], 3.0f * roll(i, 4));
+                    break;
+                case ElementShape::Feathers:
+                    // (Thin strokes break up over a fleece and read as scribbles: there, fewer and
+                    // rounder ones, tufts of the element's color in the wool.)
+                    if (fleece) {
+                        if (n % 2 == 0) spot(onTorso(at, side * (0.7f + 0.8f * roll(i, 1))), 0.34f * u, 0.24f * u, n % 4 == 0 ? c[1] : c[0], side * -0.4f);
+                        break;
+                    }
+                    spot(onTorso(at, side * (0.7f + 0.8f * roll(i, 1))), (0.6f + 0.3f * roll(i, 2)) * u, 0.11f * u, n % 2 == 0 ? c[1] : c[0],
+                         side * -0.4f);
+                    break;
+                case ElementShape::Bolts:
+                    // A zigzag of three strokes, from the back down the flank.
+                    if (n < 3) {
+                        const float mid3 = (0.2f + 0.3f * static_cast<float>(n)) * end, step = 0.3f * u * joints;
+                        for (int k = 0; k < 3; ++k) {
+                            spot(onTorso(mid3 + (k == 1 ? -0.5f : 0.5f) * step * 0.5f, side * (0.5f + 0.45f * static_cast<float>(k))), 0.12f * u, 0.4f * u,
+                                 k == 1 ? c[1] : c[0], side * (k == 1 ? -0.75f : 0.75f));
+                        }
+                    }
+                    break;
+                default: break;
             }
         }
-        return 0.0f;
     }
 
-    void blob() {
-        CreatureBones& b = out_.shape.bones;
-        const Layout& l = l_;
-        b.root = bone("root", -1, {0.0f, 0.0f, 0.0f});
-        b.body = bone("body", b.root, {0.0f, 0.0f, 0.0f});
-        const float r = l.blobR, h = l.blobH;
-        const std::vector<Vec2> profile = blobProfile(r, h);
-        MeshData m;
-        m.addLathe(profile, part(CreaturePart::Body), 22);
-        add(b.body, m);
+    // --- aspects ---------------------------------------------------------------------------------
 
-        // Face on the front: eyes, a little mouth, cheeks; a glossy highlight up top.
-        const float eyeY = 0.5f * h;
-        bothSides(-1, -1, [&] {
-            const float yaw = 0.34f;
-            const float er = blobRadiusAt(profile, eyeY);
-            const Vec3 dir{std::sin(yaw), 0.18f, -std::cos(yaw)};
-            const Vec3 at{std::sin(yaw) * er, eyeY, -std::cos(yaw) * er};
-            const Mat4 f = facingFrame(at, dir);
-            ellipsoid(b.body, f, Vec3{0.11f, 0.15f, 0.05f} * r, part(CreaturePart::Eyes), kDetail);
-            ellipsoid(b.body, f * engine::translation(Vec3{-0.03f, 0.055f, 0.035f} * r), Vec3{0.04f, 0.045f, 0.03f} * r,
-                      flat(Pal::Cream), kDetail);
-            const float cy = 0.36f * h, cyaw = 0.58f;
-            const float cr = blobRadiusAt(profile, cy);
-            const Vec3 cdir{std::sin(cyaw), 0.1f, -std::cos(cyaw)};
-            ellipsoid(b.body, facingFrame({std::sin(cyaw) * cr, cy, -std::cos(cyaw) * cr}, cdir),
-                      Vec3{0.1f, 0.055f, 0.03f} * r, flat(Pal::Pink), kDetail);
-        });
-        const float my = 0.37f * h;
-        const float mr = blobRadiusAt(profile, my);
-        ellipsoid(b.body, facingFrame({0.0f, my, -mr}, {0.0f, 0.1f, -1.0f}), Vec3{0.06f, 0.035f, 0.03f} * r,
-                  flat(Pal::Black), kDetail);
-        const float hy = 0.8f * h, hyaw = -0.55f;
-        const float hrr = blobRadiusAt(profile, hy);
-        ellipsoid(b.body, facingFrame({std::sin(hyaw) * hrr, hy, -std::cos(hyaw) * hrr}, {std::sin(hyaw), 0.9f, -std::cos(hyaw)}),
-                  Vec3{0.14f, 0.08f, 0.04f} * r, flat(Pal::Cream), kDetail);
-        if (const CreatureFeature* ears = has(CreatureFeatureKind::Ears)) {  // a slime cat
-            const Surface ear = featurePaint(*ears, CreaturePart::Body);
-            bothSides(-1, -1, [&] {
-                taper(b.body, {0.42f * r, 0.78f * h, 0.0f}, {0.5f, 1.0f, 0.0f}, 0.32f * r * ears->size, 0.2f * r, 0.0f, ear,
-                      {0.0f, 0.0f, -1.0f}, 0.6f);
-            });
+    // The marks an aspect draws on a creature, in its colors.
+    // `solid`: the parts that stand on the body (after the skin is meshed); else the ones
+    // painted on it (before).
+    void aspectMarks(const ElementDef& e, std::uint32_t salt, bool solid) {
+        for (std::size_t i = 0; i < kElementParts; ++i) {
+            const auto which = static_cast<ElementPart>(i);
+            if (!e.has(which)) continue;
+            if (solid != (which == ElementPart::Rays || which == ElementPart::Arc)) continue;
+            const std::array<Pal, 3> c = e.partColors(which);
+            const float k = e.partSize[i];
+            switch (which) {
+                case ElementPart::Speckles: speckles(c, k, salt); break;
+                case ElementPart::Crescent: forehead(c, k, true); break;
+                case ElementPart::Disc: forehead(c, k, false); break;
+                case ElementPart::Rays: rays(c, k); break;
+                case ElementPart::Arc: arc(c, k); break;
+                case ElementPart::Count: break;
+            }
         }
     }
 
-    // --- mushrooms ---
-    void mushroom() {
-        CreatureBones& b = out_.shape.bones;
-        const Layout& l = l_;
-        b.root = bone("root", -1, l.bodyC);
-        b.body = bone("body", b.root, {0.0f, l.feetH, 0.0f});
-        b.cap = bone("cap", b.body, l.capPivot);
-        b.legFL = bone("foot_l", b.root, l.legPivot[0]);
-        b.legFR = bone("foot_r", b.root, l.legPivot[1]);
-
-        const float sr = l.stemR, sh = l.stemH, y0 = l.feetH;
-        const std::vector<Vec2> stem = {{0.0f, y0 + sh},          {0.8f * sr, y0 + 0.98f * sh}, {0.9f * sr, y0 + 0.8f * sh},
-                                        {1.05f * sr, y0 + 0.45f * sh}, {sr, y0 + 0.15f * sh},  {0.85f * sr, y0},
-                                        {0.0f, y0 - 0.01f}};
-        MeshData m;
-        m.addLathe(stem, part(CreaturePart::Body), 16);
-        add(b.body, m);
-
-        const float cr = l.capR, ch = 0.62f * l.capR;
-        const Vec3 cp = l.capPivot;
-        const std::vector<Vec2> cap = {{0.0f, ch},        {0.45f * cr, 0.94f * ch}, {0.78f * cr, 0.7f * ch},
-                                       {0.97f * cr, 0.32f * ch}, {cr, 0.1f * ch},   {0.9f * cr, -0.04f * ch},
-                                       {0.55f * cr, -0.08f * ch}, {0.0f, -0.02f * ch}};
-        MeshData capMesh;
-        capMesh.addLathe(cap, part(CreaturePart::Cap), 22);
-        add(b.cap, capMesh, engine::translation(cp));
-        // Spots on the cap.
-        const Surface spot = part(CreaturePart::Spots);
-        for (int i = 0; i < 6; ++i) {
-            const float a = static_cast<float>(i) * 1.15f + 0.3f;
-            const float up = i == 0 ? 1.0f : 0.55f;
-            const float rr = i == 0 ? 0.0f : 0.68f;
-            const Vec3 local{std::cos(a) * rr * cr, ch * up, std::sin(a) * rr * cr};
-            const Vec3 n = engine::normalize(Vec3{local.x / (cr * cr), local.y / (ch * ch), local.z / (cr * cr)});
-            ellipsoid(b.cap, facingFrame(cp + local, n), Vec3{0.17f, 0.15f, 0.05f} * cr, spot, kDetail);
+    // Flecks scattered over the back and sides.
+    void speckles(const std::array<Pal, 3>& c, float k, std::uint32_t salt) {
+        const float end = torsoEnd();
+        const Along mid = along(0.5f * end);
+        const float u = std::min(mid.w, mid.h) * k;
+        for (int i = 0; i < 12; ++i) {
+            const auto s = salt + static_cast<std::uint32_t>(i * 3);
+            const float size = (0.09f + 0.06f * dice(s + 2)) * u;
+            small_.push_back({onTorso((0.05f + 0.9f * dice(s + 1)) * end, dice(s) * 2.6f - 1.3f), size, size, i % 4 == 3 ? c[1] : c[0], 0.0f, 0.002f});
         }
-        face(b.body, {0.0f, y0 + 0.55f * sh, 0.0f}, {sr * 1.03f, sr * 1.03f, sr * 1.03f}, 0.42f, 0.0f, 1.25f, true);
-        // Feet.
-        bothSides(b.legFR, b.legFL, [&] {
-            ellipsoid(b.legFR, l.legPivot[1] + Vec3{0.08f * sr, -0.45f * l.feetH, -0.15f * sr},
-                      {0.42f * sr, 0.55f * l.feetH + 0.01f, 0.55f * sr}, part(CreaturePart::Feet));
-        });
     }
 
-    const CreatureDef& def_;
-    int look_ = 0;
-    std::uint32_t features_ = 0;
+    // A mark on the forehead: a disc, or a crescent (a disc with a bite of the head's own
+    // color out of it).
+    void forehead(const std::array<Pal, 3>& c, float k, bool crescent) {
+        const float u = 0.34f * r_ * k;
+        const Vec3 at = onHead({0.0f, 0.62f, -0.78f});
+        small_.push_back({at, u, u, c[0], 0.0f, 0.003f});
+        if (crescent) {
+            small_.push_back({skin_.project(at + kRight * (0.42f * u) + sk_.up * (0.3f * u)), 0.82f * u, 0.82f * u, pal(CreatureColor::Head), 0.0f, 0.0045f});
+        } else {
+            small_.push_back({at, 0.55f * u, 0.55f * u, c[1], 0.0f, 0.0045f});
+        }
+    }
+
+    // A crown of rays fanned round the back of the head, long and short in turn.
+    void rays(const std::array<Pal, 3>& c, float k) {
+        const float u = r_ * k;
+        for (int i = -3; i <= 3; ++i) {
+            const float a = 0.5f * static_cast<float>(i);  // from straight up, to either side
+            const Vec3 out{std::sin(a), std::cos(a), 0.0f};
+            const Vec3 base = onHead(out + Vec3{0.0f, 0.0f, 0.5f}) - normalize(headDir(out)) * (0.1f * u);
+            const bool big = i % 2 == 0;
+            taper(sk_.head, base, headDir(out + Vec3{0.0f, 0.0f, 0.3f}), (big ? 0.8f : 0.52f) * u, 0.18f * u, 0.0f, flat(big ? c[0] : c[1]),
+                  sk_.forward * -1.0f, 0.5f);
+        }
+    }
+
+    // A crescent moon standing on the crown, its horns up: thick in the middle, thin at the tips.
+    void arc(const std::array<Pal, 3>& c, float k) {
+        const float u = 0.62f * r_ * k;  // the crescent's radius
+        const Vec3 center = onHead({0.0f, 0.97f, 0.15f}) + sk_.up * (1.12f * u);
+        const int n = 11;
+        for (int i = 0; i < n; ++i) {
+            const float t = 2.0f * static_cast<float>(i) / static_cast<float>(n - 1) - 1.0f;
+            const float a = 2.25f * t;  // from the bottom, round to either side
+            const float r = u * (0.3f - 0.22f * t * t);
+            const Vec3 p = center + (kRight * std::sin(a) - sk_.up * std::cos(a)) * u;
+            ellipsoid(sk_.head, orient(p, kRight * std::cos(a) + sk_.up * std::sin(a), sk_.forward * -1.0f), {r, 0.3f * u, 0.62f * r},
+                      flat(std::fabs(t) > 0.7f ? c[1] : c[0]));
+        }
+    }
+
+    const CreatureForm& f_;
+    const CreatureDb& db_;
+    const ElementDef& aspect_;
     const MaterialLookup& layerOf_;
-    Layout l_;
+    float detail_;
+    float lieWidth_ = 0.0f;  // half the width of what it lies on when it falls over
     std::uint32_t seed_ = 0;
+    Skeleton sk_;
+    std::vector<SkinChain> chains_;
+    std::vector<SkinPaint> paints_;
+    std::vector<int> mirror_;
+    CreatureSkin skin_;
+    struct Spot {  // a mark laid on the skin once it's meshed
+        Vec3 at;
+        float a, b;
+        Pal color;
+        float turn, lift;
+    };
+    std::vector<SkinMark> marks_;
+    std::vector<Spot> small_;
+    float r_ = 0.1f;       // the skull's radius: the head's unit
+    float faceR_ = 0.1f;   // the face's unit: the skull's radius as seen from the front
+    float eye_ = 0.1f;     // the eyes' unit (an eye is 0.4 of it wide, 0.54 tall)
+    float eyeYaw_ = 0.6f, eyePitch_ = 0.1f;  // where they sit, in the head's frame
+    Vec3 eyeDir_{0.0f, 0.0f, -1.0f};
+    bool muzzle_ = false;
+    Vec3 capTop_;          // a mushroom cap's top and its radius (0: none)
+    float capWide_ = 0.0f;
     CreatureBuild out_;
 };
 
 }  // namespace
 
+float lightness(Pal c) {
+    const engine::Rgb8 rgb = color(c);
+    return (0.299f * static_cast<float>(rgb.r) + 0.587f * static_cast<float>(rgb.g) + 0.114f * static_cast<float>(rgb.b)) / 255.0f;
+}
+
+Pal eyeColorOn(Pal eyes, Pal head) {
+    constexpr float kContrast = 0.3f;
+    const float skin = lightness(head);
+    if (std::fabs(lightness(eyes) - skin) >= kContrast) return eyes;
+    return skin - lightness(Pal::Black) >= kContrast ? Pal::Black : Pal::Cream;
+}
+
 CreatureShape creatureShape(const CreatureDef& def) {
-    CreatureShape shape = layoutOf(def).shape;
-    // Bones by role, as buildCreature numbers them (no geometry needed).
-    CreatureBones& b = shape.bones;
-    switch (def.plan) {
-        case BodyPlan::Quadruped: {
-            int next = 0;
-            b.root = next++, b.body = next++, b.neck = next++, b.head = next++;
-            if (def.feature(CreatureFeatureKind::Ears)) b.earL = next++, b.earR = next++;
-            b.legFL = next++, b.legFR = next++, b.legBL = next++, b.legBR = next++;
-            if (const CreatureFeature* tail = def.feature(CreatureFeatureKind::Tail)) {
-                b.tail1 = next++;
-                const auto t = static_cast<CreatureTail>(tail->shape);
-                if (t == CreatureTail::Bushy || t == CreatureTail::Thin) b.tail2 = next++;
-            }
-            break;
-        }
-        case BodyPlan::Bird:
-            b.root = 0, b.body = 1, b.neck = 2, b.head = 3, b.wingL = 4, b.wingR = 5, b.tail1 = 6, b.legFL = 7, b.legFR = 8;
-            break;
-        case BodyPlan::Blob: b.root = 0, b.body = 1; break;
-        case BodyPlan::Mushroom: b.root = 0, b.body = 1, b.cap = 2, b.legFL = 3, b.legFR = 4; break;
-    }
-    const float r = shape.radius;
-    shape.boundsMin = {-r, 0.0f, -0.5f * shape.length};
-    shape.boundsMax = {r, shape.height, 0.5f * shape.length};
-    return shape;
+    return creatureShape(baseGenome(def));
 }
 
-std::uint32_t rollFeatures(const CreatureDef& def, std::uint32_t hash) {
-    std::uint32_t bits = 0;
-    for (std::size_t i = 0; i < def.features.size() && i < 32; ++i) {
-        const float chance = def.features[i].chance;
-        if (chance >= 1.0f || engine::unitFloat(engine::hashCombine(hash, static_cast<std::uint32_t>(i) + 77u)) < chance) {
-            bits |= 1u << i;
-        }
-    }
-    return bits;
+CreatureShape creatureShape(const Genome& genome) {
+    const CreatureForm form = formOf(genome);
+    return shapeOf(buildSkeleton(form.skeleton), form);
 }
 
-std::uint32_t allFeatures(const CreatureDef& def) {
-    const std::size_t n = std::min<std::size_t>(def.features.size(), 32);
-    return n >= 32 ? 0xffffffffu : (1u << n) - 1u;
-}
-
-CreatureBuild buildCreature(const CreatureDef& def, int look, std::uint32_t features, const MaterialLookup& layerOf) {
-    return Builder(def, look, features, layerOf).build();
+CreatureBuild buildCreature(const Genome& genome, const CreatureDb& db, const MaterialLookup& layerOf, float detail) {
+    const CreatureForm form = formOf(genome);
+    return Builder(form, db, layerOf, detail).build();
 }
 
 }  // namespace rpg

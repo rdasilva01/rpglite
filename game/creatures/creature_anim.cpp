@@ -1,17 +1,24 @@
 #include "game/creatures/creature_anim.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
+#include "engine/anim/ik.h"
+#include "engine/core/sort.h"
 #include "engine/math/scalar.h"
 
 namespace rpg {
 namespace {
 
+using engine::Mat4;
 using engine::Vec3;
 
 void add(engine::Pose& pose, int bone, Vec3 rotation) {
     if (bone >= 0 && bone < static_cast<int>(pose.rotation.size())) pose.rotation[static_cast<std::size_t>(bone)] += rotation;
+}
+void set(engine::Pose& pose, int bone, Vec3 rotation) {
+    if (bone >= 0 && bone < static_cast<int>(pose.rotation.size())) pose.rotation[static_cast<std::size_t>(bone)] = rotation;
 }
 void scale(engine::Pose& pose, int bone, Vec3 s) {
     if (bone >= 0 && bone < static_cast<int>(pose.scale.size())) pose.scale[static_cast<std::size_t>(bone)] = s;
@@ -26,6 +33,9 @@ float ease(float t) {
     t = engine::clamp(t, 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
 }
+float fract(float v) {
+    return v - std::floor(v);
+}
 
 // A quick flick now and then: mostly 0, briefly up to 1.
 float twitch(float t, float rate, float offset) {
@@ -38,188 +48,132 @@ Vec3 squash(float y) {
     return {xz, y, xz};
 }
 
-void quadruped(const CreatureShape& sh, const CreatureMotion& m, engine::Pose& pose) {
-    const CreatureBones& b = sh.bones;
-    const float t = m.time, phase = m.walkPhase, amount = m.walkAmount, run = m.run;
-    const float breath = std::sin(t * engine::kTwoPi / 2.8f);
-    scale(pose, b.body, {1.0f + 0.012f * breath, 1.0f + 0.02f * breath, 1.0f});
+Mat4 rotationOf(const Mat4& m) {
+    Vec3 x{m.at(0, 0), m.at(1, 0), m.at(2, 0)}, y{m.at(0, 1), m.at(1, 1), m.at(2, 1)};
+    x = normalize(x);
+    y = normalize(y - x * dot(x, y));
+    return engine::basis(x, y, cross(x, y));
+}
 
-    // --- gait ---
-    if (sh.gait == Gait::Hop) {
-        const float s = std::sin(phase);
-        const float lift = std::max(0.0f, s) * amount;
-        pose.rootOffset.y += lift * sh.hopHeight;
-        add(pose, b.root, {0.28f * std::cos(phase) * amount, 0.0f, 0.0f});
-        // Hind legs push off and trail behind; front paws reach for the landing.
-        const float hind = -0.9f * std::max(0.0f, std::sin(phase + 0.35f)) * amount;
-        const float front = 0.75f * std::sin(phase - 0.5f) * amount;
-        addPair(pose, b.legBR, b.legBL, {hind, 0.0f, 0.0f});
-        addPair(pose, b.legFR, b.legFL, {front, 0.0f, 0.0f});
+// The rotation that turns the frame (x0, y0) into (x1, y1): both pairs unit and at right angles.
+Mat4 between(Vec3 x0, Vec3 y0, Vec3 x1, Vec3 y1) {
+    return engine::basis(x1, y1, cross(x1, y1)) * engine::transposedRotation(engine::basis(x0, y0, cross(x0, y0)));
+}
+Vec3 across(Vec3 normal, Vec3 direction, Vec3 fallback) {
+    const Vec3 v = direction - normal * dot(direction, normal);
+    return length(v) > 1e-4f ? normalize(v) : fallback;
+}
+
+// A foot's place in its step: `z` from -0.5 (as far ahead as it lands) to 0.5 (where it
+// leaves the ground behind) while it's planted, then back ahead through the air, `lift`
+// 0..1..0.
+struct Step {
+    float z = 0.0f, lift = 0.0f;
+};
+Step stepAt(float p, float planted) {
+    Step s;
+    if (p < planted) {
+        s.z = p / planted - 0.5f;
     } else {
-        const float swing = (0.5f + 0.3f * run) * amount;
-        // Trot: diagonal pairs together. Gallop: front pair, then back pair.
-        const float fl = std::sin(phase), br = std::sin(phase);
-        const float fr = std::sin(phase + engine::kPi), bl = std::sin(phase + engine::kPi);
-        const float gfl = std::sin(phase), gfr = std::sin(phase + 0.6f);
-        const float gbl = std::sin(phase + engine::kPi), gbr = std::sin(phase + engine::kPi + 0.6f);
-        const float g = ease(run);
-        add(pose, b.legFL, {engine::lerp(fl, gfl, g) * swing, 0.0f, 0.0f});
-        add(pose, b.legFR, {engine::lerp(fr, gfr, g) * swing, 0.0f, 0.0f});
-        add(pose, b.legBL, {engine::lerp(bl, gbl, g) * swing, 0.0f, 0.0f});
-        add(pose, b.legBR, {engine::lerp(br, gbr, g) * swing, 0.0f, 0.0f});
-        pose.rootOffset.y += std::fabs(std::sin(phase)) * 0.025f * sh.height * amount * (1.0f + 1.5f * run);
-        add(pose, b.root, {0.1f * std::sin(phase + 0.4f) * run * amount, 0.0f, 0.0f});
+        const float w = (p - planted) / (1.0f - planted);
+        s.z = 0.5f - ease(w);
+        s.lift = std::sin(w * engine::kPi);
     }
-
-    // --- neck and head: grazing, alert, walking, looking ---
-    const float chew = 0.05f * std::sin(t * 9.0f) * m.graze;
-    add(pose, b.neck, {-sh.neckSlope * m.graze + 0.15f * m.alert - 0.1f * amount - 0.12f * run, 0.0f, 0.0f});
-    add(pose, b.head, {-0.15f * m.graze + chew + 0.03f * std::sin(2.0f * phase) * amount + 0.02f * std::sin(t * 0.7f),
-                       engine::clamp(m.lookYaw, -1.0f, 1.0f) * (1.0f - m.graze), 0.0f});
-
-    // --- ears: flicks, pricked when alert, pinned back when running or hurt ---
-    const float back = 0.35f * run + 0.6f * m.hurt + 0.4f * m.windup - 0.2f * m.alert;
-    add(pose, b.earR, {back, 0.0f, -0.25f * twitch(t, 1.3f, 0.0f) + 0.04f * std::sin(t * 2.1f)});
-    add(pose, b.earL, engine::mirrorRotation({back, 0.0f, -0.25f * twitch(t, 1.1f, 2.0f) + 0.04f * std::sin(t * 2.3f)}));
-
-    // --- tail: a lazy wag, raised when running or alert ---
-    const float wag = 0.3f * std::sin(t * 2.6f) * (0.6f + 0.4f * amount) + 0.5f * twitch(t, 0.9f, 1.0f);
-    add(pose, b.tail1, {-0.35f * run - 0.25f * m.alert + 0.04f * std::sin(t * 1.3f), wag, 0.0f});
-    add(pose, b.tail2, {-0.1f * run, 0.35f * std::sin(t * 2.6f - 0.9f) * (0.6f + 0.4f * amount), 0.0f});
-
-    // --- attacks: gather back and low, then lunge with the head up ---
-    if (m.windup > 0.001f) {
-        const float w = ease(m.windup);
-        pose.rootOffset += Vec3{0.0f, -0.05f * sh.height, 0.1f * sh.length} * w;
-        add(pose, b.root, {0.12f * w, 0.0f, 0.0f});
-        add(pose, b.neck, {-0.35f * w, 0.0f, 0.0f});
-        addPair(pose, b.legFR, b.legFL, {0.35f * w, 0.0f, 0.0f});
-        addPair(pose, b.legBR, b.legBL, {-0.3f * w, 0.0f, 0.0f});
-    }
-    if (m.strike > 0.001f) {
-        const float s = std::sin(engine::clamp(m.strike, 0.0f, 1.0f) * engine::kPi);
-        pose.rootOffset += Vec3{0.0f, 0.04f * sh.height, -0.22f * sh.length} * s;
-        add(pose, b.root, {-0.15f * s, 0.0f, 0.0f});
-        add(pose, b.neck, {0.3f * s, 0.0f, 0.0f});
-        add(pose, b.head, {0.25f * s, 0.0f, 0.0f});
-        addPair(pose, b.legFR, b.legFL, {0.7f * s, 0.0f, 0.0f});
-        addPair(pose, b.legBR, b.legBL, {-0.6f * s, 0.0f, 0.0f});
-    }
-    if (m.hurt > 0.001f) {
-        const float h = m.hurt;
-        pose.rootOffset += Vec3{0.0f, 0.0f, 0.08f * sh.length} * h;
-        add(pose, b.root, {0.3f * h, 0.0f, 0.0f});
-        add(pose, b.head, {0.25f * h, 0.0f, 0.0f});
-    }
+    return s;
 }
 
-void bird(const CreatureShape& sh, const CreatureMotion& m, engine::Pose& pose) {
-    const CreatureBones& b = sh.bones;
-    const float t = m.time, phase = m.walkPhase, amount = m.walkAmount;
-    const float breath = std::sin(t * engine::kTwoPi / 2.2f);
-    scale(pose, b.body, {1.0f + 0.015f * breath, 1.0f + 0.02f * breath, 1.0f});
-    // Waddle: legs alternate, the body rolls side to side, the head pumps. Swimming: the
-    // feet paddle under water and the body just bobs.
-    const float land = 1.0f - m.swim;
-    const float stride = std::sin(phase) * amount;
-    add(pose, b.legFL, {0.65f * stride, 0.0f, 0.0f});
-    add(pose, b.legFR, {-0.65f * stride, 0.0f, 0.0f});
-    add(pose, b.root, {-0.05f * amount * land, 0.0f, 0.14f * stride * land + 0.04f * std::sin(t * 1.9f) * m.swim});
-    pose.rootOffset.y += std::fabs(std::cos(phase)) * 0.025f * sh.height * amount * land +
-                         0.012f * sh.height * std::sin(t * 2.7f) * m.swim;
-    // Pecking: quick jabs down while grazing.
-    const float peck = std::pow(std::max(0.0f, std::sin(t * 5.5f)), 3.0f);
-    add(pose, b.body, {-0.3f * m.graze, 0.0f, 0.0f});
-    add(pose, b.neck, {-(0.3f + 0.8f * peck) * m.graze + 0.25f * std::sin(2.0f * phase) * amount + 0.15f * m.alert, 0.0f, 0.0f});
-    add(pose, b.head, {-0.2f * m.graze, engine::clamp(m.lookYaw, -1.2f, 1.2f) * (1.0f - m.graze) + 0.3f * twitch(t, 0.8f, 0.5f), 0.0f});
-    // Wings: tucked, flapping when running, knocked about or hurt.
-    const float flap = engine::clamp(m.run + m.air + m.hurt, 0.0f, 1.0f);
-    const float wing = 0.04f + flap * (0.55f + 0.5f * std::sin(t * 26.0f));
-    addPair(pose, b.wingR, b.wingL, {0.0f, 0.0f, wing});
-    add(pose, b.tail1, {0.05f * std::sin(t * 1.7f), 0.2f * std::sin(t * 4.0f) * (0.4f + amount), 0.0f});
+// At a gallop the left foot of a pair comes down this share of the cycle ahead of the right one.
+constexpr float kGallopLead = 0.14f;
 
-    if (m.windup > 0.001f) {
-        const float w = ease(m.windup);
-        add(pose, b.body, {0.2f * w, 0.0f, 0.0f});
-        add(pose, b.neck, {0.35f * w, 0.0f, 0.0f});
-        addPair(pose, b.wingR, b.wingL, {0.0f, 0.0f, 0.5f * w});
-    }
-    if (m.strike > 0.001f) {
-        const float s = std::sin(engine::clamp(m.strike, 0.0f, 1.0f) * engine::kPi);
-        pose.rootOffset.z -= 0.25f * sh.length * s;
-        add(pose, b.body, {-0.35f * s, 0.0f, 0.0f});
-        add(pose, b.neck, {-0.9f * s, 0.0f, 0.0f});
-    }
-    if (m.hurt > 0.001f) add(pose, b.body, {0.35f * m.hurt, 0.0f, 0.0f});
+// The share of a leaper's cycle this leg's foot is down for: it pushes off and is gone, so
+// less of what the leg reaches than a step takes.
+float leapShare(const SkeletonLimb& l, float stride) {
+    return engine::clamp(kLeapReach * footTravel(l) / stride, 0.06f, 0.5f);
 }
 
-void blob(const CreatureShape& sh, const CreatureMotion& m, engine::Pose& pose) {
-    const CreatureBones& b = sh.bones;
-    const float t = m.time, phase = m.walkPhase, amount = m.walkAmount;
-    const float s = std::sin(phase);
-    const float air = std::max(0.0f, s) * amount, contact = std::max(0.0f, -s) * amount;
-    pose.rootOffset.y += air * sh.hopHeight;
-    add(pose, b.root, {-0.18f * std::cos(phase) * amount, engine::clamp(m.lookYaw, -0.8f, 0.8f) * 0.4f, 0.0f});
-    float y = 1.0f + 0.04f * std::sin(t * 3.2f) * (1.0f - amount);  // idle wobble
-    y += -0.3f * contact + 0.16f * air + 0.08f * m.alert;
-    if (m.windup > 0.001f) {
-        const float w = ease(m.windup);
-        y -= 0.32f * w;
-        pose.rootOffset.z += 0.1f * sh.length * w;
+// Puts a leg's end joint on `target` (model space): the first two segments by two-bone IK,
+// their joint on the side it bends to at rest; a third (the foot of a leg that stands on
+// its toes) keeps its direction, turned `tilt` about the body's side axis. A one-segment
+// leg just points at the target. `parent` is the frame of the bone it hangs from.
+void solveLeg(const SkeletonLimb& l, bool left, const Mat4& parent, Vec3 parentRest, Vec3 target, float tilt, float loose,
+              engine::Pose& pose) {
+    const std::array<int, kMaxLimbSegments>& bones = left ? l.left : l.right;
+    std::array<Vec3, kMaxLimbSegments + 1> j = l.joint;
+    if (left) {
+        for (Vec3& p : j) p.x = -p.x;
     }
-    if (m.strike > 0.001f) {
-        const float k = std::sin(engine::clamp(m.strike, 0.0f, 1.0f) * engine::kPi);
-        y += 0.28f * k;
-        pose.rootOffset += Vec3{0.0f, 0.45f * sh.height, -0.5f * sh.length} * k;
+    const Mat4 body = rotationOf(parent);
+    const Vec3 hip = transformPoint(parent, j[0] - parentRest);
+    const Vec3 poleRest{0.0f, 0.0f, l.bend[0] >= 0.0f ? -1.0f : 1.0f};
+    const Vec3 side{1.0f, 0.0f, 0.0f};
+    const Vec3 d0 = normalize(j[1] - j[0]);
+    if (l.segments == 1) {
+        const Vec3 e0 = length(target - hip) > 1e-5f ? normalize(target - hip) : transformDir(body, d0);
+        const Vec3 x0 = across(d0, side, {0.0f, 0.0f, 1.0f}), x1 = across(e0, transformDir(body, side), transformDir(body, x0));
+        set(pose, bones[0], engine::eulerFromRotation(engine::transposedRotation(body) * between(x0, d0, x1, e0)));
+        // One bone has no knee to take up the difference: the stub gives a little instead,
+        // so its foot stays where it stepped while the body rolls over it.
+        const float give = std::clamp(length(target - hip) / std::max(l.length[0], 1e-4f), 0.75f, 1.3f);
+        scale(pose, bones[0], {give, give, give});
+        return;
     }
-    y -= 0.3f * m.hurt;
-    const float splat = ease(m.dead);
-    y = engine::lerp(y, 0.14f, splat);
-    Vec3 sc = squash(y);
-    sc.x += 0.25f * splat, sc.z += 0.25f * splat;
-    scale(pose, b.body, sc);
-}
-
-void mushroom(const CreatureShape& sh, const CreatureMotion& m, engine::Pose& pose) {
-    const CreatureBones& b = sh.bones;
-    const float t = m.time, phase = m.walkPhase, amount = m.walkAmount;
-    const float s = std::sin(phase);
-    const float air = std::max(0.0f, s) * amount, contact = std::max(0.0f, -s) * amount;
-    pose.rootOffset.y += air * sh.hopHeight;
-    add(pose, b.legFL, {0.6f * std::sin(phase) * amount, 0.0f, 0.0f});
-    add(pose, b.legFR, {-0.6f * std::sin(phase) * amount, 0.0f, 0.0f});
-    scale(pose, b.body, squash(1.0f - 0.15f * contact + 0.06f * air + 0.025f * std::sin(t * 2.6f)));
-    add(pose, b.body, {-0.3f * m.graze + 0.08f * std::cos(phase) * amount, engine::clamp(m.lookYaw, -0.8f, 0.8f) * 0.5f,
-                       0.05f * std::sin(t * 1.3f)});
-    add(pose, b.cap, {0.12f * std::sin(2.0f * phase) * amount + 0.03f * std::sin(t * 2.0f), 0.0f, 0.05f * std::sin(t * 1.7f)});
-    if (m.windup > 0.001f) {
-        const float w = ease(m.windup);
-        add(pose, b.body, {0.3f * w, 0.0f, 0.0f});
-        add(pose, b.cap, {0.2f * w, 0.0f, 0.0f});
+    // Where the two-bone part has to end: the target, or the top of the foot segment.
+    Vec3 end = target, e2;
+    if (l.segments == 3) {
+        const Vec3 d2 = normalize(j[3] - j[2]);
+        const float c = std::cos(tilt), s = std::sin(tilt);
+        e2 = normalize(lerp(Vec3{d2.x, d2.y * c - d2.z * s, d2.y * s + d2.z * c}, transformDir(body, d2), loose));
+        end = target - e2 * l.length[2];
     }
-    if (m.strike > 0.001f) {
-        const float k = std::sin(engine::clamp(m.strike, 0.0f, 1.0f) * engine::kPi);
-        pose.rootOffset += Vec3{0.0f, 0.2f * sh.height, -0.35f * sh.length} * k;
-        add(pose, b.body, {-0.55f * k, 0.0f, 0.0f});
+    const float upper = l.length[0], lower = l.length[1];
+    const Vec3 chordRest = normalize(j[2] - j[0]);
+    const Vec3 kneeRest = across(chordRest, poleRest, {0.0f, 0.0f, -1.0f});
+    const Vec3 planeRest = cross(chordRest, kneeRest);
+    Vec3 chord = end - hip;
+    // Short of its whole length the leg stops stretching, softly: pulled quite straight, its
+    // knee would snap about with every little change in where the foot is.
+    const float most = (upper + lower) * 0.992f, eases = (upper + lower) * 0.95f;
+    float stretched = length(chord);
+    if (stretched > eases) stretched = most - (most - eases) * std::exp(-(stretched - eases) / (most - eases));
+    const float reach = std::max(stretched, std::fabs(upper - lower) + 1e-4f);
+    chord = length(chord) > 1e-5f ? normalize(chord) : transformDir(body, chordRest);
+    // The knee stays on the side of the leg it bends to at rest, however the leg swings in
+    // its plane: a hinge. (Aiming it at a pole would flip a sharply folded leg, whose ankle
+    // passes the height of its hip when the body crouches.)
+    Vec3 plane = across(chord, transformDir(body, planeRest), transformDir(body, side));
+    Vec3 knee = cross(plane, chord);
+    const float a = (upper * upper - lower * lower + reach * reach) / (2.0f * reach);
+    const float h = std::sqrt(std::max(upper * upper - a * a, 0.0f));
+    // A folded leg whose foot is far behind (or ahead of) its hip would put its knee into
+    // the ground: there the knee turns out to the side instead, about the line from hip to
+    // foot, the nearer the ground it would come the farther (softly: it begins before it
+    // must, and only a knee that points down has anything to gain).
+    {
+        const float size = upper + lower;
+        const float clear = hip.y + chord.y * a + h * knee.y - 0.8f * l.thick[1];  // its height above where it may be
+        const float soft = 0.12f * size;
+        const float lift = soft * std::log1p(std::exp(std::min(-clear / soft, 30.0f)));  // how far it should come up
+        const float turn = 0.5f * engine::kPi * ease(lift / (0.35f * size)) * ease(-knee.y / 0.3f);
+        if (turn > 1e-5f) {
+            const Vec3 out = plane * ((plane.x < 0.0f) == left ? 1.0f : -1.0f);
+            knee = normalize(knee * std::cos(turn) + out * std::sin(turn));
+            plane = cross(chord, knee);
+        }
     }
-    if (m.hurt > 0.001f) add(pose, b.body, {0.35f * m.hurt, 0.0f, 0.0f});
-}
-
-// Lying on its side: the root rolls over and drops, legs stick out stiffly.
-void fallOver(const CreatureShape& sh, const engine::Rig& rig, const CreatureMotion& m, engine::Pose& pose) {
-    const CreatureBones& b = sh.bones;
-    engine::Pose dead(rig.size());
-    dead.rootOffset = {0.0f, -sh.lieDrop, 0.0f};
-    add(dead, b.root, {0.0f, 0.0f, m.deadSide * 1.45f});
-    addPair(dead, b.legFR, b.legFL, {0.25f, 0.0f, 0.2f});
-    addPair(dead, b.legBR, b.legBL, {-0.25f, 0.0f, 0.2f});
-    add(dead, b.neck, {-0.15f, 0.0f, 0.0f});
-    addPair(dead, b.wingR, b.wingL, {0.0f, 0.0f, 0.5f});
-    addPair(dead, b.earR, b.earL, {0.5f, 0.0f, -0.3f});
-    // The fall itself bounces a little at the end.
-    const float d = engine::clamp(m.dead, 0.0f, 1.0f);
-    const float fall = ease(d) + 0.08f * std::sin(d * engine::kPi * 2.0f) * d;
-    engine::blendPose(pose, dead, std::min(fall, 1.05f));
+    const Vec3 middle = hip + chord * a + knee * h;
+    const Vec3 e0 = normalize(middle - hip), e1 = normalize(hip + chord * reach - middle);
+    const Vec3 d1 = normalize(j[2] - j[1]);
+    const Mat4 r0 = between(planeRest, d0, plane, e0);
+    const Mat4 r1 = between(planeRest, d1, plane, e1);
+    set(pose, bones[0], engine::eulerFromRotation(engine::transposedRotation(body) * r0));
+    set(pose, bones[1], engine::eulerFromRotation(engine::transposedRotation(r0) * r1));
+    if (l.segments == 3) {
+        // The foot points where it was told to, its side as near the leg's as that allows
+        // (the knee may have turned the leg out from under it).
+        const Vec3 d2 = normalize(j[3] - j[2]);
+        const Mat4 r2 = between(across(d2, planeRest, side), d2, across(e2, plane, transformDir(body, side)), e2);
+        set(pose, bones[2], engine::eulerFromRotation(engine::transposedRotation(r1) * r2));
+    }
 }
 
 }  // namespace
@@ -239,22 +193,403 @@ CreatureMotion blendCreatureMotion(const CreatureMotion& from, const CreatureMot
     m.hurt = engine::lerp(from.hurt, to.hurt, t);
     m.dead = engine::lerp(from.dead, to.dead, t);
     m.swim = engine::lerp(from.swim, to.swim, t);
+    m.stride = engine::lerp(from.stride, to.stride, t);
     return m;
 }
 
-void animateCreature(const CreatureShape& shape, const engine::Rig& rig, const CreatureMotion& m, engine::Pose& pose) {
+void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const CreatureMotion& m, engine::Pose& pose) {
     pose.reset(rig.size());
-    switch (shape.plan) {
-        case BodyPlan::Quadruped: quadruped(shape, m, pose); break;
-        case BodyPlan::Bird: bird(shape, m, pose); break;
-        case BodyPlan::Blob: blob(shape, m, pose); break;
-        case BodyPlan::Mushroom: mushroom(shape, m, pose); break;
+    const Locomotion& mv = sh.move;
+    const float t = m.time, phase = m.walkPhase, amount = m.walkAmount, run = m.run;
+    const float cycle = phase / engine::kTwoPi;
+    const int root = sh.rootBone, head = sh.headBone;
+    const int n = sh.spineBones;
+    const bool legged = sh.legPairs > 0;
+    const float pep = engine::clamp(m.pep, 0.6f, 1.6f);
+    // How it goes, read from its body (locomotion.h): shares that blend.
+    const float leap = mv.leaps();                       // leaving the ground with every cycle
+    const float steps = legged ? 1.0f - mv.hop : 0.0f;   // stepping
+    const float wind = legged ? 0.0f : mv.slither;       // winding along
+    const float inch = legged ? 0.0f : mv.inch;          // gathering and reaching
+    // A waddler that carries its head ahead of it pumps it with its steps, and pecks.
+    const float bird = sh.legPairs == 1 ? mv.waddle * (1.0f - mv.upright) : 0.0f;
+    const bool soft = !legged && mv.bounce > 0.5f;       // a blob: it takes things by squashing, and splats
+    const float light = 1.0f - mv.heavy;
+    const float windup = m.windup > 0.001f ? ease(m.windup) : 0.0f;
+    const float strike = m.strike > 0.001f ? std::sin(engine::clamp(m.strike, 0.0f, 1.0f) * engine::kPi) : 0.0f;
+    const float land = 1.0f - m.swim;
+    const auto spine = [&](int i) { return i >= 0 && i < n ? sh.spine[static_cast<std::size_t>(i)] : -1; };
+    const int neck = std::clamp(sh.neckFrom, 0, std::max(n - 1, 0));
+
+    // What the cycle covers: the simulation's, or (a pose made by hand) what such a run takes.
+    const float stride = std::max(m.stride > 0.0f ? m.stride : strideAt(mv, speedAt(mv, run)), 1e-3f);
+
+    // Leg pairs front to back: who steps with whom follows from their order.
+    std::array<int, kMaxLimbPairs> order{};
+    int pairs = 0;
+    for (int k = 0; k < sh.limbCount; ++k) {
+        if (sh.limbs[static_cast<std::size_t>(k)].kind == LimbKind::Leg) order[static_cast<std::size_t>(pairs++)] = k;
     }
-    if (m.dead > 0.001f && shape.plan != BodyPlan::Blob) fallOver(shape, rig, m, pose);
+    engine::sortFew(order.begin(), order.begin() + pairs, [&](int a, int b) {
+        return sh.limbs[static_cast<std::size_t>(a)].joint[0].z < sh.limbs[static_cast<std::size_t>(b)].joint[0].z;
+    });
+    // A heavy body keeps to its trot longer before it bounds.
+    const float gallop = pairs == 2 ? ease(run) * (1.0f - 0.45f * mv.heavy) : 0.0f;
+    // A gallop is front pair, flight, hind pair, flight. After the front feet have pushed
+    // off the body is gathered: its back arched, the front legs folded back under it and
+    // the hind ones swinging ahead past them. After the hind feet have, it is stretched
+    // out: the back hollow, the front legs reaching ahead, the hind ones trailing. The
+    // lighter the body, the more of both, and the higher it flies between.
+    // (Legs out at its sides don't bound: such a body keeps to its scuttle.)
+    const float bounding = gallop * steps * amount * land * (0.3f + 0.7f * light) * (1.0f - mv.sprawl);
+    float flightAt = 0.0f, flightUp = 0.0f;  // the gathered flight's place in the cycle (radians); how high the body is now
+    if (bounding > 0.0f) {
+        const auto down = [&](int o) {
+            return engine::clamp(footTravel(sh.limbs[static_cast<std::size_t>(order[static_cast<std::size_t>(o)])]) / stride, 0.06f, 0.65f);
+        };
+        // A flight lasts from a pair's last foot leaving the ground to the other pair's
+        // first foot landing; the longer it lasts, the higher it goes. With a foot down the
+        // body is where its legs hold it.
+        const auto arc = [&](float from, float to) {
+            const float span = to - from, at = fract(cycle - from);
+            if (span <= 0.02f || at >= span) return 0.0f;
+            const float up = std::sin(engine::kPi * at / span), k = std::min(1.0f, (span - 0.02f) / 0.25f);
+            return up * up * k * k * (3.0f - 2.0f * k);
+        };
+        const float front = down(0), hind = down(1);
+        flightAt = engine::kPi * (front + 0.5f - kGallopLead);
+        flightUp = 0.34f * sh.legLength * pep * bounding * gallop *
+                   (arc(front, 0.5f - kGallopLead) + arc(0.5f + hind, 1.0f - kGallopLead));
+    }
+
+    // --- the body: how it carries itself through its cycle ---
+    const float s = std::sin(phase), c = std::cos(phase);
+    // A leaper is on the ground for as long as its pushing legs reach under it at this
+    // stride, and in the air for the rest of the cycle (a body without legs: half and
+    // half). Its leap has a phase of its own: 0..pi through the air, pi..2 pi down,
+    // landing at the cycle's half.
+    float grounded = 0.5f;
+    if (legged && leap > 0.0f) {
+        grounded = 0.0f;
+        for (int k = 0; k < sh.limbCount; ++k) {
+            const SkeletonLimb& l = sh.limbs[static_cast<std::size_t>(k)];
+            if (l.kind == LimbKind::Leg) grounded = std::max(grounded, leapShare(l, stride));
+        }
+    }
+    const float landed = fract(cycle + 0.5f);
+    const float leapPhase = landed < grounded ? engine::kPi * (1.0f + landed / grounded) : engine::kPi * (landed - grounded) / (1.0f - grounded);
+    const float airborne = std::max(0.0f, std::sin(leapPhase)) * amount * leap;
+    const float contact = std::max(0.0f, -std::sin(leapPhase)) * amount * leap;
+    float squashY = 1.0f;
+    if (leap > 0.0f) {
+        // Up through the air; down, and gathering for the next, on the ground: the springier
+        // its legs, the deeper it crouches before it goes, as far as the time it is down
+        // for lets it (it sinks no faster than it came down).
+        const float height = leapHeight(mv, run) * pep;
+        pose.rootOffset.y += airborne * height;
+        if (legged) {
+            const float crouch = std::min((0.06f + 0.3f * mv.spring) * sh.legLength, 0.5f * sh.clearance);
+            pose.rootOffset.y -= contact * std::min(crouch, height * grounded / (1.0f - grounded));
+        }
+        add(pose, root, {(legged ? 0.28f : -0.14f) * std::cos(leapPhase) * amount * leap, 0.0f, 0.0f});
+        squashY += -0.26f * contact + 0.14f * airborne;
+    }
+    if (steps > 0.0f) {
+        const float w = steps * amount * land;
+        const float beat = std::fabs(s);  // two steps a cycle
+        // It sinks a little into its stride and rises over each planted leg; at a run a
+        // light body leaves the ground, a heavy one hardly.
+        pose.rootOffset.y += (-kStrideSink * sh.legLength + beat * 0.02f * sh.height * (1.0f + 1.5f * run * light) * pep) * w;
+        if (sh.legPairs == 1) {
+            // On two legs the weight goes over each planted foot (the right one while the
+            // cycle's first half runs): short legs under a wide body roll it there, a
+            // waddle; an upright body leans into its stride instead.
+            const float roll = 0.04f + 0.12f * mv.waddle + 0.04f * mv.heavy;
+            add(pose, root, {(-0.05f - (0.01f + 0.1f * run) * (1.0f - mv.waddle)) * w, 0.0f, -roll * s * w});
+            pose.rootOffset.x += (0.15f + 0.3f * std::max(mv.waddle, mv.heavy)) * sh.radius * 0.5f * s * w;
+        } else {
+            // More legs: a gallop rocks; a trot's shoulders and hips sway against each other.
+            add(pose, root, {0.1f * std::sin(phase + 0.4f) * run * w * (0.4f + 0.6f * light), 0.05f * s * w * (1.0f - run), 0.0f});
+            for (int i = 0; i < n; ++i) {
+                add(pose, spine(i), {-0.06f * std::sin(phase + 0.9f) * run * w, -0.1f * s * w * (1.0f - run) / static_cast<float>(n), 0.0f});
+            }
+            if (bounding > 0.0f) {
+                // The flights, and the back between them: the rump and the chest tip toward
+                // each other (gathered) and away (stretched out), the neck keeping the head level.
+                pose.rootOffset.y += flightUp;
+                if (neck > 0) {
+                    const float arch = 0.26f * bounding * std::cos(phase - flightAt);
+                    const auto carried = static_cast<float>(n - neck + 1);
+                    add(pose, root, {arch, 0.0f, 0.0f});
+                    for (int i = 0; i < neck; ++i) add(pose, spine(i), {-2.0f * arch / static_cast<float>(neck), 0.0f, 0.0f});
+                    for (int i = neck; i < n; ++i) add(pose, spine(i), {arch / carried, 0.0f, 0.0f});
+                    add(pose, head, {arch / carried, 0.0f, 0.0f});
+                }
+            }
+            // Weight: the hips roll over the planted hind foot and the shoulders the other
+            // way over the front one, the head staying level.
+            const float shift = (0.05f * mv.heavy + 0.11f * mv.waddle) * (1.0f - 0.6f * run) * s * w;
+            if (neck > 0) {
+                add(pose, root, {0.0f, 0.0f, shift});
+                add(pose, spine(neck - 1), {0.0f, 0.0f, -2.0f * shift});
+                add(pose, spine(neck), {0.0f, 0.0f, shift});
+            }
+            // Legs out at its sides: the hips turn one way and the shoulders the other with
+            // every step, the spine bending between them and the neck straightening it out.
+            // (The first spine bone leaves the rump with the hips' turn, the last one before
+            // the shoulders arrives with theirs: the shoulders stay over the line it walks.)
+            if (mv.sprawl > 0.0f && neck > 1) {
+                const float bend = 0.34f * mv.sprawl * c * w;
+                add(pose, root, {0.0f, -bend, 0.0f});
+                for (int i = 1; i < neck; ++i) add(pose, spine(i), {0.0f, 2.0f * bend / static_cast<float>(neck - 1), 0.0f});
+                for (int i = neck; i < n; ++i) add(pose, spine(i), {0.0f, -bend / static_cast<float>(n - neck), 0.0f});
+            }
+        }
+    }
+    float reachZ = 1.0f;  // an incher's stretch along itself
+    if (!legged) {
+        // No legs. A long body winds: a wave of turns runs down the spine from the head and
+        // on down the tail, as many bones as it has sharing about one wave, the middle of
+        // the body keeping its line.
+        if (wind > 0.0f) {
+            const float w = wind * amount;
+            const int bones = n + sh.tailBones;
+            const float k = engine::kTwoPi / static_cast<float>(std::max(bones, 3)) * 1.15f;
+            const float swing = (bones >= 5 ? 0.5f : 0.38f) * w;
+            float turned = 0.0f, drift = 0.0f, sum = 0.0f;
+            std::array<float, kMaxSpineBones> turn{};
+            for (int i = 0; i < n; ++i) {
+                turn[static_cast<std::size_t>(i)] = swing * std::sin(phase + k * static_cast<float>(i + 1));
+                sum += turn[static_cast<std::size_t>(i)];
+            }
+            const float lead = -0.5f * sum - 0.5f * swing * std::sin(phase);
+            turned = lead;
+            for (int i = 0; i < n; ++i) {
+                turned += turn[static_cast<std::size_t>(i)];
+                const float bone = length(sh.joints[static_cast<std::size_t>(i + 1)] - sh.joints[static_cast<std::size_t>(i)]);
+                drift += -bone * std::sin(turned) * (1.0f - (static_cast<float>(i) + 0.5f) / static_cast<float>(n));
+                add(pose, spine(i), {0.0f, turn[static_cast<std::size_t>(i)], 0.0f});
+            }
+            add(pose, root, {0.0f, lead, 0.0f});
+            pose.rootOffset.x -= drift;
+        }
+        // In between it inches: it gathers itself up and reaches out again.
+        if (inch > 0.0f) {
+            const float w = inch * amount;
+            reachZ = 1.0f + 0.2f * s * w;
+            for (int i = 0; i < n && n > 1; ++i) {
+                add(pose, spine(i), {0.2f * std::sin(phase - engine::kTwoPi * static_cast<float>(i) / static_cast<float>(n)) * w, 0.0f, 0.0f});
+            }
+        }
+    }
+    pose.rootOffset.y += 0.012f * sh.height * std::sin(t * 2.7f) * m.swim;
+    add(pose, root, {0.0f, 0.0f, 0.04f * std::sin(t * 1.9f) * m.swim});
+
+    // --- the neck and the head: grazing, alert, looking ---
+    const auto bones = static_cast<float>(n - neck + 1);  // the neck's, and the head
+    const float peck = bird * std::pow(std::max(0.0f, std::sin(t * 5.5f)), 3.0f);
+    const float down = sh.graze * m.graze * (1.0f - 0.3f * peck) / bones;
+    const float chew = 0.05f * std::sin(t * 9.0f) * m.graze;
+    const float look = engine::clamp(m.lookYaw, -1.0f, 1.0f) * (1.0f - m.graze);
+    if (soft) {
+        add(pose, root, {0.0f, 0.4f * look, 0.0f});
+    } else {
+        for (int i = neck; i < n; ++i) {
+            add(pose, spine(i), {-down + (0.15f * m.alert - 0.1f * run * amount) / (bones - 1.0f), 0.3f * look / (bones - 1.0f), 0.0f});
+        }
+        add(pose, head, {-down + chew + (0.03f + 0.2f * bird) * std::sin(2.0f * phase) * amount + 0.02f * std::sin(t * 0.7f),
+                         0.7f * look + 0.3f * bird * twitch(t, 0.8f, 0.5f), 0.0f});
+    }
+
+    // --- attacks and hits: gather back and low, lunge with the head up, recoil ---
+    float lunge = 0.0f;  // how far the lunge carries the body, for the feet to follow some of it
+    if (soft) {
+        squashY += 0.04f * std::sin(t * 3.2f) * (1.0f - amount) + 0.08f * m.alert - 0.32f * windup + 0.28f * strike - 0.3f * m.hurt;
+        pose.rootOffset += Vec3{0.0f, 0.0f, 0.1f * sh.length} * windup + Vec3{0.0f, 0.45f * sh.height, -0.5f * sh.length} * strike;
+    } else {
+        lunge = 0.1f * sh.length * windup - 0.22f * sh.length * strike + 0.08f * sh.length * m.hurt;
+        pose.rootOffset += Vec3{0.0f, -0.05f * sh.height * windup + 0.04f * sh.height * strike, lunge};
+        add(pose, root, {0.12f * windup - 0.15f * strike + 0.2f * m.hurt, 0.0f, 0.0f});
+        add(pose, spine(neck), {-0.35f * windup + 0.3f * strike, 0.0f, 0.0f});
+        add(pose, head, {0.25f * strike + 0.25f * m.hurt, 0.0f, 0.0f});
+    }
+
+    // --- squash and stretch: the first spine bone carries the whole body ---
+    bool legsOnRoot = true;
+    for (int k = 0; k < sh.limbCount; ++k) legsOnRoot = legsOnRoot && sh.limbs[static_cast<std::size_t>(k)].at == 0;
+    const float splat = soft && m.dead > 0.001f ? ease(m.dead) : 0.0f;
+    if (!legged || (leap > 0.0f && legsOnRoot)) {
+        if (legged) squashY = 1.0f + 0.5f * (squashY - 1.0f) + 0.025f * std::sin(t * 2.6f) * std::min(1.0f, 4.0f * leap);
+        squashY = engine::lerp(squashY, 0.14f, splat);
+        Vec3 sc = squash(squashY);
+        sc.x += 0.25f * splat, sc.z += 0.25f * splat;
+        sc = {sc.x / std::sqrt(reachZ), sc.y / std::sqrt(reachZ), sc.z * reachZ};
+        scale(pose, spine(0), sc);
+        if (!legged) {
+            // Scaled about the rump: keep its underside on the ground and its middle in place.
+            const Vec3 middle = (sh.joints[static_cast<std::size_t>(n)] - sh.joints[0]) * 0.5f;
+            pose.rootOffset += Vec3{0.0f, -sh.bodyY * (1.0f - sc.y), -middle.z * (sc.z - 1.0f)};
+        }
+    }
+
+    // --- the tail: a lazy wag, raised when running or alert; a bird's quick waggle; a winding
+    // body's carries its wave on; an upright strider's swings against its steps ---
+    const float wagging = std::max(0.0f, 1.0f - bird - wind);
+    for (int i = 0; i < sh.tailBones; ++i) {
+        const auto k = static_cast<float>(i);
+        const int bone = sh.tail[static_cast<std::size_t>(i)];
+        const float share = 1.0f / std::sqrt(static_cast<float>(sh.tailBones));
+        Vec3 turn{};
+        if (bird > 0.0f) {
+            turn += Vec3{i == 0 ? 0.05f * std::sin(t * 1.7f) : 0.0f, 0.2f * std::sin(t * 4.0f - 0.8f * k) * (0.4f + amount), 0.0f} * bird;
+        }
+        if (wind > 0.0f) {
+            const float wave = engine::kTwoPi / static_cast<float>(std::max(n + sh.tailBones, 3)) * 1.15f;
+            turn += Vec3{0.0f, -(i == 0 ? 0.25f : 0.5f) * std::sin(phase - wave * k) * amount + 0.1f * std::sin(t * 1.4f - 0.7f * k), 0.0f} * wind;
+        }
+        if (wagging > 0.0f) {
+            const float wag = 0.32f * std::sin(t * 2.6f - 0.9f * k) * (0.6f + 0.4f * amount) * share + (i == 0 ? 0.5f * twitch(t, 0.9f, 1.0f) : 0.0f);
+            const float raise = i == 0 ? -0.35f * run - 0.25f * m.alert + 0.04f * std::sin(t * 1.3f) : -0.1f * run * share;
+            turn += Vec3{raise + 0.12f * std::sin(2.0f * phase - 0.8f * k) * amount * share, wag, 0.0f} * wagging;
+        }
+        turn.y += 0.3f * mv.upright * s * amount * steps * share;
+        add(pose, bone, turn);
+    }
+
+    // --- ears: flicks, pricked when alert, pinned back when running or hurt ---
+    const float back = 0.35f * run + 0.6f * m.hurt + 0.4f * windup - 0.2f * m.alert + 0.25f * airborne;
+    add(pose, sh.earR, {back, 0.0f, -0.25f * twitch(t, 1.3f, 0.0f) + 0.04f * std::sin(t * 2.1f)});
+    add(pose, sh.earL, engine::mirrorRotation({back, 0.0f, -0.25f * twitch(t, 1.1f, 2.0f) + 0.04f * std::sin(t * 2.3f)}));
+
+    // --- wings and arms ---
+    // Big wings on a light body beat with every leap and at a run.
+    const float flap = engine::clamp(run * amount + m.air + m.hurt + mv.flutter * std::max(airborne, 0.5f * run * amount), 0.0f, 1.0f);
+    for (int k = 0; k < sh.limbCount; ++k) {
+        const SkeletonLimb& l = sh.limbs[static_cast<std::size_t>(k)];
+        if (l.kind == LimbKind::Wing) {
+            // Folded along the body; they shiver open now and then, half open when it's alert
+            // or gathering to strike, and open wide and beat when it runs or is thrown.
+            const float shiver = twitch(t, 0.55f, 1.7f + static_cast<float>(k));
+            const float open = engine::clamp(std::max(flap, 0.6f * shiver + 0.3f * m.alert + 0.5f * windup), 0.0f, 1.0f);
+            const float beat = std::sin(t * engine::lerp(17.0f, 26.0f, bird));
+            addPair(pose, l.right[0], l.left[0], {0.0f, 0.95f * open, open * (0.25f + 0.45f * beat)});
+            if (l.segments > 1) addPair(pose, l.right[1], l.left[1], {0.0f, -0.35f * open, 0.0f});
+        } else if (l.kind == LimbKind::Arm) {
+            // Arms swing against the legs and come up to strike.
+            const float swing = (0.5f + 0.3f * mv.upright) * s * amount * steps;
+            const float tuck = 0.5f * contact - 0.4f * airborne;
+            add(pose, l.right[0], {swing + tuck + 0.5f * windup + 0.9f * strike, 0.0f, 0.0f});
+            add(pose, l.left[0], {-swing + tuck + 0.5f * windup + 0.9f * strike, 0.0f, 0.0f});
+            if (l.segments > 1) addPair(pose, l.right[1], l.left[1], {0.25f * amount + 0.4f * windup, 0.0f, 0.0f});
+        }
+    }
+
+    // --- death: it falls onto its side (the soft ones splat instead) ---
+    float fall = 0.0f;
+    if (m.dead > 0.001f && !soft) {
+        const float d = engine::clamp(m.dead, 0.0f, 1.0f);
+        fall = std::min(ease(d) + 0.08f * std::sin(d * engine::kPi * 2.0f) * d, 1.05f);  // it bounces a little at the end
+        for (Vec3& r : pose.rotation) r = r * (1.0f - std::min(fall, 1.0f));
+        for (Vec3& sc : pose.scale) sc = lerp(sc, Vec3{1.0f, 1.0f, 1.0f}, std::min(fall, 1.0f));
+        pose.rootOffset = pose.rootOffset * (1.0f - std::min(fall, 1.0f)) + Vec3{0.0f, -sh.lieDrop * fall, 0.0f};
+        add(pose, root, {0.0f, 0.0f, m.deadSide * 1.45f * fall});
+        add(pose, spine(neck), {-0.15f * fall, 0.0f, 0.0f});
+        addPair(pose, sh.earR, sh.earL, {0.5f * fall, 0.0f, -0.3f * fall});
+    }
+
+    // --- legs: every foot goes where its step puts it, and the leg reaches for it ---
+    if (!legged) return;
+    std::array<Mat4, kMaxCreatureBones> frames;
+    if (rig.size() > frames.size()) return;
+    engine::boneTransforms(rig, pose, std::span<Mat4>(frames.data(), rig.size()));
+    // Feet either step or push off together: a body between the two ways of going takes
+    // the one it has more of (blending the two would plant no foot anywhere), so the
+    // change from one to the other is quick, though never a switch.
+    const float pushing = engine::clamp((mv.hop - 0.35f) / 0.3f, 0.0f, 1.0f);
+    const float together = pushing * pushing * (3.0f - 2.0f * pushing);
+    const float loose = engine::clamp(std::max({std::min(fall, 1.0f), 0.85f * m.air, m.swim}), 0.0f, 1.0f);
+    for (int o = 0; o < pairs; ++o) {
+        const SkeletonLimb& l = sh.limbs[static_cast<std::size_t>(order[static_cast<std::size_t>(o)])];
+        const Mat4& parent = frames[static_cast<std::size_t>(l.parent)];
+        const Vec3 parentRest = rig.restPivot(l.parent);
+        const float hipHeight = std::max(l.joint[0].y, 0.02f);
+        // A planted foot moves back under the body exactly as fast as the body goes, for as
+        // long as its leg reaches: that is the share of the cycle it stays down. What the
+        // body covers beyond it, it covers with that foot in the air.
+        const float travel = footTravel(l);
+        const float plantedStep = engine::clamp(travel / stride, 0.06f, 0.65f);
+        const float plantedLeap = leapShare(l, stride);
+        for (int side = 0; side < 2; ++side) {
+            const bool left = side == 1;
+            Vec3 foot = l.joint[static_cast<std::size_t>(l.segments)];
+            if (left) foot.x = -foot.x;
+            // In the air, afloat or dead it hangs as the body carries it (paddling in the water).
+            Vec3 hanging = transformPoint(parent, foot - parentRest);
+            hanging.z += 0.3f * hipHeight * std::sin(t * 6.0f + (left ? engine::kPi : 0.0f)) * m.swim;
+            Vec3 target = foot;
+            float tilt = 0.0f;
+            if (together < 1.0f) {
+                // When this foot steps: two legs alternate; four trot in diagonal pairs and
+                // gallop front pair then hind pair; six go in tripods.
+                float when = 0.0f;
+                if (pairs == 2) {
+                    const float trot = (o == 0) == left ? 0.5f : 0.0f;
+                    const float bound = (o == 0 ? 0.0f : 0.5f) + (left ? kGallopLead : 0.0f);
+                    when = engine::lerp(trot == 0.0f && bound > 0.5f ? 1.0f : trot, bound, gallop);
+                } else {
+                    when = (o % 2 == 1 ? 0.5f : 0.0f) + (left ? 0.5f : 0.0f);
+                }
+                const float at = fract(cycle + when);
+                const Step step = stepAt(at, plantedStep);
+                float lift = step.lift * (0.18f + 0.14f * run + 0.2f * bounding) * (1.0f - 0.35f * mv.heavy) * hipHeight * amount;
+                float reach = 0.0f;
+                if (bounding > 0.0f && at > plantedStep) {
+                    // Bounding, a foot in the air does more than come forward: it trails on
+                    // behind where it pushed off, then reaches out ahead of where it will
+                    // land and comes back to meet the ground; and it flies with the body.
+                    const float w = (at - plantedStep) / (1.0f - plantedStep);
+                    const float trail = std::sin(engine::kPi * std::min(2.0f * w, 1.0f)), ahead = std::sin(engine::kPi * std::max(2.0f * w - 1.0f, 0.0f));
+                    reach = travel * bounding * ((o == 0 ? 0.35f : 0.55f) * trail * trail - (o == 0 ? 0.55f : 0.35f) * ahead * ahead);
+                    lift += flightUp * ease(std::min(1.0f, 3.0f * step.lift));
+                }
+                target = foot + Vec3{0.0f, lift, step.z * plantedStep * stride * amount + reach + 0.6f * lunge};
+                tilt = -0.5f * step.z - 0.45f * step.lift;
+            }
+            if (together > 0.0f) {
+                // Leapers come down on every foot at once and push off, the front pair a
+                // moment ahead (it only catches the landing): each foot is planted for as long
+                // as its own leg reaches. Off the ground the feet are carried: they trail a
+                // little behind, then come forward for the landing.
+                const float ahead = pairs > 1 && o == 0 ? std::min(0.08f, 0.75f * plantedLeap) : 0.0f;
+                const Step step = stepAt(fract(cycle + 0.5f + ahead), plantedLeap);
+                const float reach = plantedLeap * stride * amount;
+                Vec3 leaping = foot + Vec3{0.0f, step.lift * 0.2f * hipHeight * amount, step.z * reach + 0.6f * lunge};
+                const float carried = 0.85f * ease(std::min(1.0f, 1.3f * step.lift * amount * leap));
+                leaping = lerp(leaping, hanging + Vec3{0.0f, 0.0f, 0.6f * step.z * reach}, carried);
+                target = lerp(target, leaping, together);
+                // (Down, the foot lies as it stands: it has no time to roll from heel to toe.)
+                tilt = engine::lerp(tilt, -(0.45f + 0.5f * step.z) * step.lift, together);
+            }
+            target = lerp(target, hanging, loose);
+            solveLeg(l, left, parent, parentRest, target, tilt * amount * (1.0f - loose), loose, pose);
+        }
+        if (fall > 0.0f) addPair(pose, l.right[0], l.left[0], {(o == 0 ? 0.25f : -0.25f) * fall, 0.0f, 0.2f * fall});
+    }
 }
 
 engine::Mat4 creatureWorld(Vec3 position, float yaw, float scale) {
     return engine::translation(position) * engine::rotationY(yaw) * engine::scaling({scale, scale, scale});
+}
+
+CreatureShadow creatureShadow(const CreatureShape& shape) {
+    const float round = std::max(shape.radius, 0.3f * shape.length) * 1.1f;
+    const float across = std::max(-shape.boundsMin.x, shape.boundsMax.x), along = 0.5f * (shape.boundsMax.z - shape.boundsMin.z);
+    CreatureShadow s;
+    s.halfLength = std::max(round, 0.82f * along);
+    s.halfWidth = std::clamp(0.9f * across, 0.55f * round, round);
+    // (A body about as long as it is wide keeps its disc where it was.)
+    s.center = s.halfLength > round ? 0.5f * (shape.boundsMin.z + shape.boundsMax.z) : 0.0f;
+    return s;
 }
 
 }  // namespace rpg

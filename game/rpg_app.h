@@ -24,6 +24,7 @@
 #include "game/crafting/workshop.h"
 #include "game/equipment/equipment.h"
 #include "game/creatures/bestiary.h"
+#include "game/creatures/creature_aura.h"
 #include "game/creatures/creature_view.h"
 #include "game/creatures/creatures.h"
 #include "game/env/ambient_life.h"
@@ -397,7 +398,11 @@ private:
     CreatureView creatureView_;
     CreatureEvents creatureEvents_;
     Bestiary bestiary_;
+    BestiaryPage bestiaryPage_;
     bool bestiaryDirty_ = true;
+    bool bestiaryLogged_ = false;
+    void applyCreaturesPage();  // --creatures-page, --genome
+    void tickBestiary(engine::AppContext& ctx);
     // Combat: weapon data, the player's fighting, its drawing, and the effects.
     Weapons weapons_;
     PlayerCombat combat_;

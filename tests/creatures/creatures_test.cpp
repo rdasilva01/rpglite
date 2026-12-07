@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "engine/core/file.h"
+#include "engine/math/hash.h"
 #include "engine/math/scalar.h"
 #include "engine/platform/time.h"
 #include "engine/proc/material_library.h"
@@ -14,7 +16,9 @@
 #include "game/creatures/creature_anim.h"
 #include "game/creatures/creature_builder.h"
 #include "game/creatures/creature_db.h"
+#include "game/creatures/creature_genes.h"
 #include "game/creatures/creature_spawn.h"
+#include "game/creatures/world_animals.h"
 #include "game/creatures/creatures.h"
 #include "game/items/loot.h"
 #include "game/world/settlements.h"
@@ -41,7 +45,10 @@ const CreatureDb& gameDb() {
 // Small species for behaviour tests, so tuning the game's data doesn't break them.
 const char* kTestSpecies = R"(
 creature grazer
-  body quadruped
+  spine 0.16x0.17 0.3 0.18x0.19 0.26 0.14x0.14
+  head muzzle=0.1
+  legs at=0 length=0.16,0.16
+  legs at=1 length=0.16,0.16
   paint body=Cream
   temper skittish
   speed 1 5
@@ -51,7 +58,10 @@ creature grazer
   loot test_drop
 
 creature hunter
-  body quadruped
+  spine 0.16x0.17 0.3 0.18x0.19 0.26 0.14x0.14
+  head muzzle=0.1
+  legs at=0 length=0.16,0.16
+  legs at=1 length=0.16,0.16
   paint body=Stone
   temper aggressive
   speed 1.5 7
@@ -60,7 +70,10 @@ creature hunter
   group alone 1
 
 creature tusker
-  body quadruped
+  spine 0.16x0.17 0.3 0.18x0.19 0.26 0.14x0.14
+  head muzzle=0.1
+  legs at=0 length=0.16,0.16
+  legs at=1 length=0.16,0.16
   temper neutral
   speed 1.2 5.5
   attack damage=10 range=0.8 cooldown=1.8 windup=0.5 knockback=6
@@ -142,11 +155,42 @@ float lowestPoint(const CreatureBuild& b, const engine::Pose& pose) {
     return low;
 }
 
+// What every built creature must be: a mesh on a rig within the bone budget, standing on
+// its feet, its triangles facing out.
+void checkBuild(const CreatureBuild& b) {
+    CHECK_FALSE(b.mesh.vertices.empty());
+    CHECK(b.rig.size() <= static_cast<std::size_t>(kMaxCreatureBones));
+    CHECK(static_cast<std::size_t>(kMaxCreatureBones) <= static_cast<std::size_t>(kMaxCharacterBones));
+    bool bonesOk = true;
+    for (const engine::SkinnedVertex& v : b.mesh.vertices) bonesOk = bonesOk && v.bone < b.rig.size();
+    CHECK(bonesOk);
+    // Standing on its feet, not floating, not sunk.
+    CHECK(b.shape.boundsMin.y > -0.02f);
+    CHECK(b.shape.boundsMin.y < 0.03f);
+    CHECK(b.shape.height > 0.15f);
+    CHECK(b.shape.boundsMax.y >= b.shape.height - 0.01f);
+    // Counter-clockwise faces are fronts: each triangle's face normal agrees with its
+    // vertices' (a mirrored part with its winding left as it was would fail this).
+    int inward = 0, counted = 0;
+    const auto& idx = b.mesh.indices;
+    for (std::size_t i = 0; i + 2 < idx.size(); i += 3) {
+        const engine::SkinnedVertex& a = b.mesh.vertices[idx[i]];
+        const engine::SkinnedVertex& c = b.mesh.vertices[idx[i + 1]];
+        const engine::SkinnedVertex& d = b.mesh.vertices[idx[i + 2]];
+        const Vec3 face = engine::cross(c.position - a.position, d.position - a.position);
+        if (engine::length(face) < 1e-7f) continue;  // a pole's sliver
+        ++counted;
+        if (engine::dot(face, a.normal + c.normal + d.normal) < 0.0f) ++inward;
+    }
+    CHECK(counted > 0);
+    CHECK(inward * 100 <= counted);  // (a few slivers at poles and tips may disagree)
+}
+
 }  // namespace
 
 // --- data ---------------------------------------------------------------------------------------
 
-TEST_CASE("creatures: the data file parses, names real materials and loot, and every species builds") {
+TEST_CASE("creatures: the data file parses, names real materials and loot, and every family builds") {
     const std::optional<std::string> text = engine::readTextFile(RPGLITE_ASSET_DIR "/data/creatures.txt");
     REQUIRE(text);
     CreatureDb db;
@@ -155,26 +199,41 @@ TEST_CASE("creatures: the data file parses, names real materials and loot, and e
     for (const std::string& e : errors) MESSAGE(e);
     CHECK(db.size() >= 10);
     std::set<CreatureKind> kinds;
-    std::set<BodyPlan> plans;
+    std::set<Manner> manners;
+    std::set<int> legPairs;
+    std::set<std::uint32_t> keys;
     for (const CreatureDef& def : db.species()) {
         kinds.insert(def.kind);
-        plans.insert(def.plan);
+        manners.insert(creatureShape(def).move.manner);
+        legPairs.insert(creatureShape(def).legPairs);
+        keys.insert(def.key());
+        CHECK(db.indexOfKey(def.key()) == db.indexOf(def.id));
     }
     CHECK(kinds.size() == 2);
-    CHECK(plans.size() == 4);
+    CHECK(manners.size() >= 4);   // walkers, hoppers, waddlers and bouncers: each by its body
+    CHECK(legPairs.size() == 3);  // none (the slime), two legs and four
+    CHECK(keys.size() == db.size());  // no two families share a key
 
-    // Materials and loot tables it names exist.
+    // Materials and loot tables it names exist; so does every coat in every palette color
+    // (an element may recolor any part).
     const std::optional<std::string> materials = engine::readTextFile(RPGLITE_ASSET_DIR "/data/materials.txt");
     REQUIRE(materials);
     engine::MaterialLibrary library;
     std::vector<std::string> materialErrors;
     CHECK(engine::parseMaterialLibrary(*materials, [](std::string_view name) { return findColor(name); }, library,
                                        materialErrors));
-    for (const std::string& name : db.materials()) {
-        const bool found = std::any_of(library.materials.begin(), library.materials.end(),
-                                       [&](const auto& m) { return m.name == name; });
-        CHECK_MESSAGE(found, "missing material ", name);
+    const auto hasMaterial = [&](const std::string& name) {
+        return std::any_of(library.materials.begin(), library.materials.end(), [&](const auto& m) { return m.name == name; });
+    };
+    for (const std::string& name : db.materials()) CHECK_MESSAGE(hasMaterial(name), "missing material ", name);
+    for (int c = 0; c < static_cast<int>(Pal::Count); ++c) {
+        for (const char* coat : {"fur", "feathers", "wool"}) {
+            const std::string name = coatMaterial(coat, static_cast<Pal>(c));
+            CHECK_MESSAGE(hasMaterial(name), "missing material ", name);
+        }
     }
+    // Few enough layers for one texture array on any GL 3.3 driver.
+    CHECK(library.materials.size() <= 256);
     const std::optional<std::string> lootText = engine::readTextFile(RPGLITE_ASSET_DIR "/data/loot.txt");
     REQUIRE(lootText);
     LootTables loot;
@@ -186,49 +245,76 @@ TEST_CASE("creatures: the data file parses, names real materials and loot, and e
 
     for (const CreatureDef& def : db.species()) {
         INFO(def.id);
-        for (const std::uint32_t features : {0u, allFeatures(def)}) {
-            for (int look = 0; look < static_cast<int>(def.looks.size()); ++look) {
-                const CreatureBuild b = buildCreature(def, look, features, {});
-                CHECK_FALSE(b.mesh.vertices.empty());
-                CHECK(b.rig.size() <= static_cast<std::size_t>(kMaxCharacterBones));
-                for (const engine::SkinnedVertex& v : b.mesh.vertices) CHECK(v.bone < b.rig.size());
-                // Standing on its feet, not floating, not sunk.
-                CHECK(b.shape.boundsMin.y > -0.02f);
-                CHECK(b.shape.boundsMin.y < 0.03f);
-                CHECK(b.shape.height > 0.15f);
-                CHECK(b.shape.boundsMax.y >= b.shape.height - 0.01f);
-            }
+        // The family's typical member.
+        const Genome base = baseGenome(def);
+        CHECK(validGenome(base));
+        CHECK(base.family == def.key());
+        const CreatureBuild b = buildCreature(base, db, {});
+        checkBuild(b);
+        // The shape the simulation uses is the built one's.
+        const CreatureShape shape = creatureShape(meshGenome(base));
+        const CreatureBuild drawn = buildCreature(meshGenome(base), db, {});
+        CHECK(shape.rootBone == drawn.shape.rootBone);
+        CHECK(shape.headBone == drawn.shape.headBone);
+        CHECK(shape.spineBones == drawn.shape.spineBones);
+        CHECK(shape.spine == drawn.shape.spine);
+        CHECK(shape.tailBones == drawn.shape.tailBones);
+        CHECK(shape.tail == drawn.shape.tail);
+        CHECK(shape.limbCount == drawn.shape.limbCount);
+        CHECK(shape.legPairs == drawn.shape.legPairs);
+        for (int k = 0; k < shape.limbCount; ++k) {
+            CHECK(shape.limbs[static_cast<std::size_t>(k)].right == drawn.shape.limbs[static_cast<std::size_t>(k)].right);
+            CHECK(shape.limbs[static_cast<std::size_t>(k)].left == drawn.shape.limbs[static_cast<std::size_t>(k)].left);
         }
-        // The shape the simulation uses matches the built one.
-        const CreatureShape shape = creatureShape(def);
-        const CreatureBuild b = buildCreature(def, 0, allFeatures(def), {});
-        CHECK(shape.bones.root == b.shape.bones.root);
-        CHECK(shape.bones.head == b.shape.bones.head);
-        CHECK(shape.bones.legBR == b.shape.bones.legBR);
-        CHECK(shape.bones.tail2 == b.shape.bones.tail2);
-        CHECK(shape.height == doctest::Approx(b.shape.height));
-        CHECK(shape.radius == doctest::Approx(b.shape.radius));
+        // The ears' bones come after the skeleton's, when it has ears.
+        CHECK((drawn.shape.earR < 0 || drawn.shape.earR == drawn.rig.bone("ear_r")));
+        CHECK((drawn.shape.earL < 0 || drawn.shape.earL == drawn.rig.bone("ear_l")));
+        CHECK(shape.height == doctest::Approx(drawn.shape.height));
+        CHECK(shape.radius == doctest::Approx(drawn.shape.radius));
+        CHECK(shape.stride == doctest::Approx(drawn.shape.stride));
+        // And close to the family's own (spawning spaces groups by it): the genes' steps apart.
+        const CreatureShape family = creatureShape(def);
+        CHECK(family.move.manner == shape.move.manner);
+        CHECK(family.legPairs == shape.legPairs);
+        CHECK(family.height == doctest::Approx(shape.height).epsilon(0.1));
+        CHECK(family.radius == doctest::Approx(shape.radius).epsilon(0.1));
     }
 }
 
 TEST_CASE("creatures: bad lines report their line numbers") {
     const char* text = R"(creature ok
-  body quadruped length=0.9
-  paint body=Cream belly=cloth_cream
+  spine 0.2x0.21 0.3/10 0.22x0.2 0.25 0.15x0.16
+  paint body=Cream|Sand belly=element.light
   look white weight=2
+  feature ears long|floppy size=0.8-1.2
+  rare horns single chance=0.01
+  legs at=1 length=0.2,0.18,0.05 thick=0.06,0.04 bend=30,-40 foot=1.2
+  tail 2 length=0.3 raise=20 thick=0.04,0.03,0.01
 creature broken
-  body tentacles
+  spine 0.2x0.2
   paint toes=Cream
-  paint body=skin
+  paint body=fur_fox
   feature ears wobbly
   speed 3 1
   group swarm 3
   habitat forest=0.8-0.2
   settlements near
   wings yes
+  spine 0.2x0.2 9 0.2x0.2
+  rare horns nubs
+  feature tail puff size=5
+  affinity nothing=2
+  elemental 3
+  legs at=0 length=0.1,0.1,0.1,0.1
+  tail 7
+  head ears=2
+  spine 0.2 0.3 0.2x0.2
+  legs at=0
+  body quadruped
 creature ok
 creature nobody
   name Nobody
+creature a.b
 )";
     CreatureDb db;
     std::vector<std::string> errors;
@@ -237,18 +323,43 @@ creature nobody
         const std::string prefix = "line " + std::to_string(line) + ":";
         return std::any_of(errors.begin(), errors.end(), [&](const std::string& e) { return e.starts_with(prefix); });
     };
-    for (const int line : {6, 7, 8, 9, 10, 11, 12, 13, 14, 15}) CHECK_MESSAGE(hasLine(line), "line ", line);
-    CHECK_FALSE(hasLine(2));
-    CHECK_FALSE(hasLine(3));
-    CHECK_FALSE(hasLine(4));
-    CHECK(std::any_of(errors.begin(), errors.end(), [](const std::string& e) { return e.find("'nobody' has no 'body'") != std::string::npos; }));
+    for (int line = 10; line <= 30; ++line) CHECK_MESSAGE(hasLine(line), "line ", line);
+    CHECK(hasLine(33));
+    for (const int line : {1, 2, 3, 4, 5, 6, 7, 8, 9, 31, 32}) CHECK_FALSE(hasLine(line));
+    CHECK(std::any_of(errors.begin(), errors.end(), [](const std::string& e) { return e.find("'nobody' has no 'spine'") != std::string::npos; }));
     // The good parts are there.
     const CreatureDef* ok = db.find("ok");
     REQUIRE(ok);
-    CHECK(ok->body.length == doctest::Approx(0.9f));
-    CHECK(ok->paint(CreaturePart::Belly, 0) == Dye::ofMaterial("cloth_cream"));
-    CHECK(ok->paint(CreaturePart::Snout, 0) == Dye::ofColor(Pal::Cream));  // snout -> head -> body
+    CHECK(ok->hasBody);
+    const SkeletonPlan& sk = ok->skeleton;
+    CHECK(sk.spine == 2);
+    CHECK(sk.rumpWidth == doctest::Approx(0.2f));
+    CHECK(sk.rumpHeight == doctest::Approx(0.21f));
+    CHECK(sk.bones[0].length == doctest::Approx(0.3f));
+    CHECK(sk.bones[0].bend == doctest::Approx(10.0f));
+    CHECK(sk.bones[1].width == doctest::Approx(0.15f));
+    CHECK(sk.bones[4].length == doctest::Approx(0.25f));  // the bones it doesn't have lie dormant as copies of its last
+    REQUIRE(sk.limbs == 1);
+    CHECK(sk.limb[0].kind == LimbKind::Leg);
+    CHECK(sk.limb[0].at == 1);
+    CHECK(sk.limb[0].segments == 3);
+    CHECK(sk.limb[0].length[1] == doctest::Approx(0.18f));
+    CHECK(sk.limb[0].thick[1] == doctest::Approx(0.04f));
+    CHECK(sk.limb[0].thick[3] == doctest::Approx(0.04f));  // the last given goes on
+    CHECK(sk.limb[0].bend[1] == doctest::Approx(-40.0f));
+    CHECK(sk.limb[0].foot == doctest::Approx(1.2f));
+    CHECK(sk.tail == 2);
+    CHECK(sk.tailRaise == doctest::Approx(20.0f));
+    CHECK(sk.tailThick[2] == doctest::Approx(0.01f));
+    CHECK(ok->colors(CreatureColor::Body, 0) == ColorPicks{static_cast<std::uint8_t>(Pal::Cream), static_cast<std::uint8_t>(Pal::Sand)});
+    CHECK(ok->colors(CreatureColor::Belly, 0) == ColorPicks{static_cast<std::uint8_t>(kElementColor + 1)});
+    CHECK(ok->colors(CreatureColor::Snout, 0) == ok->colors(CreatureColor::Body, 0));  // snout -> head -> body
+    CHECK(ok->colorSource(CreatureColor::Snout, 0) == CreatureColor::Body);
     CHECK(ok->looks.size() == 1);
+    REQUIRE(ok->part(CreaturePartKind::Ears));
+    CHECK(ok->part(CreaturePartKind::Ears)->styles.size() == 2);
+    CHECK(ok->part(CreaturePartKind::Horns) == nullptr);  // the rare one isn't its regular part
+    CHECK(ok->parts.size() == 2);
 }
 
 // --- spawning -------------------------------------------------------------------------------------
@@ -275,8 +386,8 @@ TEST_CASE("creatures: spawning is a pure function of the cell and respects habit
                         CHECK(a[i].members[m].id == b[i].members[m].id);
                         CHECK(a[i].members[m].position.x == b[i].members[m].position.x);
                         CHECK(a[i].members[m].position.y == b[i].members[m].position.y);
-                        CHECK(a[i].members[m].appearance.look == b[i].members[m].appearance.look);
-                        CHECK(a[i].members[m].appearance.features == b[i].members[m].appearance.features);
+                        CHECK(a[i].members[m].genome == b[i].members[m].genome);
+                        CHECK(a[i].members[m].genome.family == db.species()[static_cast<std::size_t>(a[i].species)].key());
                     }
                 }
                 for (const SpawnGroup& g : a) {
@@ -565,7 +676,14 @@ TEST_CASE("creatures: poses keep feet on the ground, and the dead lie on it") {
     const CreatureDb& db = gameDb();
     for (const CreatureDef& def : db.species()) {
         INFO(def.id);
-        const CreatureBuild b = buildCreature(def, 0, allFeatures(def), {});
+        // The typical member, and one with every part the family may have, rare ones included.
+        Genome full = baseGenome(def);
+        for (const FamilyPart& p : def.parts) {
+            full[partStyleGene(p.kind)] = p.styles.front();
+            full.set(partSizeGene(p.kind), p.size.hi);
+        }
+      for (const Genome& genome : {baseGenome(def), full}) {
+        const CreatureBuild b = buildCreature(genome, db, {});
         engine::Pose pose;
         CreatureMotion idle;
         idle.time = 3.0f;
@@ -595,6 +713,7 @@ TEST_CASE("creatures: poses keep feet on the ground, and the dead lie on it") {
         CHECK(low > -0.2f * b.shape.height);
         CHECK(low < 0.1f * b.shape.height + 0.02f);
         for (const engine::Vec3& r : pose.rotation) CHECK(std::isfinite(r.x + r.y + r.z));
+      }
     }
 }
 
@@ -627,19 +746,96 @@ TEST_CASE("creatures: timing" * doctest::skip()) {
     }
     MESSAGE(groups, " groups in 100 spawn cells: ", static_cast<double>(engine::nowNs() - cellsStart) * 1e-6 / 100.0,
             " ms per cell");
+
+    // A world's own animals: its roster (made once per seed and kept), and cells far from
+    // the spawn, where most groups are its animals.
+    const std::uint64_t rosterStart = engine::nowNs();
+    std::size_t animals = 0;
+    for (std::uint32_t seed = 0; seed < 20; ++seed) animals += makeWorldAnimals(100 + seed, gameDb()).animals.size();
+    MESSAGE("makeWorldAnimals: ", static_cast<double>(engine::nowNs() - rosterStart) * 1e-6 / 20.0, " ms per world (", animals / 20,
+            " animals)");
+    const std::uint64_t farStart = engine::nowNs();
+    int farGroups = 0, farOwn = 0;
+    for (int cz = 0; cz < 10; ++cz) {
+        for (int cx = 0; cx < 10; ++cx) {
+            for (const SpawnGroup& g : spawnGroupsInCell(1337, cx + 70, cz - 20, gameDb())) {
+                ++farGroups;
+                if (g.animal >= 0) ++farOwn;
+            }
+        }
+    }
+    MESSAGE(farGroups, " groups (", farOwn, " of the world's own animals) in 100 spawn cells 7 km out: ",
+            static_cast<double>(engine::nowNs() - farStart) * 1e-6 / 100.0, " ms per cell");
+
+    // Genomes, shapes and models, per individual.
+    const CreatureDb& db = gameDb();
+    std::vector<Genome> genomes;
+    const std::uint64_t genomeStart = engine::nowNs();
+    for (int i = 0; i < 6000; ++i) {
+        const int family = i % static_cast<int>(db.size());
+        genomes.push_back(wildGenome(db, family, 1337, creatureId(i / 40, i % 40, i % 5, i % 9), WildSpot{i / 400, i % 7, 1 + i % 15}));
+    }
+    MESSAGE("wildGenome: ", static_cast<double>(engine::nowNs() - genomeStart) * 1e-3 / 6000.0, " us each");
+    const std::uint64_t shapeStart = engine::nowNs();
+    float heights = 0.0f;
+    for (const Genome& g : genomes) heights += creatureShape(meshGenome(g)).height;
+    MESSAGE("meshGenome + creatureShape: ", static_cast<double>(engine::nowNs() - shapeStart) * 1e-3 / 6000.0, " us each (",
+            heights / 6000.0f, " m tall on average)");
+    std::set<std::string> meshes, exact;
+    for (const Genome& g : genomes) {
+        meshes.insert(encodeGenes(meshGenome(g)) + std::to_string(g.family));
+        exact.insert(encodeGenes(meshGenome(g, 1)) + std::to_string(g.family));
+    }
+    MESSAGE("6000 individuals: ", meshes.size(), " distinct meshes at step ", kMeshStep, ", ", exact.size(), " at step 1");
+    const std::uint64_t buildStart = engine::nowNs();
+    std::size_t vertices = 0, most = 0, bones = 0;
+    for (int i = 0; i < 600; ++i) {
+        const CreatureBuild b = buildCreature(meshGenome(genomes[static_cast<std::size_t>(i)]), db, {});
+        vertices += b.mesh.vertices.size();
+        most = std::max(most, b.mesh.vertices.size());
+        bones = std::max(bones, b.rig.size());
+    }
+    MESSAGE("buildCreature: ", static_cast<double>(engine::nowNs() - buildStart) * 1e-6 / 600.0, " ms each; ",
+            vertices / 600, " vertices on average (", vertices / 600 * sizeof(engine::SkinnedVertex) / 1024, " KB), ", most,
+            " at most; ", bones, " bones at most");
+    // Posing: a frame's pose and its matrices, walking and standing by turns.
+    engine::Pose pose;
+    BoneMatrices transforms, skin;
+    for (const CreatureDef& def : db.species()) {
+        const CreatureBuild b = buildCreature(baseGenome(def), db, {});
+        const int frames = 20000;
+        const std::uint64_t animStart = engine::nowNs();
+        for (int i = 0; i < frames; ++i) {
+            CreatureMotion m;
+            m.time = static_cast<float>(i) * 0.016f;
+            m.walkPhase = static_cast<float>(i) * 0.11f;
+            m.walkAmount = i % 400 < 300 ? 1.0f : 0.0f;
+            m.run = i % 400 < 150 ? 0.0f : 0.8f;
+            animateCreature(b.shape, b.rig, m, pose);
+        }
+        const std::uint64_t matrixStart = engine::nowNs();
+        for (int i = 0; i < frames; ++i) poseMatrices(b.rig, pose, transforms, skin);
+        MESSAGE("  ", def.id, ": ", b.mesh.vertices.size(), " vertices, ", b.rig.size(), " bones; ",
+                static_cast<double>(matrixStart - animStart) * 1e-3 / frames, " us to pose, ",
+                static_cast<double>(engine::nowNs() - matrixStart) * 1e-3 / frames, " us for its matrices");
+    }
 }
 
 TEST_CASE("creatures: swimmers flee onto the water and float; walkers stop at the shore") {
     CreatureDb db;
     std::vector<std::string> errors;
     REQUIRE(CreatureDb::parse(R"(creature paddler
-  body bird
+  spine 0.1x0.1 0.14 0.11x0.11 0.1/60 0.07x0.07
+  head bend=-60 muzzle=0
+  legs at=0 length=0.08
   temper skittish
   senses alert=12 flee=30
   speed 0.8 3
   swims yes
 creature walker
-  body quadruped
+  spine 0.16x0.17 0.3 0.18x0.19 0.26 0.14x0.14
+  legs at=0 length=0.16,0.16
+  legs at=1 length=0.16,0.16
   temper skittish
   senses alert=12 flee=30
   speed 1 5
@@ -667,4 +863,80 @@ creature walker
             CHECK(c.body.position.y == doctest::Approx(1.0f));
         }
     }
+}
+
+// The spawn digests: which groups, which ids, and where every member stands and faces.
+// Groups, members and ids are the game's before genomes (the build this step started
+// from): genomes changed what an individual is, not who spawns, so kill records in old
+// saves still name the same creatures. The places are the skeleton bodies': a group's home
+// is where it was, but its members stand apart by their family's body radius, which the
+// new bodies changed. If the families' habitats, weights, group sizes or typical bodies
+// change on purpose, these change too: print the new ones (the message below) and say so.
+TEST_CASE("creatures: who spawns where is unchanged by genomes") {
+    // With the families alone (the data without its `world` block) every creature stands
+    // where it always did. A world's own animals take some groups over: the same groups of
+    // the same families with the same ids, their members spread by their own size.
+    static const CreatureDb plain = [] {
+        CreatureDb out;
+        std::vector<std::string> errors;
+        std::string text = engine::readTextFile(RPGLITE_ASSET_DIR "/data/creatures.txt").value_or("");
+        std::erase(text, '\r');  // a checkout may have turned the line ends
+        const std::size_t from = text.find("\nworld\n");
+        REQUIRE(from != std::string::npos);
+        std::size_t to = from + 7;
+        while (to < text.size() && text[to] == ' ') to = text.find('\n', to) + 1;  // its indented lines
+        text.erase(from + 1, to - from - 1);
+        CreatureDb::parse(text, out, errors);
+        return out;
+    }();
+    REQUIRE(plain.size() == gameDb().size());
+    REQUIRE(plain.world().bands.empty());
+    REQUIRE_FALSE(gameDb().world().bands.empty());
+    struct Golden {
+        std::uint32_t seed;
+        int groups, members;
+        std::uint32_t ids, places;
+    };
+    for (const Golden& golden : {Golden{1337u, 174, 484, 0x16f3d257u, 0x291ffc0fu}, Golden{42u, 243, 709, 0xabcb1bd6u, 0xfba4b32bu},
+                                 Golden{7u, 209, 567, 0xe7869105u, 0x0c507a66u}}) {
+      for (const CreatureDb* dbp : {&plain, &gameDb()}) {
+        const CreatureDb& db = *dbp;
+        std::uint32_t idDigest = 0x1234567u, placeDigest = 0x89abcdeu;
+        int groups = 0, members = 0;
+        for (int cz = -8; cz < 8; ++cz) {
+            for (int cx = -8; cx < 8; ++cx) {
+                for (const SpawnGroup& g : spawnGroupsInCell(golden.seed, cx, cz, db)) {
+                    ++groups;
+                    idDigest = engine::hashCombine(idDigest, static_cast<std::uint32_t>(g.id));
+                    idDigest = engine::hashCombine(idDigest, static_cast<std::uint32_t>(g.id >> 32));
+                    idDigest = engine::hashCombine(idDigest, engine::hashString(db.species()[static_cast<std::size_t>(g.species)].id));
+                    for (const SpawnMember& m : g.members) {
+                        ++members;
+                        idDigest = engine::hashCombine(idDigest, static_cast<std::uint32_t>(m.id));
+                        idDigest = engine::hashCombine(idDigest, static_cast<std::uint32_t>(m.id >> 32));
+                        std::uint32_t bits[3];
+                        std::memcpy(&bits[0], &m.position.x, 4);
+                        std::memcpy(&bits[1], &m.position.y, 4);
+                        std::memcpy(&bits[2], &m.yaw, 4);
+                        for (const std::uint32_t b : bits) placeDigest = engine::hashCombine(placeDigest, b);
+                    }
+                }
+            }
+        }
+        INFO("seed ", golden.seed, ": groups ", groups, " members ", members, " ids ", idDigest, " places ", placeDigest);
+        CHECK(groups == golden.groups);
+        CHECK(members == golden.members);
+        CHECK(idDigest == golden.ids);
+        if (dbp == &plain) CHECK(placeDigest == golden.places);
+      }
+    }
+    const CreatureDb& db = gameDb();
+    // And one group by hand: the first fox of cell (2, -4) of seed 1337.
+    const std::vector<SpawnGroup> cell = spawnGroupsInCell(1337, 2, -4, db);
+    REQUIRE(cell.size() >= 1);
+    CHECK(cell[0].id == 0x2fffffc0080ULL);
+    CHECK(db.species()[static_cast<std::size_t>(cell[0].species)].id == "fox");
+    CHECK(cell[0].home.x == doctest::Approx(259.271393f));
+    CHECK(cell[0].home.y == doctest::Approx(-309.783905f));
+    CHECK(cell[0].members[0].yaw == doctest::Approx(1.90199029f));
 }

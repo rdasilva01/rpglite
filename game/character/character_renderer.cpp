@@ -52,15 +52,19 @@ void CharacterModel::clear() {
 }
 
 Mat4 blobShadow(Vec3 p, const GroundFn& ground, float radius) {
+    return blobShadow(p, ground, radius, radius, 0.0f);
+}
+
+Mat4 blobShadow(Vec3 p, const GroundFn& ground, float halfWidth, float halfLength, float yaw) {
     const float groundY = ground(p.x, p.z);
     const float e = 0.5f;
     const Vec3 normal = engine::normalize(
         Vec3{ground(p.x - e, p.z) - ground(p.x + e, p.z), 2.0f * e, ground(p.x, p.z - e) - ground(p.x, p.z + e)});
     // Shrinks while the character is in the air.
     const float height = std::max(0.0f, p.y - groundY);
-    const float r = radius * engine::clamp(1.0f - height * 0.25f, 0.4f, 1.0f);
+    const float shrink = engine::clamp(1.0f - height * 0.25f, 0.4f, 1.0f);
     return engine::translation({p.x, groundY, p.z}) * alignUp(normal) * engine::translation({0.0f, 0.06f, 0.0f}) *
-           engine::scaling({r, 1.0f, r});
+           engine::rotationY(yaw) * engine::scaling({halfWidth * shrink, 1.0f, halfLength * shrink});
 }
 
 Mat4 characterWorld(Vec3 position, float yaw) {
@@ -75,7 +79,8 @@ bool CharacterRenderer::load(const std::string& dir) {
     bodyU_ = {body_.uniform("uViewProj"), body_.uniform("uModel"), body_.uniform("uBones[0]"),
               body_.uniform("uTextures"), body_.uniform("uFlash"), body_.uniform("uFlashColor")};
     outlineU_ = {outline_.uniform("uViewProj"), outline_.uniform("uModel"), outline_.uniform("uBones[0]"),
-                 outline_.uniform("uWidth"), outline_.uniform("uColor")};
+                 outline_.uniform("uWidth"), outline_.uniform("uColor"), outline_.uniform("uEye"),
+                 outline_.uniform("uBack")};
     shadowU_ = {shadow_.uniform("uViewProj"), shadow_.uniform("uModel"), shadow_.uniform("uOpacity"),
                 shadow_.uniform("uFade"), shadow_.uniform("uCameraPos")};
     lighting_.lookup(body_);
@@ -117,10 +122,12 @@ void CharacterRenderer::draw(std::span<const CharacterInstance> characters, cons
         engine::setUniform(outlineU_.viewProj, f.viewProj);
         engine::setUniform(outlineU_.width, f.outlineWidth);
         engine::setUniform(outlineU_.color, engine::toVec3(color(Pal::Black)));
+        engine::setUniform(outlineU_.eye, f.eye);
         gl::CullFace(gl::FRONT);  // only the pushed-out back faces show, as a rim
         for (const CharacterInstance& c : characters) {
             if (!c.model || c.model->empty()) continue;
             engine::setUniform(outlineU_.model, c.world);
+            engine::setUniform(outlineU_.back, c.inkBack);
             setBones(outlineU_.bones, c.skin);
             c.model->mesh().draw();
         }

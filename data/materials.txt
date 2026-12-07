@@ -124,17 +124,39 @@ palette awning_sky    Cream     Sky       SkyLight      Blue
 palette awning_mint   Cream     Mint      MintLight     Moss
 palette awning_butter Cream     Yellow    Butter        Ochre
 # creatures: wool, fur and feathers (data/creatures.txt names them)
-palette wool          Cream      StoneLight PeachLight   Black
-palette wool_grey     StoneLight Stone      Cream        Black
-palette wool_dark     Umber      Bark       Dirt         Black
-palette fur_fawn      Bark       Umber      Dirt         Black
-palette fur_fox       Peach      Clay       PeachLight   Black
+# Creature coats: one per palette color (base, shade, highlight, ink), shared by the
+# fur_, feathers_ and wool_ materials of that color (workspace/pets1/scripts/gen_coat_materials.py wrote them).
+palette coat_black         Black         Slate         Stone         Black
+palette coat_cream         Cream         StoneLight    PeachLight    Black
+palette coat_skylight      SkyLight      Sky           Cream         Black
+palette coat_sky           Sky           Blue          SkyLight      Black
+palette coat_blue          Blue          Denim         Sky           Black
+palette coat_denim         Denim         Slate         Blue          Black
+palette coat_lavenderlight LavenderLight Lavender      Cream         Black
+palette coat_lavender      Lavender      Violet        LavenderLight Black
+palette coat_violet        Violet        Slate         Lavender      Black
+palette coat_pinklight     PinkLight     Pink          Cream         Black
+palette coat_pink          Pink          Rose          PinkLight     Black
+palette coat_rose          Rose          Umber         Pink          Black
+palette coat_peachlight    PeachLight    Peach         Cream         Black
+palette coat_peach         Peach         Clay          PeachLight    Black
+palette coat_clay          Clay          Umber         Peach         Black
+palette coat_butter        Butter        Yellow        Cream         Black
+palette coat_yellow        Yellow        Ochre         Butter        Black
+palette coat_ochre         Ochre         Bark          Yellow        Black
+palette coat_mintlight     MintLight     Mint          Cream         Black
+palette coat_mint          Mint          Grass         MintLight     Black
+palette coat_grass         Grass         Moss          Mint          Black
+palette coat_moss          Moss          Forest        Grass         Black
+palette coat_forest        Forest        Slate         Moss          Black
+palette coat_sand          Sand          Dirt          Cream         Black
+palette coat_dirt          Dirt          Bark          Sand          Black
+palette coat_bark          Bark          Umber         Dirt          Black
+palette coat_umber         Umber         Bark          Dirt          Black
+palette coat_stonelight    StoneLight    Stone         Cream         Black
+palette coat_stone         Stone         Slate         StoneLight    Black
+palette coat_slate         Slate         Violet        Stone         Black
 palette fur_wolf      Stone      Slate      StoneLight   Black
-palette fur_wolf_dark Slate      Violet     Stone        Black
-palette fur_boar      Umber      Bark       Dirt         Black
-palette fur_rabbit    Dirt       Bark       Sand         Black
-palette feathers      Cream      StoneLight PeachLight   Black
-palette feathers_brown Clay      Umber      Peach        Black
 # ore deposits (props): rock veined with the ore (slots 4, 5), and its crystals
 palette ore_rock_copper StoneLight Stone     Cream        Slate    Peach    Clay
 palette ore_rock_iron   StoneLight Stone     Cream        Slate    Blue     Denim
@@ -606,60 +628,463 @@ material fairy_wing fairy_wing
 # --- creatures -----------------------------------------------------------------
 # Mapped onto round shapes like clothes (0.5 m per tile). Wool: small curls; fur: short
 # strokes down the body; feathers: small scales.
-material wool wool
+# Coats, in every palette color: the creature builder asks for fur_<color>, feathers_<color>
+# and wool_<color> (lowercase palette names) by the genome's coat and color genes. Fur: short
+# strokes down the body; feathers: small scales; wool: small curls.
+material fur_black coat_black
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_black coat_black
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_black coat_black
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
-material wool_grey wool_grey
-  fill 0
-  dots spacing=4 radius=1 jitter=1 | ink:1
-  speckle density=0.05 seed=3 | ink:2
-
-material wool_dark wool_dark
-  fill 0
-  dots spacing=4 radius=1 jitter=1 | ink:1
-  speckle density=0.05 seed=3 | ink:2
-
-material fur_fawn fur_fawn
+material fur_cream coat_cream
   fill 0
   strokes count=28 len=2 dir=v | ink:1
   speckle density=0.05 seed=2 | ink:2
 
-material fur_fox fur_fox
+material feathers_cream coat_cream
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_cream coat_cream
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_skylight coat_skylight
   fill 0
   strokes count=28 len=2 dir=v | ink:1
   speckle density=0.05 seed=2 | ink:2
+
+material feathers_skylight coat_skylight
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_skylight coat_skylight
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_sky coat_sky
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_sky coat_sky
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_sky coat_sky
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_blue coat_blue
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_blue coat_blue
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_blue coat_blue
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_denim coat_denim
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_denim coat_denim
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_denim coat_denim
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_lavenderlight coat_lavenderlight
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_lavenderlight coat_lavenderlight
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_lavenderlight coat_lavenderlight
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_lavender coat_lavender
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_lavender coat_lavender
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_lavender coat_lavender
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_violet coat_violet
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_violet coat_violet
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_violet coat_violet
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_pinklight coat_pinklight
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_pinklight coat_pinklight
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_pinklight coat_pinklight
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_pink coat_pink
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_pink coat_pink
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_pink coat_pink
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_rose coat_rose
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_rose coat_rose
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_rose coat_rose
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_peachlight coat_peachlight
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_peachlight coat_peachlight
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_peachlight coat_peachlight
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_peach coat_peach
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_peach coat_peach
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_peach coat_peach
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_clay coat_clay
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_clay coat_clay
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_clay coat_clay
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_butter coat_butter
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_butter coat_butter
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_butter coat_butter
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_yellow coat_yellow
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_yellow coat_yellow
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_yellow coat_yellow
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_ochre coat_ochre
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_ochre coat_ochre
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_ochre coat_ochre
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_mintlight coat_mintlight
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_mintlight coat_mintlight
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_mintlight coat_mintlight
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_mint coat_mint
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_mint coat_mint
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_mint coat_mint
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_grass coat_grass
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_grass coat_grass
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_grass coat_grass
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_moss coat_moss
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_moss coat_moss
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_moss coat_moss
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_forest coat_forest
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_forest coat_forest
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_forest coat_forest
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_sand coat_sand
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_sand coat_sand
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_sand coat_sand
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_dirt coat_dirt
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_dirt coat_dirt
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_dirt coat_dirt
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_bark coat_bark
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_bark coat_bark
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_bark coat_bark
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_umber coat_umber
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_umber coat_umber
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_umber coat_umber
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_stonelight coat_stonelight
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_stonelight coat_stonelight
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_stonelight coat_stonelight
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_stone coat_stone
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_stone coat_stone
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_stone coat_stone
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material fur_slate coat_slate
+  fill 0
+  strokes count=28 len=2 dir=v | ink:1
+  speckle density=0.05 seed=2 | ink:2
+
+material feathers_slate coat_slate
+  fill 0
+  scales w=4 h=4 | ink:1
+  speckle density=0.05 seed=3 | ink:2
+
+material wool_slate coat_slate
+  fill 0
+  dots spacing=8 radius=1 jitter=1 | ink:1
+  speckle density=0.05 seed=3 | ink:2
 
 material fur_wolf fur_wolf
   fill 0
   strokes count=32 len=3 dir=v | ink:1
   speckle density=0.05 seed=2 | ink:2
-
-material fur_wolf_dark fur_wolf_dark
-  fill 0
-  strokes count=32 len=3 dir=v | ink:1
-  speckle density=0.05 seed=2 | ink:2
-
-material fur_boar fur_boar
-  fill 0
-  strokes count=40 len=3 dir=v | ink:1
-  speckle density=0.04 seed=2 | ink:2
-
-material fur_rabbit fur_rabbit
-  fill 0
-  strokes count=24 len=2 dir=v | ink:1
-  speckle density=0.05 seed=2 | ink:2
-
-material feathers feathers
-  fill 0
-  scales w=4 h=4 | ink:1
-  speckle density=0.05 seed=3 | ink:2
-
-material feathers_brown feathers_brown
-  fill 0
-  scales w=4 h=4 | ink:1
-  speckle density=0.05 seed=3 | ink:2
 
 # --- special ------------------------------------------------------------------
 material crystal crystal

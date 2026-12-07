@@ -1,56 +1,216 @@
-# rpglite creatures: animals and monsters. Edit this file while the game runs and press F5
-# to reload it (creatures respawn with the new data).
+# rpglite creatures: the elements, the aspects and the families of animals and monsters.
+# Edit this file while the game runs and press F5 to reload it (creatures respawn with the
+# new data).
 #
-# A creature is a body plan from a small C++ vocabulary (game/creatures/creature_builder.cpp
-# builds the shapes), shaped by proportions, painted part by part, with features; plus how
-# it moves, fights and behaves, how it groups up and where it lives. Groups spawn from
-# 96 m spawn cells as a pure function of (world seed, cell): see creature_spawn.h.
+# Every creature is built from a genome (game/creatures/genome.h): its family, its body's
+# measures, its parts (a style and a size each), a color per part, an element, and stat
+# genes. This file says which genomes the wild makes: a family is a body plan with the
+# ranges its individuals' genes fall in, plus how it moves, fights and behaves, how it
+# groups up and where it lives. Groups spawn from 96 m spawn cells as a pure function of
+# (world seed, cell); each member's genome is a pure function of (world seed, its id) and
+# of where its group lives (game/creatures/creature_genes.h):
+#   - the regional strain: the world is cut into 384 m regions, and in each a family's
+#     individuals sit at one place in every range (longer legs, bigger ears), favor one
+#     look and one style of each part, and have the parts only some have more or less
+#     often. Individuals stray a little around their strain.
+#   - the land's element, for the share of the family that carries one (`elemental`);
+#   - rare finds: a `rare` part or a `rare` element, at exactly its chance anywhere.
 #
-# creature <id>
+# The lists below are append-only: genomes keep an element and an aspect as its number in
+# this file, so new ones go last (and "plain" is always element 0, "none" aspect 0).
+#
+# strength [strong=1.25] [weak=0.8]
+#     How blows between elements land: x strong when the attacker's element is strong
+#     against the defender's, x weak the other way round, x 1 otherwise. A hybrid counts as
+#     every element it's made of, on both sides, and a strength and a weakness together
+#     cancel (CreatureDb::elementFactor).
+#
+# world
+#     Each world's own animals (game/creatures/world_animals.h). Besides the families
+#     below, every world seed has a roster of animals of its own: species, each a family
+#     crossed toward another one and its build varied as a whole (which body it has, how it
+#     behaves, where it lives and what it drops stay its family's), with a name of its own.
+#     How strange the wild is depends on how far from the world's spawn it lies:
+#   kind mammal|bird|reptile <creature> ...  the families of a kind: what an animal is based
+#                                            on and what it leans toward (farm animals, the
+#                                            families a settlement rule places `near`, are
+#                                            leaned toward but always stay themselves)
+#   band <from> <wild> <animals>             from that many meters from the spawn on, the
+#                                            world has that many animals of its own, this
+#                                            far from their families (0..2: up to 0.3 only
+#                                            the build differs; above, measures lean up to
+#                                            40% x wild toward the other family and each
+#                                            part comes from it with a chance of 45% x wild;
+#                                            past 1 they grow strange: a third family's
+#                                            parts, parts nobody gave them, wings, an
+#                                            element of their own, and builds further off)
+#   recolor <chance>                         how often an animal wears the coat (the texture
+#                                            and colors) of the family it leans toward: what
+#                                            tells the tame ones near the spawn apart
+#   mix <wild>                               animals less wild than this lean toward a family
+#                                            of their own kind; the others toward any
+#   share <at the spawn> <far out> <by>      how many of the groups whose family has an
+#                                            animal there are that animal: from the first
+#                                            share at the spawn to the second by that many
+#                                            meters. An animal is most at home in one
+#                                            direction from the spawn (a sixth as common the
+#                                            other way), so north and south differ
+#   chaos <from> <share>                     the far wilds: from that many meters on, this
+#                                            share of individuals are fully random
+#
+# element <id>
+#   name <display name>
+#   colors main=<color> light=<color> dark=<color>
+#                                            palette colors (game/palette.h): what its parts
+#                                            and particles are drawn in, and what a part
+#                                            painted `element` wears
+#   accent <part>=main|light|dark ...        the body parts a wild creature of this element
+#                                            shows it on (their color genes follow it)
+#   parts <part>[=main|light|dark][:<size>] ...
+#                                            what it grows, on any body plan: the color each
+#                                            is mostly drawn in (default main) and its size
+#                                            (default 1; the Power gene scales them all, 0.9
+#                                            to 1.5 times). Each base element has one mark
+#                                            that shows in a creature's outline, each in a
+#                                            place of its own, and a hybrid wears both its
+#                                            parents' marks, smaller:
+#       flame     fire: a flame on the tail's tip (the tailless get a tail of flame)
+#       swirl     wind: a big curl of wind on the crown
+#       plates    earth: slabs of rock standing along the spine
+#       bolts     lightning: two zigzag horns
+#       fins      water: a sail on the back and frills on the cheeks
+#     and the others:
+#       cloud     a ruff of little clouds over the shoulders
+#       crystals  clusters of crystals on the shoulders and the haunches
+#       sprout    a stem with two leaves on the crown, and a bud between them
+#       leaves    leaves down the back
+#       speckles  flecks scattered over the body
+#       crescent  a crescent on the forehead
+#       disc      a round mark on the forehead
+#       rays      a crown of rays round the back of the head
+#       arc       a crescent moon standing on the crown, its horns up
+#   aura none|embers|snow|sparks|motes|leaves|dust|drops|steam|gusts [rate=1]
+#                                            the particles that drift off it (a second)
+#   lean [health=1] [attack=1] [speed=1] [defense=1]
+#                                            small factors on its creatures' numbers
+#   strong <element> ...                     a base element: the ones it's strong against
+#   from <element> <element> ...             a hybrid: the base elements it's made of (two;
+#                                            the prism: all of them). No `strong` of its own.
+#   habitat [ground=..] [forest=..] ...      where the land gives it (as a creature's habitat,
+#                                            below; several lines: any may fit). None: nowhere.
+#   weight <number>                          how common, among the elements that fit a spot
+#   rare <chance>                            the chance any wild creature carries it instead,
+#                                            wherever it lives (at most 0.2)
+#   names <word> ...                         the words a world's own animal that carries it is
+#                                            named with ("Ember": Emberfleece). Only such an
+#                                            animal gets them: no other name says fire or frost
+#
+# aspect <id>                                not something the wild is born with: a pet earns
+#   name colors accent parts aura lean from  one by how it's raised (the genome's Aspect gene).
+#                                            Shown like an element; `from`: the aspects it joins.
+#
+# creature <id>                              a family (ids can't contain '.')
 #   name <display name>
 #   kind animal|monster                      (default animal)
-#   body <plan> [key=value ...]              proportions in meters (before size):
-#       quadruped  length=0.8 height=0.5 width=0.5  the body
-#                  legs=0.3 thickness=0.07          visible leg below the body, leg radius
-#                  head=0.2 neck=0.15 slope=40      head radius, neck length and angle (degrees up)
-#                  snout=1 tilt=0 feet=1            muzzle length (relative), body pitch
-#                                                   (degrees, + = front up), hind foot length
-#       bird       length=0.38 height=0.34 width=0.3 legs=0.11 thickness=0.022 head=0.13
-#                  neck=0.05 slope=70 tilt=18 snout=1 (beak length)
-#       blob       width=0.62 height=0.5             a gumdrop of jelly with a face
-#       mushroom   width=0.3 height=0.32 (the stem) head=0.3 (cap radius) legs=0.06 (feet)
-#   size <scale>                             multiplies every measure (default 1)
-#   vary <min>-<max>                         individual size spread (default 0.92-1.08)
-#   paint <part>=<paint> ...                 a palette color (game/palette.h) or a material
-#       parts: body belly head snout legs feet ears inner horns tail spots wool mane eyes
-#              beak comb cap. Unpainted parts fall back: belly, head, legs, tail -> body;
-#              snout, ears -> head; feet -> legs; mane -> belly; inner Pink, horns Cream,
-#              spots Umber, wool Cream, eyes Black, beak Ochre, comb Rose, cap Rose.
-#              Birds' wings use the tail paint.
-#   look <name> [weight=1] [<part>=<paint> ...]
-#                                            a color variant (overrides paints); each
-#                                            individual picks one by weight
-#   feature <kind> <shape> [size=1] [chance=1] [paint=<paint>]
+#   The body is a skeleton with thickness (game/creatures/skeleton.h), in meters at size 1.
+#   Every creature is the same kind of thing; these lines are only its numbers, and each
+#   number is a gene, so individuals vary around them and pets can grow:
+#   spine <w>x<h> <length>[/<bend>] <w>x<h> ...
+#                                            1 to 5 bones from the rump forward. <w>x<h> is the
+#                                            cross section at a joint (half its width and half
+#                                            its height); the first is the rump's, each bone
+#                                            then gives its length, how far it turns up from
+#                                            the bone before it (degrees; the first: from
+#                                            level, so it is the body's pitch) and the section
+#                                            at its far end. The last section is the skull's:
+#                                            the head is the front of the spine.
+#   head [bend=<deg>] [muzzle=<m>] [section=<w>x<h>] [nose=<f>] [set=<f>]
+#                                            where the face points (degrees up from the last
+#                                            bone), how far the muzzle reaches beyond the skull
+#                                            (0: none: a flat face, or a beak) and its section
+#                                            where it leaves the skull, the tip's size for that
+#                                            (default 0.6) and how low on the skull it sits
+#                                            (-1 at the bottom .. 0 the middle; default -0.25)
+#   tail <bones 0-4> [length=<m>] [raise=<deg>] [curl=<deg>] [flat=<f>] [thick=<r>,<r>...]
+#                                            the whole length, how far it's raised from
+#                                            straight back, each further bone's turn upward,
+#                                            its width for its thickness (a fan: 2; a fin: 0.5)
+#                                            and the radius at each joint, root to tip
+#   legs|arms|wings at=<joint> length=<m>[,<m>[,<m>]] [thick=<r>,...] [bend=<deg>[,<deg>]]
+#                   [side=<f>] [set=<f>] [rake=<deg>] [foot=<f>]
+#                                            a pair of limbs (at most 3) of 1 to 3 segments,
+#                                            hanging from spine joint <at> (0 the rump .. the
+#                                            number of bones: the skull). thick: the radius at
+#                                            the root, each joint and the end. bend: each
+#                                            joint's, + pointing forward (a knee), - back (a
+#                                            hock, an elbow). side, set: where the root sits on
+#                                            that joint's section (out, and up: -1 underneath).
+#                                            rake: how far ahead of the hip a foot stands (arms:
+#                                            how far forward they hang; wings: how far the
+#                                            folded wing's tip is raised). foot: the paw's size
+#                                            for the ankle (0: none). Legs reach the ground and
+#                                            carry the body: the shortest pair sets its height,
+#                                            longer ones fold. Arms hang free. Wings lie folded
+#                                            along the body and carry `feature wings`.
+#     One skin wraps all of it, so there are no seams: thin where the numbers are thin, deep
+#     where they are deep. Without legs it rests on its belly (a slime is one bone).
+#   spread <fraction>                        how far measures stray from the typical body
+#                                            (default 0.1: 10% either way; a region's strain
+#                                            takes up to about three quarters of that)
+#   vary <min>-<max>                         the whole creature's size (default 0.92-1.08)
+#   coat plain|fur|feathers                  the texture of its coat (the materials
+#                                            fur_<color> and feathers_<color>; default plain)
+#   paint <part>=<color>[|<color>...] ...    a palette color per part; with alternatives the
+#                                            first is the most common (a strain favors one).
+#                                            `element`, `element.light` and `element.dark`
+#                                            follow the creature's element instead (the plain
+#                                            element's colors when it has none); `aspect...`
+#                                            its aspect.
+#       parts: body belly head snout legs feet ears inner horns tail tip spots wool mane
+#              crest wings eyes (beak = snout, cap and comb = crest).
+#              Unpainted parts follow another: belly, head, legs, tail, wings -> body;
+#              snout, ears -> head; feet -> legs; mane, tip -> belly; or default to: body
+#              Stone, inner Pink, horns Cream, spots Umber, wool Cream, crest Rose, eyes Black.
+#   look <name> [weight=1] [<part>=<color>... ...]
+#                                            a coordinated color variant (overrides paints);
+#                                            each individual picks one by weight, its
+#                                            strain's favorite most often
+#   feature <part> <style>[|<style>...] [size=<s>|<min>-<max>] [chance=1]
+#                                            a part the family has; with alternatives the
+#                                            first is the most common. chance: how many
+#                                            individuals have it (antlers on some deer).
 #       ears   round|pointed|long|floppy
-#       horns  nubs|curled|antlers|swept|tusks
-#       tail   puff|bushy|thin|curly|short|fan
-#       wool   puffs              a puffy coat (paint: the wool part)
-#       spots  patches|dots       on the back and sides (paint: the spots part)
-#       comb   crest              a bird's comb and wattle
+#       horns  nubs|curled|antlers|swept|single
+#       tusks  tusks|fangs
+#       wings  feather|bat|fairy
+#       mane   ruff|ridge             a fluffy collar; a ridge of tufts down the neck and back
+#       crest  comb|tuft|spines|cap   on the head (cap: a mushroom's, wearing the spots)
+#       wool   puffs                  a fleece over the torso (the wool color; the material wool_<color>)
+#       spots  patches|dots|stripes   on the back and sides
 #       beard  tuft
-#       mane   ruff               a fluffy collar (paint: the mane part)
-#       nose   button|pig|beak|bill   (default: button on quadrupeds, beak on birds)
-#     chance: how many individuals have it (antlers on some deer).
-#   gait walk|hop|waddle|bounce              walk: a trot that turns into a gallop
-#   speed <walk> <run>                       m/s (the player walks 5 and sprints 9)
+#       nose   button|pig|beak|bill   (default: button, which wants a muzzle to sit on)
+#     Every part goes on every body: horns on a slime, ears on a mushroom. Ears, manes,
+#     crests and wool are part of the skin; horns, tusks, noses and wings sit on it. A
+#     creature with `feature wings` and no `wings` line grows a pair of wing limbs for them.
+#   rare <part> <style>[|<style>...] [size=..] chance=<c>
+#                                            a rare find: an individual has it with exactly
+#                                            this chance, whatever its region, over the
+#                                            family's regular part of that kind
+#   elemental <share>                        how many individuals carry their land's element
+#                                            (default 0.25; 0: the family is always plain)
+#   affinity <element>=<factor> ...          how much more (or less) often the land gives this
+#                                            family that element (0: never)
+#   speed <walk> <run>                       m/s (the player walks 3.3 and runs 5.5)
 #   health <points>                          (a wooden sword hits for about 8)
 #   attack [damage=0] [range=1] [cooldown=1.6] [windup=0.4] [knockback=4]
 #                                            damage 0: never attacks. range: meters from its
 #                                            edge to the target's; windup: seconds before the
 #                                            strike; knockback: m/s pushed into the player
+#     An individual's health, damage, speeds and defense are these times its stat genes
+#     (about 0.86-1.16) and its element's leanings.
 #   temper passive|skittish|neutral|aggressive
 #       passive     ignores the player; runs off when hit
-#       skittish    notices the player (sooner when they sprint), watches, then flees as a group
+#       skittish    notices the player (sooner when they run), watches, then flees as a group
 #       neutral     ignores the player until hit, then fights back with its group (flees when hurt)
 #       aggressive  notices, chases, circles (packs take turns) and attacks, up to its leash
 #   senses [alert=10] [flee=25] [leash=40]   meters: notices the player within alert, runs
@@ -60,33 +220,267 @@
 #                                            the others follow a leader
 #   roam <meters>                            how far from home it wanders (default 18)
 #   habitat [ground=grass|dirt|sand|rock|snow] [forest=0-1] [region=0-1] [meadow=0-1]
-#           [cold=0-1] [shore=0-1] [water=<m>] [height=0.5-200]
+#           [cold=0-1] [shore=0-1] [blossom=0-1] [water=<m>] [height=0.5-200]
 #                                            where a group may spawn: ground kinds, ranges
 #                                            of the nature fields (forest: trees with
 #                                            clearings; region: woodland at large; shore:
-#                                            reed beds) and of the height above the sea;
-#                                            water: open water within that many meters (<= 30)
+#                                            reed beds; blossom: blossom groves) and of the
+#                                            height above the sea; water: open water within
+#                                            that many meters (<= 30)
 #   settlements any | near <meters> [hut] [village] [town] | away <meters>
 #                                            near: within that of a settlement's edge (or
 #                                            inside); away: at least that far from all
-#   weight <number>                          how common, among the species that fit a spot
+#   weight <number>                          how common, among the families that fit a spot
 #   loot <table>                             data/loot.txt: what it drops when killed
 #   solid yes|no                             blocks the player (default: the bigger ones)
 #   grazes yes|no                            lowers its head to graze, peck or sniff (default yes)
 #   swims yes|no                             floats and paddles on the water (default no: stops
 #                                            at the shore)
 
+strength strong=1.25 weak=0.8
+
+# --- each world's own animals ----------------------------------------------------------------
+world
+  kind mammal sheep rabbit cow deer fox boar wolf goat
+  kind bird duck chicken
+  share 0.1 0.75 1500
+  mix 0.6
+  recolor 0.6
+  band 0 0.35 3
+  band 600 0.55 5
+  band 1500 0.9 6
+  band 3000 1.35 7
+  band 5000 1.9 8
+  chaos 6000 0.02
+
+# --- elements ---------------------------------------------------------------------------
+# No element. Its colors are what a part painted `element` wears on a plain creature.
+element plain
+  name Plain
+  colors main=Pink light=PinkLight dark=Rose
+
+# The five base elements, in a circle: water douses fire, fire feeds on wind, wind wears
+# down earth, earth grounds lightning, lightning shocks water.
+element fire
+  name Fire
+  names Ember Flame Cinder
+  colors main=Peach light=Yellow dark=Clay
+  shape flames
+  aura embers rate=5
+  lean attack=1.12 defense=0.92
+  strong wind
+  habitat ground=dirt|sand cold=0-0.25 forest=0-0.2 height=3-25
+  weight 1
+  rare 0.004
+
+element wind
+  name Wind
+  names Gale Breeze Zephyr
+  colors main=Mint light=MintLight dark=Grass
+  shape feathers
+  aura gusts rate=4
+  lean speed=1.1 health=0.94
+  strong earth
+  habitat ground=grass meadow=0.5-1 forest=0-0.3
+  habitat ground=grass forest=0-0.12 height=2-22
+  weight 3
+
+element earth
+  name Earth
+  names Stone Boulder Flint
+  colors main=Bark light=Dirt dark=Umber
+  shape stone
+  aura dust rate=2
+  lean defense=1.15 speed=0.93
+  strong lightning
+  habitat ground=rock height=8-200
+  habitat ground=grass|dirt height=22-200
+  weight 3
+
+element lightning
+  name Lightning
+  names Spark Bolt Flash
+  colors main=Yellow light=Butter dark=Ochre
+  shape bolts
+  aura sparks rate=5
+  lean speed=1.06 attack=1.08 health=0.92
+  strong water
+  habitat height=45-200
+  weight 2
+
+element water
+  name Water
+  names Brook Rain Tide
+  colors main=Blue light=Sky dark=Denim
+  shape fins
+  aura drops rate=3
+  lean health=1.12 attack=0.94
+  strong fire
+  habitat water=22 height=0-6
+  habitat shore=0.5-1
+  weight 4
+
+# The ten hybrids, one for every pair of base elements: what a creature is called when its
+# parts carry both (its parts still look like the base element each carries). Their colors
+# are their particles'.
+element steam
+  name Steam
+  names Mist Steam Geyser
+  colors main=StoneLight light=Cream dark=Sky
+  aura steam rate=4
+  lean health=1.06 attack=1.04 defense=0.94
+  from water fire
+  habitat water=12 cold=0-0.3 height=0-5
+  weight 0.5
+
+element ash
+  name Ash
+  names Ash Soot Smoke
+  colors main=Stone light=StoneLight dark=Slate
+  aura snow rate=4
+  lean attack=1.06 speed=1.05 health=0.92
+  from fire wind
+  habitat ground=dirt|rock cold=0-0.3 forest=0-0.15 height=12-40
+  weight 0.5
+
+element sand
+  name Sand
+  names Dune Sand Dust
+  colors main=Sand light=Cream dark=Dirt
+  aura dust rate=3
+  lean defense=1.08 speed=1.03 attack=0.94
+  from wind earth
+  habitat ground=sand
+  weight 4
+
+element crystal
+  name Crystal
+  names Crystal Quartz Glint
+  colors main=Lavender light=LavenderLight dark=Violet
+  aura motes rate=3
+  lean defense=1.1 attack=1.05 health=0.92
+  from earth lightning
+  habitat ground=rock|snow height=28-200
+  weight 1.5
+
+element storm
+  name Storm
+  names Storm Squall Tempest
+  colors main=Denim light=Yellow dark=Slate
+  aura sparks rate=3
+  lean attack=1.08 health=1.04 defense=0.93
+  from lightning water
+  habitat height=38-200
+  habitat water=20 cold=0.5-1 height=0-10
+  weight 1
+
+element frost
+  name Frost
+  names Frost Snow Rime
+  colors main=SkyLight light=Cream dark=Sky
+  aura snow rate=4
+  lean health=1.08 speed=1.03 attack=0.93
+  from water wind
+  habitat ground=snow
+  habitat cold=0.7-1 height=20-200
+  weight 4
+
+element magma
+  name Magma
+  names Magma Ember Scorch
+  colors main=Clay light=Yellow dark=Umber
+  aura embers rate=4
+  lean attack=1.1 defense=1.06 speed=0.9
+  from fire earth
+  habitat ground=rock cold=0-0.35 height=18-200
+  weight 0.5
+
+element thunder
+  name Thunder
+  names Thunder Rumble Peal
+  colors main=Ochre light=Butter dark=Bark
+  aura sparks rate=4
+  lean speed=1.1 attack=1.05 defense=0.9
+  from wind lightning
+  habitat ground=grass meadow=0.4-1 height=28-200
+  weight 0.7
+
+element bloom
+  name Bloom
+  names Bloom Blossom Petal
+  colors main=Grass light=Pink dark=Forest
+  aura leaves rate=2
+  lean health=1.1 defense=1.04 attack=0.92
+  from earth water
+  habitat ground=grass|dirt forest=0.35-1
+  habitat blossom=0.5-1
+  weight 3
+
+element flare
+  name Flare
+  names Flare Blaze Glare
+  colors main=PeachLight light=Butter dark=Peach
+  aura sparks rate=5
+  lean attack=1.14 speed=1.04 health=0.88
+  from lightning fire
+  habitat ground=rock cold=0-0.25 height=40-200
+  weight 0.4
+  rare 0.0015
+
+# All five at once, on a creature with a part of each. The wild all but never makes one.
+element prism
+  name Prism
+  names Prism Opal Rainbow
+  colors main=LavenderLight light=Butter dark=Sky
+  aura motes rate=6
+  lean health=1.05 attack=1.05 speed=1.05 defense=1.05
+  from fire wind earth lightning water
+  rare 0.00002
+
+# --- aspects ----------------------------------------------------------------------------
+aspect sun
+  name Sun
+  colors main=Yellow light=Butter dark=Ochre
+  accent belly=light inner=light tip=main feet=main
+  parts rays disc speckles=light
+  aura motes rate=2
+  lean attack=1.05
+
+aspect moon
+  name Moon
+  colors main=LavenderLight light=Cream dark=Violet
+  accent belly=light inner=light tip=main feet=dark
+  parts arc crescent speckles=light
+  aura motes rate=2
+  lean defense=1.05
+
+aspect eclipse
+  name Eclipse
+  colors main=Violet light=Yellow dark=Black
+  accent belly=main inner=light tip=light feet=dark
+  parts rays arc=light disc=dark
+  aura motes rate=3
+  lean attack=1.05 defense=1.05
+  from sun moon
+
 # --- meadows ---------------------------------------------------------------------
 creature sheep
   name Sheep
-  body quadruped length=0.78 height=0.6 width=0.62 legs=0.13 thickness=0.055 head=0.19 neck=0.08 slope=25 snout=0.55
-  paint wool=wool head=Umber snout=Umber legs=Umber feet=Black ears=Umber inner=Pink
+  spine 0.2x0.19 0.24 0.23x0.22 0.2 0.19x0.19 0.15/32 0.19x0.18
+  head bend=-42 muzzle=0.09 section=0.085x0.075 nose=0.8 set=-0.25
+  tail 1 length=0.07 raise=20 thick=0.06,0.065
+  legs at=0 length=0.13,0.12 thick=0.075,0.05,0.042 bend=18,-24 side=0.55 set=-0.5
+  legs at=2 length=0.13,0.12 thick=0.07,0.048,0.042 bend=-12,6 side=0.55 set=-0.5
+  paint wool=Cream head=Umber|Bark snout=Umber legs=Umber feet=Black inner=Pink horns=Sand|Cream
   look white weight=8
-  look grey weight=2 wool=wool_grey
-  look dark weight=1 wool=wool_dark head=Black snout=Black legs=Black ears=Black
+  look grey weight=2 wool=StoneLight|Stone
+  look dark weight=1 wool=Umber head=Black snout=Black legs=Black
   feature wool puffs
-  feature ears floppy size=0.9
-  feature tail puff
+  feature ears floppy size=0.8-1.05
+  feature horns curled size=0.8-1.2 chance=0.15
+  rare horns single size=1-1.3 chance=0.008
+  rare wings feather size=0.8-1 chance=0.004
+  elemental 0.12
   speed 0.9 3.6
   health 36
   temper skittish
@@ -99,13 +493,20 @@ creature sheep
 
 creature rabbit
   name Rabbit
-  body quadruped length=0.3 height=0.27 width=0.25 legs=0.02 thickness=0.04 head=0.135 neck=0.03 slope=55 snout=0.3 tilt=16 feet=2.2
-  paint body=fur_rabbit belly=Cream head=fur_rabbit snout=Cream legs=fur_rabbit feet=Sand ears=fur_rabbit tail=Cream
+  spine 0.1x0.1 0.09/20 0.115x0.12 0.1/-30 0.085x0.085 0.07/45 0.125x0.12
+  head bend=-40 muzzle=0.045 section=0.06x0.05 nose=0.8 set=-0.3
+  tail 1 length=0.04 raise=30 thick=0.04,0.045
+  legs at=0 length=0.1,0.1,0.07 thick=0.07,0.04,0.03,0.03 bend=70,-95 side=0.6 set=-0.4 foot=1.6
+  legs at=2 length=0.06,0.06 thick=0.035,0.028,0.026 bend=-10,5 side=0.5 set=-0.5
+  coat fur
+  paint body=Dirt|Bark|Sand belly=Cream snout=Cream feet=Sand tail=Cream
   look brown weight=4
-  look white weight=1 body=Cream head=Cream legs=Cream ears=Cream feet=PinkLight snout=PinkLight
-  feature ears long
-  feature tail puff size=1.3
-  gait hop
+  look white weight=1 body=Cream feet=PinkLight snout=PinkLight
+  look grey weight=1 body=Stone|StoneLight feet=StoneLight
+  feature ears long|floppy size=0.85-1.25
+  rare horns antlers size=0.6-0.8 chance=0.008
+  rare wings fairy size=0.8-1.1 chance=0.004
+  affinity wind=2
   speed 1.1 6.5
   health 18
   temper skittish
@@ -119,15 +520,23 @@ creature rabbit
 # --- shores ---------------------------------------------------------------------------
 creature duck
   name Duck
-  body bird length=0.4 height=0.3 width=0.3 legs=0.07 head=0.12 neck=0.06 slope=80 tilt=8 snout=1
-  paint body=Cream belly=Cream head=Forest tail=StoneLight legs=Peach feet=Peach beak=Yellow
+  spine 0.08x0.075 0.14/8 0.14x0.125 0.12/2 0.115x0.11 0.13/68 0.115x0.115
+  head bend=-72 muzzle=0
+  tail 1 length=0.09 raise=25 flat=2.2 thick=0.05,0.02
+  legs at=1 length=0.1 thick=0.024,0.02 side=0.5 set=-0.75 foot=2.2
+  wings at=2 length=0.18 thick=0.045,0.03 side=0.85 set=0.55 rake=12
+  coat feathers
+  paint body=Cream head=Forest|Moss tail=StoneLight wings=StoneLight|Stone legs=Peach beak=Yellow|Ochre
   look mallard weight=3
-  look white weight=2 head=Cream tail=Cream
-  look brown weight=2 body=feathers_brown head=feathers_brown tail=Umber
-  feature nose bill size=1.1
-  feature tail fan size=0.7
-  gait waddle
-  speed 0.7 2.8
+  look white weight=2 head=Cream tail=Cream wings=Cream
+  look brown weight=2 body=Clay|Bark head=Clay|Umber tail=Umber wings=Umber
+  feature nose bill size=1-1.2
+  feature wings feather size=0.9-1.1
+  rare crest tuft size=0.9-1.2 chance=0.02
+  rare horns nubs size=0.8-1.1 chance=0.01
+  elemental 0.3
+  affinity water=3
+  speed 0.5 2.6
   health 12
   temper skittish
   senses alert=6 flee=14
@@ -138,17 +547,26 @@ creature duck
   loot duck
   swims yes
 
-# --- farms: near huts and villages -------------------------------------------------
+# --- farms: near huts and villages (always plain: no element) ----------------------
 creature chicken
   name Chicken
-  body bird length=0.36 height=0.33 width=0.29 legs=0.1 head=0.12 neck=0.05 slope=75 tilt=20
-  paint body=feathers head=feathers tail=feathers legs=Ochre feet=Ochre beak=Yellow
+  spine 0.07x0.07 0.11/22 0.125x0.12 0.1/10 0.105x0.1 0.1/55 0.105x0.105
+  head bend=-80 muzzle=0
+  tail 2 length=0.14 raise=55 curl=10 flat=0.5 thick=0.05,0.06,0.03
+  legs at=1 length=0.13 thick=0.022,0.018 side=0.45 set=-0.8 foot=2
+  wings at=2 length=0.15 thick=0.042,0.028 side=0.85 set=0.5 rake=8
+  coat feathers
+  paint body=Cream legs=Ochre beak=Yellow comb=Rose
   look white weight=3
-  look brown weight=2 body=feathers_brown head=feathers_brown tail=feathers_brown
-  feature comb crest
-  feature tail fan
-  gait waddle
-  speed 0.8 3.2
+  look brown weight=2 body=Clay|Bark
+  look grey weight=1 body=Stone|Slate
+  feature crest comb size=0.85-1.2
+  feature nose beak
+  feature wings feather size=0.85-1.05
+  rare crest spines size=1-1.2 chance=0.01
+  rare mane ruff size=0.9-1.2 chance=0.006
+  elemental 0
+  speed 0.6 3
   health 12
   temper skittish
   senses alert=3.5 flee=8
@@ -161,14 +579,21 @@ creature chicken
 
 creature cow
   name Cow
-  body quadruped length=1.14 height=0.62 width=0.58 legs=0.26 thickness=0.075 head=0.24 neck=0.14 slope=25 snout=1.1
-  paint body=Cream head=Cream snout=PinkLight legs=Cream feet=Umber ears=Cream inner=Pink spots=Umber tail=Cream
+  spine 0.25x0.27 0.36 0.29x0.31 0.34 0.27x0.31 0.25/4 0.14x0.17 0.14/-12 0.19x0.19
+  head bend=-34 muzzle=0.2 section=0.14x0.12 nose=0.95 set=-0.2
+  tail 3 length=0.5 raise=-75 curl=4 thick=0.03,0.022,0.02,0.05
+  legs at=0 length=0.17,0.17 thick=0.1,0.07,0.062 bend=14,-18 side=0.6 set=-0.55
+  legs at=2 length=0.17,0.17 thick=0.095,0.068,0.062 bend=-8,4 side=0.6 set=-0.55
+  paint body=Cream snout=PinkLight feet=Umber inner=Pink spots=Umber|Black|Clay tip=Umber
   look spotted weight=3
-  look brown weight=1 body=Clay head=Clay legs=Clay ears=Clay tail=Clay spots=Umber
-  feature ears floppy size=0.8
-  feature horns nubs
-  feature spots patches
-  feature tail thin
+  look brown weight=1 body=Clay|Bark spots=Umber|Cream tip=Umber
+  look dark weight=1 body=Slate spots=Cream|StoneLight tip=Black
+  feature ears floppy size=0.7-0.9
+  feature horns nubs|swept size=1.4-1.9 chance=0.9
+  feature spots patches size=0.8-1.25 chance=0.85
+  rare horns curled size=1-1.3 chance=0.01
+  rare mane ruff size=1-1.3 chance=0.01
+  elemental 0
   speed 0.8 3.4
   health 60
   temper passive
@@ -183,12 +608,23 @@ creature cow
 # --- forests ------------------------------------------------------------------------
 creature deer
   name Deer
-  body quadruped length=0.8 height=0.46 width=0.4 legs=0.42 thickness=0.045 head=0.18 neck=0.36 slope=62 snout=0.7
-  paint body=fur_fawn belly=Cream head=fur_fawn snout=Dirt legs=Bark feet=Umber ears=fur_fawn inner=PinkLight tail=Bark horns=Sand
-  feature ears pointed size=1.1
-  feature horns antlers chance=0.45
-  feature tail short
-  feature spots dots chance=0.3 paint=Cream
+  spine 0.14x0.16 0.26/2 0.15x0.18 0.24/-2 0.14x0.19 0.2/60 0.1x0.115 0.14/5 0.14x0.14
+  head bend=-85 muzzle=0.19 section=0.11x0.105 nose=0.5 set=-0.12
+  tail 1 length=0.09 raise=15 thick=0.04,0.035
+  legs at=0 length=0.15,0.15,0.09 thick=0.09,0.052,0.036,0.034 bend=38,-50 side=0.55 set=-0.35 foot=0.9
+  legs at=2 length=0.17,0.17 thick=0.07,0.042,0.034 bend=-8,4 side=0.55 set=-0.45 foot=0.9
+  coat fur
+  paint body=Bark|Dirt belly=Cream snout=Dirt legs=Bark|Umber feet=Umber inner=PinkLight tail=Bark tip=Cream horns=Sand|Cream spots=Cream
+  look fawn weight=4
+  look pale weight=1 body=Sand|Cream legs=Dirt tail=Sand
+  look dark weight=1 body=Umber legs=Umber tail=Umber
+  feature ears pointed size=1-1.2
+  feature horns antlers size=0.8-1.3 chance=0.5
+  feature spots dots size=0.8-1.2 chance=0.3
+  rare horns single size=1-1.3 chance=0.006
+  rare wings fairy size=0.9-1.2 chance=0.004
+  elemental 0.35
+  affinity bloom=2
   speed 1.3 7.5
   health 48
   temper skittish
@@ -202,10 +638,22 @@ creature deer
 
 creature fox
   name Fox
-  body quadruped length=0.52 height=0.3 width=0.28 legs=0.23 thickness=0.042 head=0.16 neck=0.1 slope=45 snout=0.9
-  paint body=fur_fox belly=Cream head=fur_fox snout=Cream legs=Umber feet=Black ears=fur_fox inner=Cream tail=fur_fox
-  feature ears pointed size=1.15
-  feature tail bushy
+  spine 0.1x0.11 0.18/4 0.095x0.105 0.17/-6 0.115x0.135 0.1/48 0.085x0.09 0.09/8 0.19x0.16
+  head bend=-60 muzzle=0.13 section=0.085x0.07 nose=0.42 set=-0.3
+  tail 4 length=0.5 raise=-18 curl=9 thick=0.04,0.085,0.1,0.08,0.022
+  legs at=0 length=0.11,0.11,0.07 thick=0.085,0.055,0.042,0.038 bend=42,-54 side=0.7 set=-0.35
+  legs at=2 length=0.12,0.12 thick=0.07,0.046,0.038 bend=-14,0 side=0.5 set=-0.45
+  coat fur
+  paint body=Peach|Clay belly=Cream snout=Cream legs=Umber feet=Black inner=Cream tip=Cream
+  look red weight=5
+  look silver weight=1 body=Stone|Slate legs=Slate
+  look pale weight=1 body=Cream|Sand legs=Dirt feet=Umber
+  feature ears pointed size=1.05-1.3
+  rare wings bat size=0.8-1.1 chance=0.005
+  rare horns nubs|swept size=0.8-1.1 chance=0.006
+  rare crest tuft size=1-1.3 chance=0.008
+  elemental 0.35
+  affinity fire=2
   speed 1.4 6.8
   health 24
   temper skittish
@@ -219,12 +667,22 @@ creature fox
 
 creature boar
   name Boar
-  body quadruped length=0.78 height=0.52 width=0.48 legs=0.16 thickness=0.06 head=0.23 neck=0 slope=10 snout=0.7
-  paint body=fur_boar head=fur_boar snout=Clay legs=Umber feet=Black ears=fur_boar inner=Clay tail=Umber spots=Black
-  feature ears pointed size=0.7
-  feature horns tusks
+  spine 0.17x0.17 0.26/6 0.22x0.23 0.24/2 0.24x0.27 0.16/-22 0.23x0.22
+  head bend=-8 muzzle=0.17 section=0.1x0.09 nose=0.85 set=-0.3
+  tail 2 length=0.14 raise=20 curl=50 thick=0.02,0.016,0.014
+  legs at=0 length=0.13,0.13 thick=0.085,0.055,0.045 bend=16,-20 side=0.6 set=-0.55
+  legs at=2 length=0.14,0.14 thick=0.085,0.055,0.045 bend=-8,4 side=0.6 set=-0.6
+  coat fur
+  paint body=Umber|Bark snout=Clay legs=Umber feet=Black inner=Clay tail=Umber spots=Sand|Dirt mane=Black|Umber horns=Cream
+  feature ears pointed size=0.6-0.8
+  feature tusks tusks size=0.8-1.3
   feature nose pig
-  feature tail thin size=0.6
+  feature mane ridge size=0.8-1.2 chance=0.6
+  feature spots stripes size=0.8-1.1 chance=0.15
+  rare horns swept size=0.8-1.1 chance=0.008
+  rare crest spines size=1-1.3 chance=0.01
+  elemental 0.3
+  affinity earth=2
   speed 1.1 5.5
   health 72
   attack damage=10 range=0.8 cooldown=1.8 windup=0.55 knockback=7
@@ -238,13 +696,24 @@ creature boar
 
 creature wolf
   name Wolf
-  body quadruped length=0.78 height=0.42 width=0.38 legs=0.3 thickness=0.05 head=0.2 neck=0.16 slope=40 snout=1
-  paint body=fur_wolf belly=StoneLight head=fur_wolf snout=StoneLight legs=fur_wolf feet=Slate ears=fur_wolf inner=Slate tail=fur_wolf mane=StoneLight
+  spine 0.13x0.145 0.26/2 0.13x0.15 0.24/-4 0.16x0.2 0.15/40 0.12x0.13 0.12/8 0.215x0.185
+  head bend=-55 muzzle=0.19 section=0.105x0.09 nose=0.5 set=-0.3
+  tail 3 length=0.5 raise=-50 curl=8 thick=0.05,0.085,0.08,0.03
+  legs at=0 length=0.15,0.15,0.09 thick=0.105,0.066,0.05,0.046 bend=40,-52 side=0.5 set=-0.35 foot=1.15
+  legs at=2 length=0.165,0.165 thick=0.085,0.056,0.046 bend=-12,0 side=0.5 set=-0.45 foot=1.15
+  coat fur
+  paint body=Stone belly=StoneLight snout=StoneLight feet=Slate inner=Slate mane=StoneLight tip=StoneLight horns=Cream
   look grey weight=3
-  look dark weight=1 body=fur_wolf_dark head=fur_wolf_dark legs=fur_wolf_dark ears=fur_wolf_dark tail=fur_wolf_dark
-  feature ears pointed
-  feature tail bushy size=0.9
-  feature mane ruff
+  look dark weight=1 body=Slate belly=Stone snout=Stone mane=Stone tip=Stone
+  look white weight=1 body=StoneLight|Cream belly=Cream snout=Cream mane=Cream tip=Cream feet=Stone
+  feature ears pointed size=0.9-1.15
+  feature mane ruff size=0.85-1.2
+  feature tusks fangs size=0.8-1.1 chance=0.5
+  rare horns swept size=0.9-1.2 chance=0.006
+  rare wings bat size=0.9-1.2 chance=0.004
+  rare crest spines size=1-1.3 chance=0.008
+  elemental 0.4
+  affinity frost=2
   speed 1.5 7
   health 60
   attack damage=7 range=0.9 cooldown=1.7 windup=0.35 knockback=4
@@ -260,15 +729,22 @@ creature wolf
 # --- mountains ------------------------------------------------------------------------
 creature goat
   name Goat
-  body quadruped length=0.62 height=0.44 width=0.4 legs=0.28 thickness=0.045 head=0.17 neck=0.16 slope=55 snout=0.6
-  paint body=Cream head=Cream snout=Cream legs=Cream feet=Slate ears=Cream inner=Pink horns=Stone tail=Cream
+  spine 0.14x0.155 0.2 0.16x0.17 0.18 0.145x0.17 0.17/58 0.1x0.11 0.1/4 0.145x0.14
+  head bend=-82 muzzle=0.15 section=0.115x0.11 nose=0.7 set=-0.12
+  tail 1 length=0.08 raise=60 thick=0.035,0.03
+  legs at=0 length=0.14,0.14 thick=0.095,0.06,0.048 bend=22,-28 side=0.55 set=-0.45 foot=0.9
+  legs at=2 length=0.14,0.14 thick=0.085,0.056,0.048 bend=-8,4 side=0.55 set=-0.5 foot=0.9
+  paint body=Cream feet=Slate inner=Pink horns=Stone|Slate|Sand mane=Cream
   look white weight=2
-  look grey weight=1 body=StoneLight head=StoneLight legs=StoneLight ears=StoneLight tail=StoneLight snout=StoneLight
-  look brown weight=1 body=Bark head=Bark legs=Bark ears=Bark tail=Bark snout=Dirt
-  feature ears floppy size=0.7
-  feature horns swept
-  feature beard tuft paint=Cream
-  feature tail short
+  look grey weight=1 body=StoneLight|Stone
+  look brown weight=1 body=Bark|Dirt snout=Dirt
+  feature ears floppy size=0.85-1.05
+  feature horns swept|curled size=0.8-1.3
+  feature beard tuft size=0.8-1.2 chance=0.8
+  rare horns single size=1-1.3 chance=0.008
+  rare wool puffs chance=0.015
+  elemental 0.35
+  affinity earth=2 crystal=2
   speed 1.1 5.5
   health 36
   temper skittish
@@ -280,18 +756,21 @@ creature goat
   loot goat
 
 # --- monsters ---------------------------------------------------------------------------
+# Slimes take the color of their land's element (pink where it gives none).
 creature slime
   name Slime
   kind monster
-  body blob width=0.62 height=0.5
+  spine 0.29x0.26 0.04 0.29x0.26
+  head bend=0 muzzle=0
   vary 0.75-1.35
-  paint body=Mint
-  look mint weight=3
-  look sky body=Sky
-  look pink body=Pink
-  look lavender body=Lavender
-  look butter body=Butter
-  gait bounce
+  paint body=element belly=element.light spots=element.light horns=Cream wings=element.light tip=element.light
+  feature spots dots size=0.7-1.1 chance=0.25
+  rare ears round|pointed size=0.8-1.1 chance=0.012
+  rare horns nubs|single size=0.8-1.1 chance=0.012
+  rare crest tuft size=0.9-1.2 chance=0.012
+  rare wings fairy|bat size=0.8-1 chance=0.006
+  elemental 1
+  affinity fire=4 magma=2
   speed 0.9 2.4
   health 24
   attack damage=5 range=0.5 cooldown=1.8 windup=0.6 knockback=3
@@ -308,11 +787,19 @@ creature slime
 creature shroomling
   name Shroomling
   kind monster
-  body mushroom width=0.3 height=0.32 head=0.3 legs=0.06
-  paint body=Cream cap=mushroom spots=Cream feet=PeachLight
+  spine 0.13x0.13 0.2/88 0.12x0.12
+  head bend=-88 muzzle=0
+  legs at=0 length=0.12 thick=0.055,0.05 side=0.55 set=0 foot=1.3
+  paint body=Cream cap=Rose|Clay|Pink spots=Cream feet=PeachLight
   look red weight=3
-  look brown weight=1 cap=Bark
-  gait hop
+  look brown weight=1 cap=Bark|Umber spots=Sand
+  look violet weight=1 cap=Lavender|Violet spots=LavenderLight
+  feature crest cap size=1.3-1.5
+  feature spots dots size=0.8-1.2
+  rare ears round size=0.8-1.1 chance=0.012
+  rare horns antlers size=0.6-0.8 chance=0.008
+  elemental 0.6
+  affinity bloom=3
   speed 0.8 2.6
   health 30
   attack damage=4 range=0.5 cooldown=1.6 windup=0.5 knockback=3

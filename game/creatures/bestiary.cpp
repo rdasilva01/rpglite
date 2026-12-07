@@ -2,9 +2,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "engine/gfx/mesh_data.h"
 #include "engine/math/scalar.h"
+#include "game/creatures/creature_aura.h"
+#include "game/creatures/creature_genes.h"
+#include "game/creatures/world_animals.h"
 #include "game/palette.h"
 #include "game/ui/hud.h"
 
@@ -15,59 +23,382 @@ using engine::Mat4;
 using engine::Vec3;
 
 constexpr float kRowDepth = 3.9f;    // meters between rows
+constexpr float kWorldRowDepth = 4.4f;  // a band of the world page writes a few lines under each animal
 constexpr float kTitleRoom = 3.2f;   // meters left of the rows for their titles
-constexpr std::size_t kPerRow = 8;
-constexpr float kPitch = 0.45f;      // camera looks down this much (radians)
 constexpr float kFacing = engine::kPi + 0.75f;  // toward the camera, turned to show the side
 
 struct Pick {
-    int species = 0;
-    int look = 0;
+    Genome genome;
+    std::uint64_t id = 0;
     std::string label;
     std::string sublabel;
+    float room = 2.0f;  // the least width it stands in, meters (more where labels are long)
 };
+using PickRow = std::pair<std::string, std::vector<Pick>>;
+
+// An individual of a family as the wild would make it: the `index`-th member of a group
+// living in a strain region.
+Pick wildPick(const CreatureDb& db, int family, std::uint32_t seed, int regionX, int regionZ, int index, int element,
+              WildNotes* notes = nullptr) {
+    Pick p;
+    // An id as spawning would give it: a cell inside the region, an attempt, a member.
+    const int cell = static_cast<int>(kStrainRegion / kSpawnCell);
+    p.id = creatureId(regionX * cell + (index / 12) % cell, regionZ * cell + (index / (12 * cell)), family % 5, index % 12);
+    p.genome = wildGenome(db, family, seed, p.id, WildSpot{regionX, regionZ, element}, notes);
+    return p;
+}
+
+// The elements the land may give a family somewhere: those with a habitat that the family
+// doesn't refuse.
+std::vector<int> landElements(const CreatureDb& db, const CreatureDef& def) {
+    std::vector<int> out;
+    for (std::size_t e = 1; e < db.elements().size(); ++e) {
+        const ElementDef& el = db.elements()[e];
+        const float affinity = e < def.affinity.size() ? def.affinity[e] : 1.0f;
+        if (!el.habitats.empty() && el.weight > 0.0f && affinity > 0.0f) out.push_back(static_cast<int>(e));
+    }
+    return out;
+}
+
+// "Steam (Fire 3, Water 2)", with its aspect after it.
+std::string elementLabel(const CreatureDb& db, const Genome& g) {
+    std::string s = elementLabel(db, elementsOf(db, g));
+    if (g[Gene::Aspect] != 0) s += (s.empty() ? "" : " + ") + db.aspect(g[Gene::Aspect]).name;
+    return s;
+}
+
+// Only the element's name ("Steam"), where a row has no room for what it is made of.
+std::string elementName(const CreatureDb& db, const Genome& g) {
+    std::string s = elementLabel(db, elementsOf(db, g));
+    if (const std::size_t cut = s.find(" ("); cut != std::string::npos) s.erase(cut);
+    if (g[Gene::Aspect] != 0) s += (s.empty() ? "" : " + ") + db.aspect(g[Gene::Aspect]).name;
+    return s;
+}
+
+// What a hybrid is made of ("Fire 4, Water 3"), under its own name; a long one on two lines.
+std::string madeOf(const CreatureDb& db, const Genome& g) {
+    std::string s = elementLabel(db, elementsOf(db, g));
+    const std::size_t open = s.find(" (");
+    if (open == std::string::npos) return {};
+    s = s.substr(open + 2, s.size() - open - 3);
+    if (s.size() > 24) {
+        const std::size_t cut = s.find(", ", s.size() / 2 - 4);
+        if (cut != std::string::npos) s.replace(cut, 2, ",\n");
+    }
+    return s;
+}
+
+// The family a one-family page shows when none is asked for: a quadruped with a tail and
+// ears shows every element's parts best.
+int showFamily(const CreatureDb& db, std::string_view asked) {
+    if (const int i = db.indexOf(asked); i >= 0) return i;
+    for (const char* id : {"fox", "wolf", "deer"}) {
+        if (const int i = db.indexOf(id); i >= 0) return i;
+    }
+    return db.empty() ? -1 : 0;
+}
+
+void familiesPage(const CreatureDb& db, std::uint32_t seed, std::vector<PickRow>& rows) {
+    constexpr int kEach = 4;
+    std::vector<std::vector<Pick>> groups;
+    const auto addKind = [&](CreatureKind kind) {
+        for (std::size_t f = 0; f < db.size(); ++f) {
+            const CreatureDef& def = db.species()[f];
+            if (def.kind != kind) continue;
+            const std::vector<int> land = landElements(db, def);
+            std::vector<Pick> group;
+            for (int i = 0; i < kEach; ++i) {
+                // Every individual from another region: another strain, and the element its
+                // land there gives (which only some of a family carry).
+                const int rx = 3 * i - 4 + static_cast<int>(f), rz = 2 * static_cast<int>(f) - 7 + i;
+                const std::uint32_t h = engine::hash2(rx, rz, engine::hashCombine(seed, def.key()));
+                const int element = land.empty() ? 0 : land[h % land.size()];
+                Pick p = wildPick(db, static_cast<int>(f), seed, rx, rz, i, element);
+                if (i == 0) p.label = def.name;
+                p.sublabel = elementName(db, p.genome);
+                group.push_back(std::move(p));
+            }
+            groups.push_back(std::move(group));
+        }
+    };
+    addKind(CreatureKind::Animal);
+    addKind(CreatureKind::Monster);
+    for (std::size_t g = 0; g < groups.size(); g += 2) {
+        std::vector<Pick> row = groups[g];
+        if (g + 1 < groups.size()) row.insert(row.end(), groups[g + 1].begin(), groups[g + 1].end());
+        rows.emplace_back(std::string(), std::move(row));
+    }
+}
+
+void elementsPage(const CreatureDb& db, std::uint32_t seed, int family, std::vector<PickRow>& rows) {
+    const CreatureDef& def = db.species()[static_cast<std::size_t>(family)];
+    // One individual, so only the element changes from one to the next.
+    Pick base = wildPick(db, family, seed, 0, 0, 0, 0);
+    // With every part an element can show on, so each one shows what it does to each.
+    for (const CreaturePartKind kind : {CreaturePartKind::Ears, CreaturePartKind::Horns, CreaturePartKind::Mane, CreaturePartKind::Crest}) {
+        if (base.genome[partStyleGene(kind)] == 0) base.genome[partStyleGene(kind)] = 1;
+    }
+    if (base.genome[Gene::TailBones] == 0) base.genome[Gene::TailBones] = 2;
+    applyElement(base.genome, db, 0, 0, 0);
+    std::vector<Pick> bases, hybrids, others;
+    for (std::size_t e = 1; e < db.elements().size(); ++e) {
+        const ElementDef& el = db.elements()[e];
+        Pick p = base;
+        p.id = base.id + e;
+        applyElement(p.genome, db, static_cast<int>(e), static_cast<int>(kElementSlots), seed);  // every part
+        p.label = el.name;
+        p.room = 2.3f;
+        if (el.hybrid()) p.sublabel = madeOf(db, p.genome);
+        (el.from.empty() ? bases : el.from.size() == 2 ? hybrids : others).push_back(std::move(p));
+    }
+    for (std::size_t a = 1; a < db.aspects().size(); ++a) {
+        Pick p = base;
+        p.id = base.id + 100 + a;
+        applyAspect(p.genome, db, static_cast<int>(a));
+        p.label = db.aspects()[a].name;
+        p.sublabel = "aspect";
+        p.room = 2.3f;
+        others.push_back(std::move(p));
+    }
+    const auto add = [&](const std::string& title, std::vector<Pick>& picks, std::size_t perRow) {
+        for (std::size_t i = 0; i < picks.size(); i += perRow) {
+            const std::size_t end = std::min(picks.size(), i + perRow);
+            rows.emplace_back(i == 0 ? title : std::string(),
+                              std::vector<Pick>(picks.begin() + static_cast<std::ptrdiff_t>(i),
+                                                picks.begin() + static_cast<std::ptrdiff_t>(end)));
+        }
+    };
+    add(def.name, bases, 5);
+    add("Hybrids", hybrids, 5);
+    add("Rarer", others, 5);
+}
+
+void strainsPage(const CreatureDb& db, std::uint32_t seed, int family, int regions, std::vector<PickRow>& rows) {
+    constexpr int kEach = 8;
+    for (int r = 0; r < regions; ++r) {
+        const int rx = 2 * r - 1, rz = 1 - 3 * r;
+        std::vector<Pick> row;
+        for (int i = 0; i < kEach; ++i) row.push_back(wildPick(db, family, seed, rx, rz, i, 0));
+        std::string title = "Region ";
+        title += std::to_string(rx) + "," + std::to_string(rz);
+        rows.emplace_back(std::move(title), std::move(row));
+    }
+}
+
+void rarePage(const CreatureDb& db, std::uint32_t seed, std::vector<PickRow>& rows) {
+    std::vector<Pick> parts, elements;
+    for (std::size_t f = 0; f < db.size(); ++f) {
+        const CreatureDef& def = db.species()[f];
+        const std::vector<int> land = landElements(db, def);
+        bool part = false, element = false;
+        for (int i = 0; i < 40000 && !(part && element); ++i) {
+            WildNotes notes;
+            const int rx = i / 600 - 20, rz = static_cast<int>(f) - 6;
+            const std::uint32_t h = engine::hash2(rx, rz, engine::hashCombine(seed, def.key()));
+            Pick p = wildPick(db, static_cast<int>(f), seed, rx, rz, i % 600, land.empty() ? 0 : land[h % land.size()],
+                              &notes);
+            if (notes.rarePart >= 0 && !part) {
+                part = true;
+                const auto kind = static_cast<CreaturePartKind>(notes.rarePart);
+                p.label = def.name;
+                p.sublabel = std::string(creaturePartStyleName(kind, p.genome[partStyleGene(kind)])) + " " +
+                             std::string(creaturePartKindName(kind));
+                parts.push_back(std::move(p));
+            } else if (notes.rareElement && !element && notes.rarePart < 0) {
+                element = true;
+                p.label = def.name;
+                p.sublabel = elementName(db, p.genome);
+                elements.push_back(std::move(p));
+            }
+        }
+    }
+    const auto add = [&](const std::string& title, std::vector<Pick>& picks) {
+        constexpr std::size_t kPerRow = 6;
+        for (std::size_t i = 0; i < picks.size(); i += kPerRow) {
+            const std::size_t end = std::min(picks.size(), i + kPerRow);
+            rows.emplace_back(i == 0 ? title : std::string(),
+                              std::vector<Pick>(picks.begin() + static_cast<std::ptrdiff_t>(i),
+                                                picks.begin() + static_cast<std::ptrdiff_t>(end)));
+        }
+    };
+    add("Rare parts", parts);
+    add("Rare elements", elements);
+}
+
+void genomesPage(const CreatureDb& db, const std::vector<Genome>& genomes, const std::vector<std::string>& notes, int each,
+                 std::vector<PickRow>& rows) {
+    const std::size_t perRow = each > 0                ? static_cast<std::size_t>(each)
+                               : genomes.size() <= 8 ? 8
+                                                     : (genomes.size() + (genomes.size() + 7) / 8 - 1) / ((genomes.size() + 7) / 8);
+    std::vector<Pick> row;
+    for (std::size_t i = 0; i < genomes.size(); ++i) {
+        Pick p;
+        p.genome = genomes[i];
+        p.id = 0x9E00ULL + i;
+        const int f = db.indexOfKey(p.genome.family);
+        p.label = f >= 0 ? db.species()[static_cast<std::size_t>(f)].name : std::string("?");
+        p.sublabel = i < notes.size() && !notes[i].empty() ? notes[i] : each > 0 || genomes.size() <= 4 ? elementLabel(db, p.genome) : elementName(db, p.genome);
+        // (Room for what's written under them: a few a row have it all; many, their names' width.)
+        p.room = each > 0             ? 3.2f
+                 : genomes.size() <= 8 ? 0.6f
+                                       : std::max(0.21f * static_cast<float>(p.label.size()), 0.14f * static_cast<float>(p.sublabel.size())) + 0.3f;
+        row.push_back(std::move(p));
+        if (row.size() == perRow || i + 1 == genomes.size()) {
+            rows.emplace_back(std::string(), std::move(row));
+            row.clear();
+        }
+    }
+}
+
+// A world's own animals. Every band, a row each with only their names (band 0), or one band
+// alone, four to a row, with what each is made of and its kind and element under its name.
+void worldPage(const CreatureDb& db, std::uint32_t seed, int band, std::vector<PickRow>& rows) {
+    const WorldAnimals world = makeWorldAnimals(seed, db);
+    const WorldRules& rules = db.world();
+    constexpr std::size_t kPerRow = 4;
+    for (std::size_t b = 0; b < rules.bands.size(); ++b) {
+        if (band > 0 && static_cast<int>(b) != band - 1) continue;
+        char title[64];
+        if (band > 0) {
+            std::snprintf(title, sizeof title, "World %u: from %.0f m", seed, static_cast<double>(rules.bands[b].from));
+        } else {
+            std::snprintf(title, sizeof title, "From %.0f m", static_cast<double>(rules.bands[b].from));
+        }
+        std::vector<Pick> row;
+        const auto close = [&] {
+            if (row.empty()) return;
+            rows.emplace_back(title, std::move(row));
+            row.clear();
+            title[0] = 0;  // (once per band)
+        };
+        for (const WorldAnimal& a : world.animals) {
+            if (a.band != static_cast<int>(b)) continue;
+            Pick p;
+            p.genome = a.genome;
+            p.id = 0xA400ULL + static_cast<std::uint64_t>(a.index);
+            p.label = a.name;
+            p.room = std::max(2.0f, 0.21f * static_cast<float>(a.name.size()) + 0.3f);  // (room for its name beside its neighbors')
+            if (band > 0) {
+                const auto family = [&](int f) { return db.species()[static_cast<std::size_t>(f)].name; };
+                p.sublabel = family(a.family);
+                if (a.other >= 0 && a.wild > kCrossFrom) p.sublabel += " x " + family(a.other);
+                if (a.third >= 0) p.sublabel += "\n+ " + family(a.third);
+                p.sublabel += '\n';
+                p.sublabel += animalKindName(a.kind);
+                const int element = elementsOf(db, a.genome).named;
+                if (element > 0) p.sublabel += ", " + db.element(element).name;
+                p.room = 2.2f;
+            }
+            row.push_back(std::move(p));
+            if (band > 0 && row.size() == kPerRow) close();
+        }
+        close();
+    }
+}
 
 }  // namespace
 
-void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf) {
+std::string_view bestiaryPageName(BestiaryPage::Kind kind) {
+    switch (kind) {
+        case BestiaryPage::Kind::Families: return "families";
+        case BestiaryPage::Kind::Elements: return "elements";
+        case BestiaryPage::Kind::Strains: return "strains";
+        case BestiaryPage::Kind::Rare: return "rare";
+        case BestiaryPage::Kind::Genomes: return "genomes";
+        case BestiaryPage::Kind::World: return "world";
+        case BestiaryPage::Kind::Count: break;
+    }
+    return "";
+}
+
+void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf, std::uint32_t seed, const BestiaryPage& page) {
+    db_ = &db;
     entries_.clear();
     rows_.clear();
+    words_.clear();
     models_.clear();
+    particles_.clear();
+    family_ = -1;
+    turn_ = prevTurn_ = page.turn;
+    rowDepth_ = page.kind == BestiaryPage::Kind::World && page.band > 0 ? kWorldRowDepth : kRowDepth;
+    pitch_ = engine::clamp(page.pitch, 0.03f, 1.4f);
 
-    std::vector<Pick> animals, monsters, colors;
-    for (std::size_t i = 0; i < db.size(); ++i) {
-        const CreatureDef& def = db.species()[i];
-        (def.kind == CreatureKind::Monster ? monsters : animals).push_back({static_cast<int>(i), 0, def.name, {}});
-        for (std::size_t l = 1; l < def.looks.size(); ++l) {
-            colors.push_back({static_cast<int>(i), static_cast<int>(l), def.name, def.looks[l].name});
+    std::vector<PickRow> rows;
+    if (!db.empty()) {
+        switch (page.kind) {
+            case BestiaryPage::Kind::Elements:
+                family_ = showFamily(db, page.family);
+                elementsPage(db, seed, family_, rows);
+                title_ = "Elements";
+                break;
+            case BestiaryPage::Kind::Strains:
+                family_ = showFamily(db, page.family.empty() ? std::string_view("sheep") : std::string_view(page.family));
+                strainsPage(db, seed, family_, page.rows > 0 ? std::min(page.rows, 6) : 3, rows);
+                title_ = "Strains of " + db.species()[static_cast<std::size_t>(family_)].name;
+                break;
+            case BestiaryPage::Kind::Rare:
+                rarePage(db, seed, rows);
+                title_ = "Rare finds";
+                break;
+            case BestiaryPage::Kind::Genomes:
+                genomesPage(db, page.genomes, page.notes, page.perRow, rows);
+                title_ = "Genomes";
+                break;
+            case BestiaryPage::Kind::World:
+                worldPage(db, page.worldSeed.value_or(seed), page.band, rows);
+                title_ = "The animals of world " + std::to_string(page.worldSeed.value_or(seed));
+                if (page.band > 0) title_ += ", band " + std::to_string(page.band);
+                break;
+            case BestiaryPage::Kind::Families:
+            case BestiaryPage::Kind::Count:
+                familiesPage(db, seed, rows);
+                title_ = "Families";
+                break;
         }
     }
-    std::vector<std::pair<std::string, std::vector<Pick>>> rows;
-    const auto addRows = [&](const std::string& title, const std::vector<Pick>& picks) {
-        const std::size_t count = (picks.size() + kPerRow - 1) / kPerRow;
-        for (std::size_t r = 0; r < count; ++r) {
-            const std::size_t first = picks.size() * r / count, last = picks.size() * (r + 1) / count;
-            rows.emplace_back(r == 0 ? title : std::string(),
-                              std::vector<Pick>(picks.begin() + static_cast<std::ptrdiff_t>(first),
-                                                picks.begin() + static_cast<std::ptrdiff_t>(last)));
+
+    // Every model of the page, built at once on every core.
+    {
+        std::vector<Genome> meshes;
+        for (const PickRow& row : rows) {
+            for (const Pick& p : row.second) meshes.push_back(meshGenome(p.genome));
         }
-    };
-    addRows("Animals", animals);
-    addRows("Monsters", monsters);
-    addRows("Colors", colors);
+        models_.getAll(db, meshes, layerOf);
+    }
 
     // The first row stands at the back, so the page reads top to bottom.
     float span = 0.0f;
+    tallest_ = 0.0f;
+    close_ = page.kind == BestiaryPage::Kind::Genomes && rows.size() == 1;
+    // Rows stand further apart behind one with someone tall, who would stand in what is
+    // written under the row behind.
+    std::vector<float> rowZ(rows.size(), 0.0f);
+    for (std::size_t r = rows.size(); r-- > 1;) {
+        float tall = 0.0f;
+        for (const Pick& p : rows[r].second) {
+            tall = std::max(tall, models_.get(db, meshGenome(p.genome), layerOf).shape.boundsMax.y * p.genome.value(Gene::Size));
+        }
+        // (Sooner where that row has a line under its names. A band's rows are already deeper.)
+        bool lines = false;
+        for (const Pick& p : rows[r - 1].second) lines = lines || !p.sublabel.empty();
+        const float clear = lines && rowDepth_ <= kRowDepth ? 0.85f : 1.15f;
+        rowZ[r - 1] = rowZ[r] - rowDepth_ - std::max(0.0f, tall - clear) * std::cos(pitch_) / std::sin(pitch_);
+    }
+    depth_ = rows.empty() ? 0.0f : -rowZ.front();
     for (std::size_t r = 0; r < rows.size(); ++r) {
         const std::vector<Pick>& picks = rows[r].second;
-        const float z = -kRowDepth * static_cast<float>(rows.size() - 1 - r);
+        const float z = rowZ[r];
         std::vector<float> widths;
+        std::vector<CreatureModel*> models;
         float total = 0.0f;
         for (const Pick& p : picks) {
-            const CreatureModel& m =
-                models_.get(db, p.species, p.look, allFeatures(db.species()[static_cast<std::size_t>(p.species)]), layerOf);
-            const float w = std::max(2.0f, 0.8f * m.shape.length + 0.9f);
+            CreatureModel& m = models_.get(db, meshGenome(p.genome), layerOf);
+            const float s = p.genome.value(Gene::Size);
+            const float reach = std::max({-m.shape.boundsMin.x, m.shape.boundsMax.x, 0.5f * m.shape.length});
+            const float w = std::max(p.room, (0.8f * m.shape.length + 1.2f * reach) * s + 0.5f);
             widths.push_back(w);
+            models.push_back(&m);
+            tallest_ = std::max(tallest_, m.shape.boundsMax.y * s);
             total += w;
         }
         float x = -0.5f * total;
@@ -76,16 +407,26 @@ void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf) {
         for (std::size_t i = 0; i < picks.size(); ++i) {
             const Pick& p = picks[i];
             Entry e;
-            e.model = models_.find(CreatureModels::key(p.species, p.look, allFeatures(db.species()[static_cast<std::size_t>(p.species)])));
+            e.model = models[i];
+            e.genome = p.genome;
+            e.scale = p.genome.value(Gene::Size);
+            e.id = p.id;
             e.label = p.label;
             e.sublabel = p.sublabel;
             e.position = {x + 0.5f * widths[i], 0.0f, z};
             e.timeOffset = 7.3f * static_cast<float>(entries_.size());
+            words_.push_back(db.genomeWord(p.genome));
             entries_.push_back(std::move(e));
             x += widths[i];
         }
     }
-    width_ = span + kTitleRoom + 1.0f;
+    // (A band's page is framed on its animals alone, as big as they fit.)
+    banner_ = page.kind == BestiaryPage::Kind::World && page.band > 0;
+    titleRoom_ = 0.0f;
+    for (const Row& row : rows_) {
+        if (!row.title.empty() && !banner_) titleRoom_ = kTitleRoom;
+    }
+    width_ = close_ ? span + 0.3f : span + titleRoom_ + (titleRoom_ > 0.0f ? 1.0f : 0.6f);
 
     // A lawn, with a paved strip under each row.
     const auto surface = [&](const char* name, Pal fallback, float tile) {
@@ -94,13 +435,28 @@ void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf) {
     };
     engine::MeshData m;
     const float w = width_ + 20.0f;
-    const float zFront = 30.0f, zBack = -kRowDepth * static_cast<float>(rows_.size()) - 30.0f;
+    const float zFront = 30.0f, zBack = -depth_ - rowDepth_ - 30.0f;
     m.addQuad({-w, 0.0f, zFront}, {w, 0.0f, zFront}, {w, 0.0f, zBack}, {-w, 0.0f, zBack}, surface("grass", Pal::Grass, 2.0f));
+    // (Not under creatures that move on the spot: the lawn runs under them, and wraps.)
+    run_ = page.run, speed_ = page.speed;
+    travel_ = prevTravel_ = {};
     for (const Row& row : rows_) {
+        if (page.moving()) break;
         m.addBox({0.5f * (row.left + row.right), 0.01f, row.z}, {0.5f * (row.right - row.left) + 0.4f, 0.012f, 0.75f},
                  surface("paving", Pal::StoneLight, 2.0f));
     }
     ground_.upload(m);
+}
+
+float Bestiary::speedOf(const Entry& e) const {
+    if (!e.model) return 0.0f;
+    return speed_ > 0.0f ? speed_ : speedAt(e.model->shape.move, run_, e.scale);
+}
+
+Vec3 Bestiary::groundOffset(float alpha) const {
+    // The lawn's texture repeats every 2 m both ways, so it can wrap unseen.
+    const Vec3 at = lerp(prevTravel_, travel_, alpha);
+    return {std::fmod(at.x, 2.0f), 0.0f, std::fmod(at.z, 2.0f)};
 }
 
 void Bestiary::tick(float dt, bool toggleTurn) {
@@ -113,21 +469,68 @@ void Bestiary::tick(float dt, bool toggleTurn) {
         turn_ -= engine::kTwoPi;
         prevTurn_ -= engine::kTwoPi;
     }
+    // Moving on the spot: every gait's cycle runs on, and the lawn runs back under the first.
+    prevTravel_ = travel_;
+    if (run_ >= 0.0f || speed_ > 0.0f) {
+        bool first = true;
+        for (Entry& e : entries_) {
+            if (!e.model) continue;
+            const float speed = speedOf(e);
+            if (e.phase > engine::kTwoPi) e.phase -= engine::kTwoPi;
+            e.prevPhase = e.phase;
+            e.phase += speed * dt * engine::kTwoPi / strideAt(e.model->shape.move, speed, e.scale);
+            if (first) {
+                const float yaw = kFacing + turn_;
+                travel_ += Vec3{std::sin(yaw), 0.0f, std::cos(yaw)} * (speed * dt);
+            }
+            first = false;
+        }
+    }
+    // What drifts off the elemental ones.
+    ++ticks_;
+    if (db_) {
+        for (const Entry& e : entries_) {
+            const ElementMix mix = elementsOf(*db_, e.genome);
+            const int element = mix.named, aspect = e.genome[Gene::Aspect];
+            if ((element == 0 && aspect == 0) || !e.model) continue;
+            AuraBody body;
+            body.id = e.id;
+            body.feet = e.position;
+            body.facing = kFacing + turn_;
+            body.height = e.model->shape.height * e.scale;
+            body.radius = e.model->shape.radius * e.scale;
+            body.length = e.model->shape.length * e.scale;
+            body.power = mix.parts > 0 ? static_cast<float>(mix.elemental) / static_cast<float>(mix.parts) : 0.0f;
+            if (element != 0) emitAura(db_->element(element), body, ticks_, dt, particles_);
+            if (aspect != 0) {
+                body.id ^= 0xA5BEC7ULL;
+                emitAura(db_->aspect(aspect), body, ticks_, dt, particles_);
+            }
+        }
+    }
+    particles_.tick(dt);
+}
+
+// What the camera looks at: the middle of the rows (a close page: of its creatures, from
+// their feet to the top of their horns and wings).
+Vec3 Bestiary::target() const {
+    if (close_) return {0.0f, 0.5f * tallest_ - 0.12f, 0.0f};
+    const float midZ = rows_.empty() ? 0.0f : 0.5f * rows_.front().z + 0.9f;
+    return {-0.3f * titleRoom_, 0.6f, midZ};
 }
 
 Vec3 Bestiary::eye() const {
-    const float midZ = rows_.empty() ? 0.0f : 0.5f * rows_.front().z + 0.9f;
-    return Vec3{-0.3f * kTitleRoom, 0.6f, midZ} + Vec3{0.0f, std::sin(kPitch), std::cos(kPitch)} * 30.0f;
+    return target() + Vec3{0.0f, std::sin(pitch_), std::cos(pitch_)} * 30.0f;
 }
 
 Mat4 Bestiary::viewProj(float aspect) const {
-    const float midZ = rows_.empty() ? 0.0f : 0.5f * rows_.front().z + 0.9f;
-    const Vec3 target{-0.3f * kTitleRoom, 0.6f, midZ};
-    const float depth = kRowDepth * static_cast<float>(std::max<std::size_t>(rows_.size(), 1) - 1);
-    const float tall = depth * std::sin(kPitch) + 1.6f * std::cos(kPitch) + 0.9f;
+    const float depth = depth_;
+    // As tall as the rows need: the tallest creature counts, so wings and horns aren't cut off.
+    float tall = depth * std::sin(pitch_) + std::max(2.2f, tallest_ + 0.5f) * std::cos(pitch_) + 1.3f;
+    if (close_) tall = tallest_ * std::cos(pitch_) + 1.5f * std::sin(pitch_) + 0.55f;
     const float halfW = std::max(width_ * 0.5f, 0.5f * tall * aspect);
     const float halfH = halfW / aspect;
-    const Mat4 view = engine::lookAt(eye(), target, {0.0f, 1.0f, 0.0f});
+    const Mat4 view = engine::lookAt(eye(), target(), {0.0f, 1.0f, 0.0f});
     return engine::orthographic(-halfW, halfW, -halfH, halfH, 0.1f, 200.0f) * view;
 }
 
@@ -145,35 +548,94 @@ void Bestiary::collect(float alpha, std::vector<CharacterInstance>& out) {
         motion.lookYaw = 0.6f * std::sin(t * 0.37f) * (1.0f - motion.graze);
         motion.alert = engine::clamp(2.0f * std::sin(t * 0.13f + 1.0f) - 1.4f, 0.0f, 1.0f);
         const CreatureShape& shape = e.model->shape;
+        motion.pep = e.genome.value(Gene::Pep);
+        if (run_ >= 0.0f || speed_ > 0.0f) {
+            const float speed = speedOf(e);
+            motion.graze = motion.alert = motion.lookYaw = 0.0f;
+            motion.walkPhase = engine::lerp(e.prevPhase, e.phase, alpha);
+            motion.walkAmount = 1.0f;
+            motion.run = runAt(shape.move, speed, e.scale);
+            motion.stride = strideAt(shape.move, speed, e.scale) / e.scale;
+        }
         animateCreature(shape, e.model->model.rig(), motion, pose_);
         CharacterInstance c;
         c.model = &e.model->model;
-        c.world = creatureWorld(e.position, kFacing + turn, 1.0f);
+        c.world = creatureWorld(e.position, kFacing + turn, e.scale);
         poseMatrices(e.model->model.rig(), pose_, transforms_, c.skin);
-        const float r = std::max(shape.radius, 0.3f * shape.length) * 1.1f;
-        c.shadow = engine::translation(e.position + Vec3{0.0f, 0.03f, 0.0f}) * engine::scaling({r, 1.0f, r});
+        c.inkBack = kCreatureInkBack;
+        const CreatureShadow shadow = creatureShadow(shape);
+        const Mat4 turned = engine::rotationY(kFacing + turn);
+        c.shadow = engine::translation(e.position + Vec3{0.0f, 0.03f, 0.0f} + engine::transformDir(turned, {0.0f, 0.0f, shadow.center * e.scale})) *
+                   turned * engine::scaling({shadow.halfWidth * e.scale, 1.0f, shadow.halfLength * e.scale});
         out.push_back(c);
     }
 }
 
+void Bestiary::appendEffects(engine::FxBatch& batch, float alpha) const {
+    particles_.append(batch, {1.0f, 0.0f, 0.0f}, {0.0f, std::cos(pitch_), -std::sin(pitch_)}, alpha);
+}
+
 void Bestiary::drawLabels(engine::UiBatch& batch, const ui::Canvas& canvas, const Mat4& viewProj) const {
-    const int s = canvas.scale;
+    const int s = canvas.scale, small = canvas.compact().scale;
     const float u = canvas.px(1.0f);
+    // Names first, then what's written under them: a line lower wherever it would run into
+    // a name or a neighbor's (a row of finds has a long one under every creature).
+    struct Box {
+        float x0, y0, x1, y1;
+    };
+    std::vector<Box> placed;
+    const auto clear = [&](const Box& b) {
+        for (const Box& p : placed) {
+            if (b.x0 < p.x1 && p.x0 < b.x1 && b.y0 < p.y1 && p.y0 < b.y1) return false;
+        }
+        return true;
+    };
+    const auto under = [&](const Entry& e) {
+        return projectToScreen(viewProj, e.position + Vec3{0.0f, 0.0f, 0.75f}, canvas.pixelWidth, canvas.pixelHeight);
+    };
+    // (Names that would run into each other, a row of long ones, are all written a size smaller.)
+    int nameScale = s;
     for (const Entry& e : entries_) {
-        const std::optional<engine::Vec2> at =
-            projectToScreen(viewProj, e.position + Vec3{0.0f, 0.0f, 0.75f}, canvas.pixelWidth, canvas.pixelHeight);
-        if (!at) continue;
-        const float w = batch.textWidth(e.label, s);
-        batch.textOutlined(std::round((at->x - 0.5f * w) / u) * u, std::round(at->y / u) * u, e.label, s,
-                           ui::rgba(Pal::Cream), ui::rgba(Pal::Black));
-        if (!e.sublabel.empty()) {
-            const float sw = batch.textWidth(e.sublabel, s);
-            batch.textOutlined(std::round((at->x - 0.5f * sw) / u) * u, std::round(at->y / u) * u + u * 10.0f, e.sublabel,
-                               s, ui::rgba(Pal::Butter), ui::rgba(Pal::Black));
+        const std::optional<engine::Vec2> at = under(e);
+        if (!at || e.label.empty()) continue;
+        const float w = batch.textWidth(e.label, s), x = at->x - 0.5f * w;
+        const Box box{x - u, at->y, x + w + u, at->y + u * 9.0f};
+        if (!clear(box)) nameScale = small;
+        placed.push_back(box);
+    }
+    placed.clear();
+    const float nameUnit = static_cast<float>(nameScale);
+    for (const Entry& e : entries_) {
+        const std::optional<engine::Vec2> at = under(e);
+        if (!at || e.label.empty()) continue;
+        const float w = batch.textWidth(e.label, nameScale), x = std::round((at->x - 0.5f * w) / u) * u, y = std::round(at->y / u) * u;
+        batch.textOutlined(x, y, e.label, nameScale, ui::rgba(Pal::Cream), ui::rgba(Pal::Black));
+        placed.push_back({x, y, x + w, y + nameUnit * 9.0f});
+    }
+    const float line = 9.0f * static_cast<float>(small), gap = 3.0f * static_cast<float>(small);
+    for (const Entry& e : entries_) {
+        const std::optional<engine::Vec2> at = under(e);
+        if (!at || e.sublabel.empty()) continue;  // a size smaller than the names
+        float y = std::round(at->y / u) * u + (e.label.empty() ? 0.0f : nameUnit * 10.0f);
+        // (One line under the other where it has several.)
+        std::string_view rest = e.sublabel;
+        while (!rest.empty()) {
+            const std::size_t end = rest.find('\n');
+            const std::string_view text = rest.substr(0, end);
+            rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+            const float sw = batch.textWidth(text, small), x = std::round(at->x - 0.5f * sw);
+            for (int tries = 0; tries < 3 && !clear({x - gap, y, x + sw + gap, y + line}); ++tries) y += line;
+            batch.textOutlined(x, y, text, small, ui::rgba(Pal::Butter), ui::rgba(Pal::Black));
+            placed.push_back({x - gap, y, x + sw + gap, y + line});
+            y += line;
         }
     }
     for (const Row& row : rows_) {
         if (row.title.empty()) continue;
+        if (banner_) {
+            batch.textOutlined(u * 8.0f, u * 8.0f, row.title, s, ui::rgba(Pal::Butter), ui::rgba(Pal::Black));
+            continue;
+        }
         const std::optional<engine::Vec2> at =
             projectToScreen(viewProj, {row.left - 0.6f, 0.6f, row.z}, canvas.pixelWidth, canvas.pixelHeight);
         if (!at) continue;

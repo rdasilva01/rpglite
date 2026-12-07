@@ -40,12 +40,19 @@ struct CharacterInstance {
     engine::Mat4 world;  // translation(feet) * rotationY(facing)
     BoneMatrices skin;   // poseMatrices' skinning matrices
     float flash = 0.0f;  // white hit flash, 0..1
+    // Its ink line drawn this far behind where it is (meters; 0: where it is): it then shows
+    // round the silhouette only, not where the skin folds onto itself (creatures: one skin
+    // that bends anywhere).
+    float inkBack = 0.0f;
     engine::Mat4 shadow = engine::scaling({});  // the blob shadow's unit disc (blobShadow); zero: none
 };
 
 // Places a character's blob shadow: a disc of `radius` on the ground under `feet`,
 // tilted to the slope, shrinking while it's in the air.
 engine::Mat4 blobShadow(engine::Vec3 feet, const GroundFn& ground, float radius);
+// The same for a long body: an ellipse, `halfLength` along the way it faces (yaw, as
+// characterWorld takes it) and `halfWidth` across.
+engine::Mat4 blobShadow(engine::Vec3 feet, const GroundFn& ground, float halfWidth, float halfLength, float yaw);
 
 // The model's world matrix: feet at `position`, facing `yaw` (0 faces -Z).
 engine::Mat4 characterWorld(engine::Vec3 position, float yaw);
@@ -74,7 +81,7 @@ private:
         GLint viewProj = -1, model = -1, bones = -1, textures = -1, flash = -1, flashColor = -1;
     };
     struct OutlineUniforms {
-        GLint viewProj = -1, model = -1, bones = -1, width = -1, color = -1;
+        GLint viewProj = -1, model = -1, bones = -1, width = -1, color = -1, eye = -1, back = -1;
     };
     struct ShadowUniforms {
         GLint viewProj = -1, model = -1, opacity = -1, fade = -1, cameraPos = -1;

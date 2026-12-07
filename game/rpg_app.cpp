@@ -34,11 +34,11 @@ constexpr float kFovY = engine::radians(60.0f);
 constexpr float kCameraTargetFraction = 0.62f;  // the camera looks at the player's head: this much of its height
 constexpr float kOutlineWidth = 0.018f;          // character ink line, meters (0 turns it off)
 constexpr std::uint64_t kVillagerModelBudgetNs = 2'000'000;  // villager meshes built per frame
-constexpr std::uint64_t kCreatureModelBudgetNs = 2'000'000;  // creature meshes built per frame
 constexpr float kAimDistance = 2.3f;     // the camera comes in over the shoulder while aiming
 constexpr float kAimShoulder = 0.75f;    // ...this far to the right of the head
 constexpr float kShakeAmplitude = 0.14f;  // meters of camera shake at full trauma
 constexpr float kAlarmRadius = 14.0f;    // villagers this close to a fight take shelter
+constexpr float kAuraRange = 45.0f;      // elemental creatures this close shed their particles
 constexpr double kWindCycle = 60.0;  // uTime wraps here; lit.vert's sway frequencies fit it exactly
 constexpr float kFastForward = 90.0f;  // F4 held: the clock runs this many times faster
 constexpr float kPusherRange = 24.0f;  // villagers and creatures this close to the camera bend grass
@@ -111,6 +111,7 @@ bool RpgApp::init(engine::AppContext& ctx) {
     }
     loadDialogue();
     loadCreatures();
+    applyCreaturesPage();
     loadWeapons();
     combat_.setWeapons(&weapons_.db());
     loadSkills();
@@ -456,7 +457,7 @@ void RpgApp::tick(engine::AppContext& ctx) {
     } else if (view_ == View::Characters) {
         lineup_.tick(static_cast<float>(ctx.tickSeconds), input.pressed(engine::Key::Space));
     } else if (view_ == View::Creatures) {
-        bestiary_.tick(static_cast<float>(ctx.tickSeconds), input.pressed(engine::Key::Space));
+        tickBestiary(ctx);
     }
     syncCursor(ctx);
 }
@@ -764,7 +765,13 @@ void RpgApp::renderWorld(engine::AppContext& ctx, float alpha) {
 
     // Characters: the player and the villagers in view, bodies, ink outlines, then blob shadows.
     villagerView_.sync(villagers_, characters_.db(), layerOf, eye, kVillagerModelBudgetNs);
-    creatureView_.sync(creatures_, creatureData_.db(), layerOf, eye, kCreatureModelBudgetNs);
+    // Creature models are built off the main thread and show when they're done; a scripted
+    // run waits for them, so its pictures don't depend on how fast the machine is.
+    if (options_.testRun) {
+        creatureView_.finish(creatures_, creatureData_.db(), layerOf, eye);
+    } else {
+        creatureView_.sync(creatures_, creatureData_.db(), layerOf, eye);
+    }
     const std::uint64_t charactersStart = engine::nowNs();
     drawList_.clear();
     PlayerPoseLayers layers = combat_.poseLayers(alpha);
@@ -1437,10 +1444,11 @@ void RpgApp::shutdown(engine::AppContext& ctx) {
                         charactersDrawn_ / characterFrames_, characterDrawNs_ * 1e-6 / characterFrames_,
                         villagerView_.built());
         engine::logInfo("creatures: %.1f alive on average, %.3f ms per tick; %.1f drawn per frame, %.3f ms per frame to "
-                        "pose and collect them; %d models built",
+                        "pose and collect them; %d models built (%d kept, %.0f KB of vertices)",
                         creaturesActive_ / villagerTicks_, creatureTickNs_ * 1e-6 / villagerTicks_,
                         creaturesDrawn_ / characterFrames_, creatureDrawNs_ * 1e-6 / characterFrames_,
-                        creatureView_.built());
+                        creatureView_.builtEver(), creatureView_.built(),
+                        static_cast<double>(creatureView_.vertices() * sizeof(engine::SkinnedVertex)) / 1024.0);
         engine::logInfo("combat: %.3f ms per tick (player combat and projectiles); particles: %.1f alive on average, "
                         "%.3f ms per tick to move them, %.3f ms per frame to build the effects batch (one draw)",
                         combatTickNs_ * 1e-6 / villagerTicks_, particlesAlive_ / characterFrames_,
@@ -1848,6 +1856,7 @@ void RpgApp::tickCreatures(engine::AppContext& ctx, float dt) {
     };
     creatureEvents_.clear();
     creatures_.tick(dt, who, world, creatureEvents_);
+    emitCreatureAuras(creatures_, creatureData_.db(), who.position, kAuraRange, dt, particles_);
     creatureTickNs_ += static_cast<double>(engine::nowNs() - start);
     creaturesActive_ += static_cast<double>(creatures_.alive());
 
@@ -1878,12 +1887,54 @@ void RpgApp::hurtPlayer(float damage, Vec3 direction, float knockback, std::uint
     hud_.setHealth(player_.vitals().health, player_.vitals().maxHealth);
 }
 
+// The Creatures view's keys: 1-6 pick the page, Left and Right the family of the pages that
+// show one, Space turns everyone around.
+void RpgApp::tickBestiary(engine::AppContext& ctx) {
+    const engine::Input& input = ctx.input;
+    constexpr engine::Key kPageKeys[] = {engine::Key::Num1, engine::Key::Num2, engine::Key::Num3, engine::Key::Num4,
+                                         engine::Key::Num5, engine::Key::Num6};
+    static_assert(std::size(kPageKeys) == static_cast<std::size_t>(BestiaryPage::Kind::Count));
+    for (int k = 0; k < static_cast<int>(BestiaryPage::Kind::Count); ++k) {
+        const auto kind = static_cast<BestiaryPage::Kind>(k);
+        if (!input.pressed(kPageKeys[k])) continue;
+        if (kind == bestiaryPage_.kind) {
+            // The world's page again: its next band, close; after the last, all of them.
+            if (kind != BestiaryPage::Kind::World) continue;
+            const int bands = static_cast<int>(creatureData_.db().world().bands.size());
+            bestiaryPage_.band = bestiaryPage_.band >= bands ? 0 : bestiaryPage_.band + 1;
+        }
+        if (kind == BestiaryPage::Kind::Genomes && bestiaryPage_.genomes.empty()) continue;  // none were asked for
+        bestiaryPage_.kind = kind;
+        bestiaryDirty_ = true;
+    }
+    const int step = (input.pressed(engine::Key::Right) ? 1 : 0) - (input.pressed(engine::Key::Left) ? 1 : 0);
+    const CreatureDb& db = creatureData_.db();
+    if (step != 0 && bestiary_.family() >= 0 && !db.empty()) {
+        const int count = static_cast<int>(db.size());
+        bestiaryPage_.family = db.species()[static_cast<std::size_t>((bestiary_.family() + step + count) % count)].id;
+        bestiaryDirty_ = true;
+    }
+    bestiary_.tick(static_cast<float>(ctx.tickSeconds), input.pressed(engine::Key::Space));
+}
+
 void RpgApp::renderCreatures(engine::AppContext& ctx, float alpha) {
     if (bestiaryDirty_) {
-        bestiary_.build(creatureData_.db(), [&](std::string_view name) { return materials_.layerOf(name); });
+        bestiary_.build(creatureData_.db(), [&](std::string_view name) { return materials_.layerOf(name); }, seed_,
+                        bestiaryPage_);
         bestiaryDirty_ = false;
+        // Every genome on the page, so any of them can be asked for again (--genome).
+        if (!bestiaryLogged_ || bestiaryPage_.kind != BestiaryPage::Kind::Families) {
+            engine::logInfo("creatures view, %s: %d individuals, %d models, %d vertices",
+                            std::string(bestiaryPageName(bestiaryPage_.kind)).c_str(),
+                            static_cast<int>(bestiary_.words().size()), bestiary_.models(),
+                            static_cast<int>(bestiary_.vertices()));
+            for (const std::string& word : bestiary_.words()) engine::logInfo("  %s", word.c_str());
+        }
+        bestiaryLogged_ = true;
     }
-    ctx.status = "Creatures  (F1: next view, Space: turn them around)";
+    ctx.status = "Creatures: " + bestiary_.title() +
+                 "  (F1: next view, 1-6: families, elements, strains, rare finds, genomes, this world's animals (6 again: band by band); Left/Right: the family; "
+                 "Space: turn them around)";
     clearTo(Pal::Sky);
     gl::Enable(gl::DEPTH_TEST);
     gl::Enable(gl::CULL_FACE);
@@ -1891,7 +1942,7 @@ void RpgApp::renderCreatures(engine::AppContext& ctx, float alpha) {
     const Vec3 eye = bestiary_.eye();
     const LightingSettings lighting = defaultLighting(linearLighting_);
 
-    renderer_.bindPlainLit(viewProj, lighting, eye);
+    engine::setUniform(renderer_.bindPlainLit(viewProj, lighting, eye), engine::translation(bestiary_.groundOffset(alpha)));
     bestiary_.ground().draw();
 
     drawList_.clear();
@@ -1903,6 +1954,17 @@ void RpgApp::renderCreatures(engine::AppContext& ctx, float alpha) {
     frame.textures = &materials_.textures();
     frame.outlineWidth = kOutlineWidth;
     renderer_.characters().draw(drawList_, frame);
+
+    // What drifts off the elemental ones.
+    fx_.clear();
+    bestiary_.appendEffects(fx_, alpha);
+    if (!fx_.empty()) {
+        WorldRenderer::Frame effects;
+        effects.viewProj = viewProj;
+        effects.eye = eye;
+        effects.lighting = lighting;
+        renderer_.drawEffects(fx_, effects);
+    }
 
     const int width = ctx.window.pixelWidth(), height = ctx.window.pixelHeight();
     ui_.begin();

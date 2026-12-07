@@ -4,6 +4,8 @@
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "engine/gfx/mesh_data.h"
 #include "engine/math/mat4.h"
@@ -304,4 +306,131 @@ TEST_CASE("MeshData: addLoft makes a closed, smooth, outward body with each ring
     MeshData panel;
     panel.addLoft(std::span(rings + 2, 3), std::span(surfaces, 1), 4, 1.5f * kPi - 0.4f, 1.5f * kPi + 0.4f);
     for (const LitVertex& v : panel.vertices) CHECK(v.position.z < 0.0f);  // on the front
+}
+
+TEST_CASE("MeshData: addSweep makes a closed, smooth, outward body along any curve, either way round") {
+    // A bent body: from a pole up an arc and forward, like a rump, a back, a neck and a nose.
+    const Surface fur = flatSurface({255, 0, 0, 255}), skin = flatSurface({0, 0, 255, 255});
+    const Surface surfaces[] = {fur, skin};
+    const auto build = [&](bool mirrored, int segments) {
+        std::vector<SweepRing> rings;
+        const int n = 12;
+        for (int i = 0; i < n; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+            const float a = 1.6f * t;  // the curve turns by 1.6 radians, in the y-z plane
+            SweepRing r;
+            r.center = {0.0f, 1.2f * std::sin(a), -1.2f * (1.0f - std::cos(a)) - 0.5f * t};
+            r.right = {mirrored ? -1.0f : 1.0f, 0.0f, 0.0f};
+            r.up = {0.0f, std::cos(a), std::sin(a)};
+            const float size = i == 0 || i == n - 1 ? 0.0f : std::sin(kPi * t);
+            r.halfWidth = 0.3f * size, r.top = 0.2f * size, r.bottom = 0.35f * size;
+            r.round = 2.5f;
+            r.surface = i >= 8 ? 1 : 0;
+            rings.push_back(r);
+        }
+        MeshData mesh;
+        mesh.addSweep(rings, surfaces, segments);
+        return std::pair(mesh, rings);
+    };
+    for (const bool mirrored : {false, true}) {
+        const auto [mesh, rings] = build(mirrored, 16);
+        REQUIRE(mesh.vertices.size() == 12u * 17u);
+        REQUIRE(mesh.indices.size() == 11u * 16u * 6u);
+        for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
+            const LitVertex& v = mesh.vertices[i];
+            const SweepRing& ring = rings[i / 17];
+            CHECK(length(v.normal) == doctest::Approx(1.0f));
+            CHECK(v.color.r == (i / 17 >= 8 ? 0 : 255));  // each ring's own paint
+            // On the ring's plane, and the normal leans away from the ring's center.
+            CHECK(std::fabs(dot(v.position - ring.center, cross(ring.right, ring.up))) < 1e-5f);
+            if (i / 17 != 0 && i / 17 != 11) CHECK(dot(v.normal, v.position - ring.center) > 0.0f);
+        }
+        // Counter-clockwise from outside: every face's normal agrees with its corners' normals.
+        int checked = 0;
+        std::map<std::string, int> edges;
+        const auto key = [](Vec3 a, Vec3 b) {
+            const auto word = [](Vec3 q) {
+                return std::to_string(std::lround(q.x * 1e4f)) + "," + std::to_string(std::lround(q.y * 1e4f)) + "," +
+                       std::to_string(std::lround(q.z * 1e4f));
+            };
+            return word(a) + ">" + word(b);
+        };
+        float volume = 0.0f;
+        for (std::size_t t = 0; t < mesh.indices.size(); t += 3) {
+            const LitVertex& a = mesh.vertices[mesh.indices[t]];
+            const LitVertex& b = mesh.vertices[mesh.indices[t + 1]];
+            const LitVertex& c = mesh.vertices[mesh.indices[t + 2]];
+            const Vec3 n = cross(b.position - a.position, c.position - a.position);
+            volume += dot(a.position, cross(b.position, c.position)) / 6.0f;
+            if (length(n) < 1e-9f) continue;  // the poles' slivers
+            CHECK(dot(n, a.normal + b.normal + c.normal) > 0.0f);
+            ++edges[key(a.position, b.position)], ++edges[key(b.position, c.position)], ++edges[key(c.position, a.position)];
+            ++checked;
+        }
+        CHECK(checked == 11 * 16 * 2 - 2 * 16);  // all but the poles' slivers
+        CHECK(volume > 0.05f);
+        // Closed: every edge is walked once each way (the seam's doubled vertices share places).
+        for (const auto& [edge, count] : edges) {
+            const std::size_t arrow = edge.find('>');
+            CHECK(count == 1);
+            CHECK(edges.count(edge.substr(arrow + 1) + ">" + edge.substr(0, arrow)) == 1);
+        }
+        // u runs around and v along.
+        CHECK(mesh.vertices[5 * 17 + 16].uv.x > mesh.vertices[5 * 17].uv.x);
+        CHECK(mesh.vertices[6 * 17].uv.y > mesh.vertices[5 * 17].uv.y);
+        CHECK(mesh.vertices[5 * 17 + 16].position.x == doctest::Approx(mesh.vertices[5 * 17].position.x));
+    }
+    // A ring's outline: its four extremes, and a boxier one reaches further into the corners.
+    SweepRing ring;
+    ring.halfWidth = 2.0f, ring.top = 1.0f, ring.bottom = 3.0f;
+    CHECK(ring.point(0.0f).x == doctest::Approx(2.0f));
+    CHECK(ring.point(0.5f * kPi).y == doctest::Approx(1.0f));
+    CHECK(ring.point(1.5f * kPi).y == doctest::Approx(-3.0f));
+    SweepRing boxy = ring;
+    boxy.round = 4.0f;
+    CHECK(boxy.point(0.25f * kPi).x > ring.point(0.25f * kPi).x);
+}
+
+TEST_CASE("MeshData: smoothSweep fills in rings between keys, keeps crisp edges and rounds the ends") {
+    const auto key = [](float y, float size, int surface) {
+        SweepRing r;
+        r.center = {0.0f, y, 0.0f};
+        r.right = {1.0f, 0.0f, 0.0f}, r.up = {0.0f, 0.0f, -1.0f};
+        r.halfWidth = size, r.top = size, r.bottom = size;
+        r.surface = surface;
+        return r;
+    };
+    // A leg: a pole, a thigh, a thin ankle, the same ankle again in the foot's paint, a foot, a pole.
+    const std::vector<SweepRing> keys = {key(4.0f, 0.0f, 0), key(3.0f, 1.0f, 0), key(1.0f, 0.5f, 0),
+                                         key(1.0f, 0.5f, 1), key(0.5f, 0.8f, 1), key(0.0f, 0.0f, 1)};
+    const std::vector<SweepRing> rings = smoothSweep(keys, 4);
+    REQUIRE(rings.size() == 2 * 4 + 1 + 2 * 4 + 1);  // two runs of three keys
+    // The keys are all there, in order, and the crisp edge is still two rings at one place.
+    CHECK(rings[0].halfWidth == 0.0f);
+    CHECK(rings[4].halfWidth == doctest::Approx(1.0f));
+    CHECK(rings[8].center.y == doctest::Approx(1.0f));
+    CHECK(rings[9].center.y == doctest::Approx(1.0f));
+    CHECK(rings[8].surface == 0);
+    CHECK(rings[9].surface == 1);
+    CHECK(rings.back().halfWidth == 0.0f);
+    for (std::size_t i = 0; i + 1 < rings.size(); ++i) {
+        CHECK(rings[i + 1].center.y <= rings[i].center.y + 1e-5f);  // they run on down, never back
+        CHECK(rings[i].halfWidth <= 1.0f + 1e-5f);                  // and never swell past their keys
+        CHECK(rings[i].surface == (i < 9 ? 0 : 1));
+    }
+    // Next to a pole the sizes follow a circle: a round end, not a cone's point.
+    CHECK(rings[2].halfWidth == doctest::Approx(std::sqrt(1.0f - 0.25f)));
+    CHECK(rings[15].halfWidth == doctest::Approx(0.8f * std::sqrt(1.0f - 0.25f)));
+    // Between two sizes they stay between them.
+    for (std::size_t i = 5; i < 8; ++i) {
+        CHECK(rings[i].halfWidth < 1.0f);
+        CHECK(rings[i].halfWidth > 0.5f);
+    }
+    // And it's a body addSweep closes.
+    MeshData m;
+    const Surface paints[] = {flatSurface({200, 100, 50, 255}), flatSurface({20, 20, 20, 255})};
+    m.addSweep(rings, paints, 10);
+    CHECK(m.vertices.size() == rings.size() * 11);
+    // One key alone, or one ring a span: the keys as they are.
+    CHECK(smoothSweep(keys, 1).size() == keys.size());
 }

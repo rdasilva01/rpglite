@@ -52,6 +52,7 @@ add_library(engine STATIC
   engine/gfx/fx.cpp
   engine/gfx/gl.cpp
   engine/gfx/mesh.cpp
+  engine/gfx/iso_surface.cpp
   engine/gfx/mesh_data.cpp
   engine/gfx/particles.cpp
   engine/gfx/shader.cpp
@@ -100,11 +101,19 @@ add_library(game STATIC
   game/crafting/workshop.cpp
   game/creatures/bestiary.cpp
   game/creatures/creature_anim.cpp
+  game/creatures/creature_aura.cpp
+  game/creatures/creature_skin.cpp
+  game/creatures/skeleton.cpp
   game/creatures/creature_builder.cpp
   game/creatures/creature_db.cpp
+  game/creatures/creature_genes.cpp
   game/creatures/creature_spawn.cpp
   game/creatures/creature_view.cpp
   game/creatures/creatures.cpp
+  game/creatures/genome.cpp
+  game/creatures/genome_mix.cpp
+  game/creatures/world_animals.cpp
+  game/creatures/locomotion.cpp
   game/env/ambient_life.cpp
   game/env/sky_field.cpp
   game/env/time_of_day.cpp
@@ -233,6 +242,10 @@ if(RPGLITE_BUILD_TESTS)
     tests/core/fixed_timestep_test.cpp
     tests/crafting/crafting_test.cpp
     tests/creatures/creatures_test.cpp
+    tests/creatures/genome_test.cpp
+    tests/creatures/locomotion_test.cpp
+    tests/creatures/silhouette_test.cpp
+    tests/creatures/skeleton_test.cpp
     tests/env/ambience_test.cpp
     tests/forging/forging_test.cpp
     tests/gfx/mesh_data_test.cpp

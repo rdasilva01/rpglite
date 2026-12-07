@@ -5,6 +5,8 @@
 #include "engine/math/hash.h"
 #include "engine/math/scalar.h"
 #include "game/creatures/creature_builder.h"
+#include "game/creatures/creature_genes.h"
+#include "game/creatures/world_animals.h"
 #include "game/world/settlements.h"
 
 namespace rpg {
@@ -83,9 +85,7 @@ HabitatSample sampleHabitat(std::uint32_t seed, float x, float z) {
     return s;
 }
 
-bool habitatFits(const CreatureDef& def, const HabitatSample& s) {
-    const Habitat& h = def.habitat;
-    if (def.weight <= 0.0f) return false;
+bool habitatAllows(const Habitat& h, const HabitatSample& s) {
     if (!h.allows(s.ground) || s.up < 0.72f) return false;
     if (!inRange(s.height - kSeaLevel, h.heightMin, h.heightMax)) return false;
     if (!inRange(s.fields.forest, h.forestMin, h.forestMax)) return false;
@@ -93,7 +93,13 @@ bool habitatFits(const CreatureDef& def, const HabitatSample& s) {
     if (!inRange(s.fields.meadow, h.meadowMin, h.meadowMax)) return false;
     if (!inRange(s.fields.cold, h.coldMin, h.coldMax)) return false;
     if (!inRange(s.fields.shore, h.shoreMin, h.shoreMax)) return false;
-    if (h.water > 0.0f && s.water > h.water) return false;
+    if (!inRange(s.fields.blossom, h.blossomMin, h.blossomMax)) return false;
+    return h.water <= 0.0f || s.water <= h.water;
+}
+
+bool habitatFits(const CreatureDef& def, const HabitatSample& s) {
+    if (def.weight <= 0.0f) return false;
+    if (!habitatAllows(def.habitat, s)) return false;
     switch (def.settlements) {
         case SettlementRule::Any: return true;
         case SettlementRule::Away: return s.nearestGap() >= def.settlementDistance;
@@ -114,6 +120,8 @@ std::vector<SpawnGroup> spawnGroupsInCell(std::uint32_t seed, int cellX, int cel
     const std::uint32_t cellHash = engine::hash2(cellX, cellZ, engine::hashCombine(seed, 0xC4EA7u));
     const Vec2 origin{static_cast<float>(cellX) * kSpawnCell, static_cast<float>(cellZ) * kSpawnCell};
     std::vector<float> weights(db.size());
+    const WorldAnimals& world = worldAnimals(seed, db);
+    const WorldRules& rules = db.world();
 
     for (int attempt = 0; attempt < kSpawnAttempts; ++attempt) {
         Dice dice{engine::hashCombine(cellHash, static_cast<std::uint32_t>(attempt))};
@@ -144,18 +152,29 @@ std::vector<SpawnGroup> spawnGroupsInCell(std::uint32_t seed, int cellX, int cel
         }
         if (species < 0) species = static_cast<int>(db.size()) - 1;
         const CreatureDef& def = db.species()[static_cast<std::size_t>(species)];
-        const CreatureShape shape = creatureShape(def);
+        // The family itself, or one of this world's own animals based on it (rolls of their
+        // own, so the rest of the group is rolled as it always was).
+        const std::uint32_t worldHash = engine::hashCombine(engine::hashCombine(cellHash, 0x3A17u), static_cast<std::uint32_t>(attempt));
+        const int animal = worldAnimalAt(world, db, species, p, worldHash);
+        const WorldAnimal* own = animal >= 0 ? &world.animals[static_cast<std::size_t>(animal)] : nullptr;
+        const CreatureShape shape = own ? creatureShape(meshGenome(own->genome)) : creatureShape(def);
+        const bool farWilds = rules.chaosShare > 0.0f && def.animal != AnimalKind::None && def.settlements != SettlementRule::Near &&
+                              engine::length(p - world.spawn) >= rules.chaosFrom;
 
         SpawnGroup group;
         group.id = creatureGroupId(cellX, cellZ, attempt);
         group.species = species;
+        group.animal = animal;
         group.home = p;
         group.roam = def.roam;
         const int size = def.groupMin + std::min(static_cast<int>(sizeRoll * static_cast<float>(def.groupMax - def.groupMin + 1)),
                                                  def.groupMax - def.groupMin);
         const float spacing = std::max(1.0f, 3.2f * shape.radius) * (def.group == GroupKind::Alone ? 2.0f : 1.0f);
-        float lookTotal = 0.0f;
-        for (const CreatureLook& l : def.looks) lookTotal += l.weight;
+        // Every member's genes: the strain of the region around the group's home, and the
+        // element the land gives the family there.
+        WildSpot wild;
+        wild.regionX = strainRegionOf(p.x), wild.regionZ = strainRegionOf(p.y);
+        wild.element = habitatElement(db, seed, species, wild.regionX, wild.regionZ, sample);
         const bool keepAway = def.settlements == SettlementRule::Away;
 
         for (int m = 0; m < size; ++m) {
@@ -174,26 +193,22 @@ std::vector<SpawnGroup> spawnGroupsInCell(std::uint32_t seed, int cellX, int cel
                 if (keepAway && sampleHabitat(seed, q.x, q.y).nearestGap() < def.settlementDistance * 0.6f) continue;
                 spot = q;
             }
-            const float lookRoll = md.next();
-            const float scaleRoll = md.next();
+            // Two rolls that once picked a look and a size: the yaw keeps its place in the
+            // stream, so every creature stands and faces as it did before genomes.
+            md.next();
+            md.next();
             const float yawJitter = md.range(-0.6f, 0.6f);
-            const std::uint32_t featureHash = engine::hash32(md.state);
             if (!spot) continue;
             SpawnMember member;
             member.id = id;
             member.position = *spot;
             member.yaw = groupYaw + yawJitter;
-            float lp = lookRoll * lookTotal;
-            member.appearance.look = static_cast<int>(def.looks.size()) - 1;
-            for (std::size_t i = 0; i < def.looks.size(); ++i) {
-                if (lp < def.looks[i].weight) {
-                    member.appearance.look = static_cast<int>(i);
-                    break;
-                }
-                lp -= def.looks[i].weight;
+            member.genome = own ? wildIndividual(db, own->genome, own->key, seed, id, wild) : wildGenome(db, species, seed, id, wild);
+            // The far wilds: now and then something nobody has a name for.
+            if (farWilds) {
+                const std::uint32_t odd = engine::hashCombine(worldHash, 0xC4A05u + static_cast<std::uint32_t>(m));
+                if (engine::unitFloat(odd) < rules.chaosShare) member.genome = chaosGenome(db, species, engine::hash32(odd));
             }
-            member.appearance.features = rollFeatures(def, featureHash);
-            member.appearance.scale = engine::lerp(def.varyMin, def.varyMax, scaleRoll);
             group.members.push_back(member);
         }
         if (!group.members.empty()) groups.push_back(std::move(group));
@@ -202,7 +217,7 @@ std::vector<SpawnGroup> spawnGroupsInCell(std::uint32_t seed, int cellX, int cel
 }
 
 std::optional<SpawnGroup> nearestSpawnGroup(std::uint32_t seed, Vec2 from, const CreatureDb& db, int species,
-                                            float maxDistance) {
+                                            float maxDistance, int animal) {
     const int cx = spawnCellOf(from.x), cz = spawnCellOf(from.y);
     const int rings = static_cast<int>(std::ceil(maxDistance / kSpawnCell));
     std::optional<SpawnGroup> best;
@@ -214,7 +229,8 @@ std::optional<SpawnGroup> nearestSpawnGroup(std::uint32_t seed, Vec2 from, const
             for (int i = -ring; i <= ring; ++i) {
                 if (std::max(std::abs(i), std::abs(j)) != ring) continue;
                 for (SpawnGroup& g : spawnGroupsInCell(seed, cx + i, cz + j, db)) {
-                    if (g.species != species) continue;
+                    if (species >= 0 && g.species != species) continue;
+                    if (animal == kAnyWorldAnimal ? g.animal < 0 : g.animal != animal) continue;
                     const float d = engine::length(g.home - from);
                     if (d < bestDistance) {
                         bestDistance = d;

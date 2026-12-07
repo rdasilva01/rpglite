@@ -5,14 +5,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "engine/core/log.h"
+#include "engine/math/hash.h"
 #include "engine/math/scalar.h"
 #include "engine/platform/input.h"
 #include "engine/platform/window.h"
+#include "game/creatures/creature_genes.h"
+#include "game/creatures/world_animals.h"
 #include "game/rpg_app.h"
 #include "game/ui/ui_style.h"
 
@@ -58,7 +62,8 @@ constexpr std::string_view kTestOptions[] = {
     "--attack", "--aim", "--vitals", "--eat", "--autofight", "--defeat", "--time", "--skills",
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
     "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift", "--hurt",
-    "--guide-unlock", "--equip", "--equip-every", "--keys", "--keys-step",
+    "--guide-unlock", "--equip", "--equip-every", "--keys", "--keys-step", "--genome", "--creatures-page",
+    "--creatures-turn", "--creatures-move", "--creatures-pitch",
 };
 
 }  // namespace
@@ -244,12 +249,28 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.hover = argv[++i];  // item or stock:<item>: the mouse over its slot in the window
         } else if (std::strcmp(arg, "--spawn-near-creature") == 0 && hasValue) {
             options.spawnNearCreature = argv[++i];  // a creature id from data/creatures.txt: start near its nearest group
+        } else if (std::strcmp(arg, "--genome") == 0 && hasValue) {
+            // <genome word>,...: those creatures, in the Creatures view (a family's id alone: its typical one)
+            options.genomes = argv[++i];
+            options.view = View::Creatures;
+        } else if (std::strcmp(arg, "--creatures-turn") == 0 && hasValue) {
+            options.creaturesTurn = static_cast<float>(std::atof(argv[++i]));  // degrees
+        } else if (std::strcmp(arg, "--creatures-pitch") == 0 && hasValue) {
+            options.creaturesPitch = static_cast<float>(std::atof(argv[++i]));  // degrees
+        } else if (std::strcmp(arg, "--creatures-move") == 0 && hasValue) {
+            options.creaturesMove = argv[++i];  // walk|trot|run|<m/s>
+            options.view = View::Creatures;
+        } else if (std::strcmp(arg, "--creatures-page") == 0 && hasValue) {
+            // families | elements[:<family>] | strains[:<family>[:<regions>]] | rare: the Creatures view's page
+            options.creaturesPage = argv[++i];
+            options.view = View::Creatures;
         } else if (std::strcmp(arg, "--crowd") == 0 && hasValue) {
-            // species,count: that many more of a creature around the player (stress tests)
+            // family,count: that many more of a creature around the player (stress tests); a
+            // genome word instead of a family: all of them that one
             const char* value = argv[++i];
             const char* comma = std::strchr(value, ',');
             if (!comma || std::atoi(comma + 1) <= 0) {
-                engine::logError("--crowd expects species,count, got '%s'", value);
+                engine::logError("--crowd expects <family or genome>,<count>, got '%s'", value);
                 return false;
             }
             options.crowdSpecies.assign(value, static_cast<std::size_t>(comma - value));
@@ -1220,16 +1241,30 @@ void RpgApp::tickHitNearest() {
 // outside the distance it notices someone standing still.
 void RpgApp::spawnNearCreature() {
     const CreatureDb& db = creatureData_.db();
-    const int species = db.indexOf(options_.spawnNearCreature);
-    if (species < 0) {
+    const engine::Vec2 from{player_.body().position.x, player_.body().position.z};
+    // world[:<n>]: the nearest group of one of this world's own animals (the n-th of its
+    // roster, as the Creatures view's world page shows them; without: any).
+    const bool ofWorld = options_.spawnNearCreature.rfind("world", 0) == 0;
+    int species = ofWorld ? -1 : db.indexOf(options_.spawnNearCreature);
+    int animal = kFamilyItself;
+    if (ofWorld) {
+        const std::size_t colon = options_.spawnNearCreature.find(':');
+        animal = colon == std::string::npos ? kAnyWorldAnimal : std::atoi(options_.spawnNearCreature.c_str() + colon + 1);
+    } else if (species < 0) {
         engine::logError("--spawn-near-creature: no creature '%s' in data/creatures.txt", options_.spawnNearCreature.c_str());
         return;
     }
-    const engine::Vec2 from{player_.body().position.x, player_.body().position.z};
-    const std::optional<SpawnGroup> group = nearestSpawnGroup(seed_, from, db, species, 4000.0f);
+    const std::optional<SpawnGroup> group = nearestSpawnGroup(seed_, from, db, species, ofWorld ? 8000.0f : 4000.0f, animal);
     if (!group) {
-        engine::logError("--spawn-near-creature: no %s within 4 km", options_.spawnNearCreature.c_str());
+        engine::logError("--spawn-near-creature: no %s within %d km", options_.spawnNearCreature.c_str(), ofWorld ? 8 : 4);
         return;
+    }
+    species = group->species;
+    if (group->animal >= 0) {
+        const WorldAnimal& a = worldAnimals(seed_, db).animals[static_cast<std::size_t>(group->animal)];
+        engine::logInfo("--spawn-near-creature: %s (animal %d of this world, a %s), %.0f m from the world's spawn", a.name.c_str(), a.index,
+                        db.species()[static_cast<std::size_t>(a.family)].id.c_str(),
+                        static_cast<double>(engine::length(group->home - worldAnimals(seed_, db).spawn)));
     }
     const CreatureDef& def = db.species()[static_cast<std::size_t>(species)];
     engine::Vec2 center;
@@ -1352,14 +1387,112 @@ void RpgApp::spawnNearOre() {
                     static_cast<double>(engine::length(best->position - from)));
 }
 
-// --crowd: extra groups of five of a species in rings around the player (they live in a
-// spawn cell of their own, far outside the world's, and leave like any group).
+// --creatures-page and --genome: what the Creatures view shows first.
+void RpgApp::applyCreaturesPage() {
+    const CreatureDb& db = creatureData_.db();
+    BestiaryPage page;
+    if (!options_.creaturesPage.empty()) {
+        // <page>[:<family>[:<rows>]]
+        std::vector<std::string> words;
+        std::size_t at = 0;
+        while (at <= options_.creaturesPage.size()) {
+            const std::size_t colon = std::min(options_.creaturesPage.find(':', at), options_.creaturesPage.size());
+            words.push_back(options_.creaturesPage.substr(at, colon - at));
+            at = colon + 1;
+        }
+        bool known = false;
+        for (int k = 0; k < static_cast<int>(BestiaryPage::Kind::Count); ++k) {
+            if (words[0] == bestiaryPageName(static_cast<BestiaryPage::Kind>(k))) {
+                page.kind = static_cast<BestiaryPage::Kind>(k);
+                known = true;
+            }
+        }
+        if (words[0] == "random" || words[0] == "chaos") {
+            // random[:<seed>[:<count>[:<wild>]]]: random creatures close to the families
+            // (randomGenome: each a family's typical one crossed toward another of its sort
+            // and its build varied, by `wild` 0..1; up to 2: strange), a family each in turn.
+            // chaos[:<seed>[:<count>]] (or a wild above 2): fully random ones (chaosGenome: any
+            // skeleton, parts and elements; nothing like them lives in the wild).
+            const auto seed = static_cast<std::uint32_t>(words.size() > 1 ? std::strtoul(words[1].c_str(), nullptr, 10) : 1u);
+            const int count = std::clamp(words.size() > 2 ? std::atoi(words[2].c_str()) : 12, 1, 48);
+            const float wild = words[0] == "chaos" ? 3.0f : words.size() > 3 ? std::strtof(words[3].c_str(), nullptr) : kRandomWild;
+            if (words[0] == "chaos") page.perRow = 4;  // (they come tall and wide, with their elements written under them)
+            const int families = static_cast<int>(db.species().size());
+            page.kind = BestiaryPage::Kind::Genomes;
+            for (int k = 0; k < count && families > 0; ++k) {
+                int other = -1;
+                page.genomes.push_back(randomGenome(db, k % families, engine::hashCombine(seed, static_cast<std::uint32_t>(k)), wild, &other));
+                page.notes.push_back(other >= 0 ? "x " + db.species()[static_cast<std::size_t>(other)].name : std::string());
+            }
+            words.resize(1);
+            known = true;
+        }
+        if (words[0] == "world") {
+            // world[:<seed>[:<band>]]: that world's own animals (default: --seed's): every
+            // band of distance, a row each, or the band-th alone (1: the nearest), close.
+            if (words.size() > 1 && !words[1].empty()) page.worldSeed = static_cast<std::uint32_t>(std::strtoul(words[1].c_str(), nullptr, 10));
+            if (words.size() > 2) page.band = std::clamp(std::atoi(words[2].c_str()), 0, static_cast<int>(db.world().bands.size()));
+            words.resize(1);
+        }
+        if (!known) engine::logError("--creatures-page: no page '%s' (families, elements, strains, rare, world, random, chaos)", words[0].c_str());
+        if (words.size() > 1 && !words[1].empty()) {
+            if (db.indexOf(words[1]) < 0) {
+                engine::logError("--creatures-page: no creature '%s' in data/creatures.txt", words[1].c_str());
+            } else {
+                page.family = words[1];
+            }
+        }
+        if (words.size() > 2) page.rows = std::atoi(words[2].c_str());
+    }
+    if (!options_.genomes.empty()) {
+        page.kind = BestiaryPage::Kind::Genomes;
+        std::size_t at = 0;
+        while (at <= options_.genomes.size()) {
+            const std::size_t comma = std::min(options_.genomes.find(',', at), options_.genomes.size());
+            const std::string word = options_.genomes.substr(at, comma - at);
+            at = comma + 1;
+            if (word.empty()) continue;
+            std::string error;
+            if (const std::optional<Genome> genome = db.parseGenome(word, &error)) {
+                page.genomes.push_back(*genome);
+            } else {
+                engine::logError("--genome: '%s': %s", word.c_str(), error.c_str());
+            }
+        }
+    }
+    page.turn = engine::radians(options_.creaturesTurn);
+    if (options_.creaturesPitch > 0.0f) page.pitch = engine::radians(options_.creaturesPitch);
+    if (options_.creaturesMove == "walk") {
+        page.run = 0.0f;
+    } else if (options_.creaturesMove == "trot") {
+        page.run = 0.5f;
+    } else if (options_.creaturesMove == "run") {
+        page.run = 1.0f;
+    } else if (!options_.creaturesMove.empty()) {
+        page.speed = static_cast<float>(std::atof(options_.creaturesMove.c_str()));
+        if (page.speed <= 0.0f) engine::logError("--creatures-move expects walk, trot, run or a speed in m/s, got '%s'", options_.creaturesMove.c_str());
+    }
+    bestiaryPage_ = std::move(page);
+    bestiaryDirty_ = true;
+}
+
+// --crowd: extra groups of five of a family in rings around the player (they live in a
+// spawn cell of their own, far outside the world's, and leave like any group). Each is the
+// wild individual its id makes where its group stands (the strain and the land's element
+// there), or, for a genome word, that very genome.
 void RpgApp::spawnCrowd() {
     const CreatureDb& db = creatureData_.db();
-    const int species = db.indexOf(options_.crowdSpecies);
+    std::optional<Genome> fixed;
+    int species = db.indexOf(options_.crowdSpecies);
     if (species < 0) {
-        engine::logError("--crowd: no creature '%s' in data/creatures.txt", options_.crowdSpecies.c_str());
-        return;
+        std::string error;
+        fixed = db.parseGenome(options_.crowdSpecies, &error);
+        if (!fixed) {
+            engine::logError("--crowd: '%s' is neither a creature in data/creatures.txt nor a genome (%s)",
+                             options_.crowdSpecies.c_str(), error.c_str());
+            return;
+        }
+        species = db.indexOfKey(fixed->family);
     }
     constexpr int kCrowdCell = 0x7fffff;
     const int crowd = options_.crowdCount;
@@ -1372,16 +1505,16 @@ void RpgApp::spawnCrowd() {
         const float a = 2.39996f * static_cast<float>(g);
         group.home = center + engine::Vec2{std::cos(a), std::sin(a)} * (12.0f + 4.0f * std::sqrt(static_cast<float>(g)) * 3.0f);
         group.roam = 15.0f;
+        WildSpot spot{strainRegionOf(group.home.x), strainRegionOf(group.home.y), 0};
+        spot.element = habitatElement(db, seed_, species, spot.regionX, spot.regionZ,
+                                      sampleHabitat(seed_, group.home.x, group.home.y));
         for (int m = 0; m < 5 && g * 5 + m < crowd; ++m) {
             SpawnMember member;
             member.id = creatureId(kCrowdCell, g / 200, g % 200, m);
             member.position = group.home + engine::Vec2{std::cos(1.3f * static_cast<float>(m)), std::sin(1.3f * static_cast<float>(m))} *
                                                (1.8f * std::sqrt(static_cast<float>(m)));
             member.yaw = a + static_cast<float>(m);
-            const auto& looks = db.species()[static_cast<std::size_t>(species)].looks;
-            member.appearance.look = (g + m) % static_cast<int>(looks.size());
-            member.appearance.features = rollFeatures(db.species()[static_cast<std::size_t>(species)],
-                                                      static_cast<std::uint32_t>(g * 5 + m));
+            member.genome = fixed ? *fixed : wildGenome(db, species, seed_, member.id, spot);
             group.members.push_back(member);
         }
         creatures_.spawnGroup(group, db, ground_);

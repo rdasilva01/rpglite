@@ -13,6 +13,7 @@
 #include "game/creatures/creature_anim.h"
 #include "game/creatures/creature_builder.h"
 #include "game/creatures/creature_db.h"
+#include "game/creatures/creature_genes.h"
 #include "game/creatures/creature_spawn.h"
 #include "game/player/player.h"
 #include "game/world/collision.h"
@@ -101,8 +102,14 @@ struct Creature {
 
     std::uint64_t id = 0;
     std::uint64_t group = 0;
-    int species = 0;
-    CreatureAppearance appearance;
+    int species = 0;      // its family: an index into the CreatureDb
+    Genome genome;        // what it is
+    Genome mesh;          // meshGenome(genome): the model it's drawn with, and the shape it has
+    float scale = 1.0f;   // its Size gene: the model's scale
+    CreatureStats stats;  // its family's numbers by its genes and its element
+    Locomotion move;      // how its body gets along (locomotion.h), at size 1
+    float stride = 1.0f;  // meters its cycle covers now, at its size and speed (eased)
+    int legPairs = 2;     // pairs of legs it walks on
     float radius = 0.3f;  // scaled by the individual's size
     float height = 1.0f;
     float length = 1.0f;  // nose to tail (keeping apart)
@@ -141,7 +148,8 @@ struct Creature {
 
 struct CreatureGroup {
     std::uint64_t id = 0;
-    int species = 0;
+    int species = 0;  // the family
+    int animal = -1;  // which of the world's own animals it is (worldAnimals' index); -1: the family itself
     engine::Vec2 home;
     float roam = 18.0f;
     std::vector<Creature*> members;  // spawned ones, alive or dead (rebuilt when creatures leave)
@@ -233,7 +241,6 @@ public:
     // Bumped whenever creatures come or go (views drop what they kept for those who left).
     int changes() const { return changes_; }
     const CreatureDb* db() const { return db_; }
-    const CreatureShape& shape(int species) const;
 
 private:
     void think(Creature& c, CreatureGroup& g, const CreatureDef& def, float dt, const CreaturePlayer& player,
@@ -257,14 +264,15 @@ private:
     CreatureGroup* groupOf(const Creature& c);
     void rebuildGroups();
     float roll(Creature& c) const;
+    float typicalPace(int species);  // the pace of a family's typical body (Locomotion::pace)
 
     std::vector<std::unique_ptr<Creature>> creatures_;
     std::vector<std::unique_ptr<CreatureGroup>> groups_;
     std::unordered_map<std::uint64_t, std::vector<SpawnGroup>> cells_;  // spawn cells seen lately
     std::unordered_map<std::uint64_t, std::uint64_t> respawnAt_;        // kill records: id -> tick
     std::unordered_map<std::uint64_t, std::uint32_t> kills_;            // times each id was killed (loot seeds)
-    std::vector<CreatureShape> shapes_;                                 // per species
     const CreatureDb* db_ = nullptr;
+    std::vector<float> typicalPace_;  // per family, 0 until asked
     const LootTables* loot_ = nullptr;
     LootSink lootSink_;
     std::uint32_t seed_ = 0;

@@ -3,7 +3,10 @@
 // The ink outline of skinned characters: outline.vert's inverted hull, skinned like
 // character.vert. Vertices flagged "no outline" (eyes, cheeks, small details) collapse to
 // one point, so their triangles vanish; the color's alpha thins the hull where limbs run
-// into the body (0: full width, 1: none), so joints show no seam.
+// into the body (0: full width, 1: none), so joints show no seam. uBack moves the line
+// away from the eye (its place on screen stays): round the silhouette nothing is behind it
+// and it shows as before, but inside a fold of the skin the skin across the fold is now in
+// front of it, so folds draw no stray strokes however the body bends.
 
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
@@ -16,6 +19,8 @@ uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform mat4 uBones[kMaxBones];
 uniform float uWidth;  // meters
+uniform vec3 uEye;
+uniform float uBack;   // meters; 0: where it is
 
 // As in character.vert: the cofactor keeps normals right on scaled bones.
 vec3 skinNormal(mat4 skin, vec3 n) {
@@ -34,4 +39,9 @@ void main() {
     vec4 world = skin * vec4(aPosition, 1.0);
     world.xyz += normal * (uWidth * (1.0 - aColor.a));
     gl_Position = uViewProj * world;
+    if (uBack > 0.0) {
+        vec3 away = world.xyz - uEye;
+        vec4 behind = uViewProj * vec4(world.xyz + away * (uBack / max(length(away), 1e-4)), 1.0);
+        gl_Position.z = behind.z * gl_Position.w / behind.w;
+    }
 }

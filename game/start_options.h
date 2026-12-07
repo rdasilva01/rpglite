@@ -89,6 +89,9 @@ struct RpgOptions {
     std::string hover;
     // --spawn-near-creature <species>: start a little way from the nearest group of that
     // species (data/creatures.txt), facing it, standing still so it doesn't notice yet.
+    // world[:<n>] instead of a species: the nearest group of one of this world's own animals
+    // (the n-th of its roster, as the Creatures view's world page lists them; without: any),
+    // out to 8 km; the log names it.
     std::string spawnNearCreature;
     // --hit-nearest N: a second in, deal N damage to the creature nearest the player (to
     // see deaths, loot and fights). 0: don't.
@@ -118,10 +121,33 @@ struct RpgOptions {
     // --freeze-after <seconds>: the world stops after this much simulated time (the frame
     // keeps rendering): screenshots of a precise moment. 0: never.
     float freezeAfter = 0.0f;
-    // --crowd <species>,<count>: that many more of a species around the player, in groups of
-    // five (stress tests and busy screenshots). Empty: none.
+    // --crowd <family>,<count>: that many more of a family around the player, in groups of
+    // five (stress tests and busy screenshots); a genome word instead of a family: every one
+    // that genome. Empty: none.
     std::string crowdSpecies;
     int crowdCount = 0;
+    // The Creatures view. --creatures-page families|elements[:<family>]|strains[:<family>
+    // [:<regions>]]|rare|world[:<seed>[:<band>]]|random[:<seed>[:<count>[:<wild>]]]|
+    // chaos[:<seed>[:<count>]] picks its page. world: the animals that world has of its own
+    // (this run's seed by default), a row per distance band with their names, or one band
+    // alone (1: the nearest) with what each is. random: every family's typical animal
+    // strayed by <wild> (0 a little .. 1 a lot, default 0.6: crossed toward another family
+    // and its build varied as a whole; up to 2: strange). chaos: fully random creatures, any
+    // skeleton and parts. --genome <word>,... shows those genomes ("<family>.<genes>" as
+    // the view logs them, or a family's id: its typical one; either with ":<element>" and
+    // ":<aspect>" after it, "fox:fire:moon"). Both start in the Creatures view.
+    std::string creaturesPage;
+    std::string genomes;
+    // --creatures-turn <degrees>: the Creatures view's lineup starts turned that far from
+    // its three-quarter front view (about 47: side-on, 75 and more: from behind, negative:
+    // toward the front).
+    float creaturesTurn = 0.0f;
+    // --creatures-pitch <degrees>: how far down its camera looks (default about 26; 5: from the side).
+    float creaturesPitch = 0.0f;
+    // --creatures-move walk|trot|run|<m/s>: the Creatures view's creatures go on the spot,
+    // the lawn running under them: each at an easy walk, half a run or flat out for its
+    // own legs, or all at that speed. Empty: they idle.
+    std::string creaturesMove;
     // --time <hours>: the hour the game starts at (default mid-morning). --day-minutes <m>:
     // real minutes per game day. --weather rain|clear: force the weather (default: the
     // seed's schedule).
