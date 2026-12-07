@@ -25,7 +25,9 @@ namespace rpg {
 //                 stretched out), and stout: hind legs with much more of it than the front
 //                 ones push off together, a hop, the front pair only catching the landing;
 //                 more spring, higher and longer leaps and a deeper crouch before each
-//   leg length    strides follow the legs (the characters' pendulum scaling, strideFor),
+//                 (legs bent outward, LimbPlan::sprawl, fold a leg for its looks: that fold
+//                 isn't spring, SkeletonLimb::fold)
+//   leg length   strides follow the legs (the characters' pendulum scaling, strideFor),
 //                 and the switch from walking to running comes earlier for short ones
 //                 (speed squared over leg length)
 //   splay         legs out at the sides of a long spine bend it left and right with each step:

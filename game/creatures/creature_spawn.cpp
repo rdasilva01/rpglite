@@ -178,6 +178,7 @@ std::vector<SpawnGroup> spawnGroupsInCell(std::uint32_t seed, int cellX, int cel
         WildSpot wild;
         wild.regionX = strainRegionOf(p.x), wild.regionZ = strainRegionOf(p.y);
         wild.element = habitatElement(db, seed, species, wild.regionX, wild.regionZ, sample);
+        wild.fierce = rules.fierceAt(fromSpawn);  // (the farther from the spawn, the fiercer)
         const bool keepAway = def.settlements == SettlementRule::Away;
 
         for (int m = 0; m < size; ++m) {

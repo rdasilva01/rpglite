@@ -104,7 +104,8 @@ void solveLeg(const SkeletonLimb& l, bool left, const Mat4& parent, Vec3 parentR
     }
     const Mat4 body = rotationOf(parent);
     const Vec3 hip = transformPoint(parent, j[0] - parentRest);
-    const Vec3 poleRest{0.0f, 0.0f, l.bend[0] >= 0.0f ? -1.0f : 1.0f};
+    // (A sprawled leg's joint points where it was built to, out to the side.)
+    const Vec3 poleRest = l.sprawl > 0.0f ? Vec3{left ? -l.pole.x : l.pole.x, l.pole.y, l.pole.z} : Vec3{0.0f, 0.0f, l.bend[0] >= 0.0f ? -1.0f : 1.0f};
     const Vec3 side{1.0f, 0.0f, 0.0f};
     const Vec3 d0 = normalize(j[1] - j[0]);
     if (l.segments == 1) {
@@ -328,6 +329,7 @@ CreatureMotion blendCreatureMotion(const CreatureMotion& from, const CreatureMot
     m.swim = engine::lerp(from.swim, to.swim, t);
     m.stride = engine::lerp(from.stride, to.stride, t);
     m.bend = engine::lerp(from.bend, to.bend, t);
+    m.roar = engine::lerp(from.roar, to.roar, t);
     return m;
 }
 
@@ -572,6 +574,31 @@ void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const Crea
         }
     }
 
+    // --- a roar: the chest out, the neck and the head up and forward; and the jaw, which
+    // also opens to bite (wide as it gathers and lunges, shut on the blow) and to cry out ---
+    const float roar = m.roar > 0.001f ? ease(m.roar) : 0.0f;
+    if (roar > 0.0f && !soft) {
+        const float whole = 1.0f - wind;
+        add(pose, root, Vec3{0.1f * roar, 0.0f, 0.0f} * whole);
+        pose.rootOffset += Vec3{0.0f, 0.02f * sh.height * roar * whole, -0.03f * sh.length * roar};
+        // The neck rears up and the head comes down on it again, so the muzzle ends kRoarAim
+        // above level wherever it points at rest: forward and a little up, the face showing
+        // over the open jaws to whoever it roars at.
+        constexpr float kRoarNeck = 0.4f;
+        const float rest = std::atan2(sh.forward.y, -sh.forward.z);
+        const float need = engine::clamp(kRoarAim - rest, -0.7f, 0.9f) - 0.1f * whole;
+        for (int i = neck; i < n; ++i) add(pose, spine(i), {kRoarNeck * roar / (bones - 1.0f), 0.0f, 0.0f});
+        // (It shakes with it.)
+        add(pose, head, {(need - (n > neck ? kRoarNeck : 0.0f) + 0.02f * std::sin(t * 31.0f)) * roar, 0.03f * std::sin(t * 23.0f) * roar, 0.0f});
+    }
+    if (sh.jawBone >= 0) {
+        const float bite = m.strike > 0.001f ? engine::clamp(1.0f - m.strike / 0.5f, 0.0f, 1.0f) : 0.0f;
+        const float gape = engine::clamp(std::max({roar * (0.92f + 0.08f * std::sin(t * 27.0f)), 0.7f * windup * (m.strike > 0.001f ? 0.0f : 1.0f), 0.85f * bite,
+                                                   0.45f * m.hurt * (1.0f - std::min(m.dead, 1.0f))}),
+                                         0.0f, 1.0f);
+        add(pose, sh.jawBone, {-kJawGape * sh.jawOpen * gape, 0.0f, 0.0f});
+    }
+
     // --- squash and stretch: the first spine bone carries the whole body ---
     bool legsOnRoot = true;
     for (int k = 0; k < sh.limbCount; ++k) legsOnRoot = legsOnRoot && sh.limbs[static_cast<std::size_t>(k)].at == 0;
@@ -634,12 +661,14 @@ void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const Crea
                 // (alert, gathering to strike) and holds there, and beats slow and deep when
                 // it runs or is thrown. batWingPose unfolds the arm and opens the fan of the
                 // hand and the sail between hand, arm and flank with it.
-                const float show = std::max(0.9f * m.alert, std::max(windup, 0.8f * strike));
-                const float open = engine::clamp(std::max({flap, show, 0.22f * shiver}), 0.0f, 1.0f);
+                const float show = std::max({0.9f * m.alert, windup, 0.8f * strike, roar});
+                // (Carried wings stand raised over the back instead of lying folded: batWingPose.)
+                const float carried = l.carry * (1.0f - engine::clamp(m.dead, 0.0f, 1.0f));
+                const float open = engine::clamp(std::max({flap, show, 0.22f * shiver * (1.0f - carried)}), 0.0f, 1.0f);
                 const float beating = engine::clamp(std::max(flap, 0.2f * show), 0.0f, 1.0f);
                 const float rate = 9.0f * (1.0f - 0.35f * mv.heavy);
                 const float beat = std::sin(t * rate + 0.6f * static_cast<float>(k));
-                const BatWingPose wing = batWingPose(l, ease(open));
+                const BatWingPose wing = batWingPose(l, ease(open), carried);
                 const int hand = l.segments - 1;
                 for (int i = 0; i < l.segments; ++i) {
                     Vec3 turn = wing.turn[static_cast<std::size_t>(i)];
@@ -657,7 +686,7 @@ void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const Crea
                 }
                 continue;
             }
-            const float open = engine::clamp(std::max(flap, 0.6f * shiver + 0.3f * m.alert + 0.5f * windup), 0.0f, 1.0f);
+            const float open = engine::clamp(std::max({flap, 0.6f * shiver + 0.3f * m.alert + 0.5f * windup, 0.8f * roar}), 0.0f, 1.0f);
             const float beat = std::sin(t * engine::lerp(17.0f, 26.0f, bird));
             addPair(pose, l.right[0], l.left[0], {0.0f, 0.95f * open, open * (0.25f + 0.45f * beat)});
             if (l.segments > 1) addPair(pose, l.right[1], l.left[1], {0.0f, -0.35f * open, 0.0f});

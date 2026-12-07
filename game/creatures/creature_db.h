@@ -174,6 +174,11 @@ struct WorldRules {
     float recolor = 0.6f;  // how often an animal wears the coat of the family it leans toward
     // The far wilds: from `chaosFrom` meters on, this share of individuals are fully random.
     float chaosFrom = 6000.0f, chaosShare = 0.0f;
+    // How fierce the wild is where each band starts, 0..1 (the `fierce` line; none: nowhere):
+    // straight lines between the bands' starts and level past the last, so a first value of
+    // 0 twice keeps the whole first band as it always was.
+    std::vector<float> fierce;
+    float fierceAt(float distance) const;
 };
 
 struct CreatureDef {
@@ -216,6 +221,9 @@ struct CreatureDef {
     // them for another family's).
     float keeps = 0.0f;
     std::uint16_t keptParts = 0;
+    // How much of the wild's fierceness it takes, 0..1 (the `menace` line; under 0: by what
+    // it is, menaceShare).
+    float menace = -1.0f;
     std::string loot;     // loot table (data/loot.txt); empty: drops nothing
     std::optional<bool> solid;  // blocks the player; default: bigger ones do
     bool grazes = true;   // lowers its head to graze (or peck, or sniff) when idle
@@ -225,6 +233,10 @@ struct CreatureDef {
     // A hunter on four legs or more, or one of a kind that always shows its fangs: the kind
     // without blushing cheeks.
     bool fierce() const;
+    // The share of the wild's fierceness it shows (creature_genes.h): its `menace`, else by
+    // its temper: hunters all of it, ones that fight back most, skittish and passive ones a
+    // touch; farm animals (placed `near` settlements) none.
+    float menaceShare() const;
     // The colors a part may take in a look, following the part's fallbacks. Never empty.
     const ColorPicks& colors(CreatureColor part, int look) const;
     // The part whose colors those are: itself, or the one it follows (parts that follow the
@@ -280,8 +292,10 @@ public:
     int aspectIndex(std::string_view id) const;  // -1 if there's none
 
     // A genome as one word, "<family id>.<genes>" (encodeGenes), and back. A family id alone
-    // parses as that family's typical genome (baseGenome). Parsing also takes ":<element>"
-    // and ":<aspect>" after either ("fox:fire", "sheep:steam:moon"): every part the creature
+    // parses as that family's typical genome (baseGenome). Parsing also takes, after either,
+    // "@<gene>=<level>" and "@<gene>~<value>" (that gene, by geneInfo's name, set to a level
+    // or to the level nearest a value on its scale: "wolf@fierce~0.5@claws=20"), and then
+    // ":<element>" and ":<aspect>" ("fox:fire", "sheep:steam:moon"): every part the creature
     // has carries that element (a hybrid's two in turn), under that aspect.
     std::string genomeWord(const Genome& genome) const;
     std::optional<Genome> parseGenome(std::string_view word, std::string* error = nullptr) const;

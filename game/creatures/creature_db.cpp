@@ -8,6 +8,7 @@
 #include "engine/core/file.h"
 #include "engine/core/log.h"
 #include "engine/core/text.h"
+#include "engine/math/scalar.h"
 #include "game/creatures/creature_genes.h"
 
 namespace rpg {
@@ -177,6 +178,29 @@ const ColorPicks& CreatureDef::colors(CreatureColor part, int look) const {
         return looks[static_cast<std::size_t>(look)].paints[k];
     }
     return paints[k].empty() ? defaultPicks(static_cast<CreatureColor>(k)) : paints[k];
+}
+
+float CreatureDef::menaceShare() const {
+    if (menace >= 0.0f) return menace;
+    if (settlements == SettlementRule::Near) return 0.0f;
+    switch (temper) {
+        case Temper::Aggressive: return 1.0f;
+        case Temper::Neutral: return 0.8f;
+        case Temper::Skittish: return 0.3f;
+        default: return 0.2f;
+    }
+}
+
+float WorldRules::fierceAt(float distance) const {
+    const std::size_t n = std::min(fierce.size(), bands.size());
+    if (n == 0) return 0.0f;
+    for (std::size_t b = n; b-- > 0;) {
+        if (distance < bands[b].from) continue;
+        if (b + 1 >= n) return fierce[b];
+        const float t = (distance - bands[b].from) / std::max(bands[b + 1].from - bands[b].from, 1.0f);
+        return engine::lerp(fierce[b], fierce[b + 1], std::clamp(t, 0.0f, 1.0f));
+    }
+    return fierce[0];
 }
 
 const FamilyPart* CreatureDef::part(CreaturePartKind which) const {
@@ -400,8 +424,16 @@ private:
         } else if (key == "chaos") {
             if (words.size() != 3) return error("expected 'chaos <from meters> <share>'");
             if (number(words[1], 0.0f, 1000000.0f, w.chaosFrom, "a distance")) number(words[2], 0.0f, 1.0f, w.chaosShare, "a share");
+        } else if (key == "fierce") {
+            if (words.size() < 2) return error("expected 'fierce <0..1 at each band's start> ...'");
+            w.fierce.clear();
+            for (std::size_t i = 1; i < words.size(); ++i) {
+                float at = 0.0f;
+                if (!number(words[i], 0.0f, 1.0f, at, "a fierceness")) return;
+                w.fierce.push_back(at);
+            }
         } else {
-            error("unknown world key '" + std::string(key) + "' (kind band share mix recolor chaos)");
+            error("unknown world key '" + std::string(key) + "' (kind band share mix recolor chaos fierce)");
         }
     }
 
@@ -701,6 +733,9 @@ private:
                 if (kind < 0) return error("unknown part '" + std::string(words[i]) + "'");
                 c.keptParts = static_cast<std::uint16_t>(c.keptParts | (1u << kind));
             }
+        } else if (key == "menace") {
+            if (words.size() != 2) return error("expected 'menace <share 0..1>'");
+            number(words[1], 0.0f, 1.0f, c.menace, "a share");
         } else if (key == "loot") {
             if (words.size() != 2) return error("expected 'loot <table>'");
             c.loot = std::string(words[1]);
@@ -714,7 +749,7 @@ private:
         } else {
             error("unknown creature key '" + std::string(key) +
                   "' (name kind body spread vary coat paint look feature rare elemental affinity speed health attack temper "
-                  "senses group roam habitat settlements weight range keeps loot solid grazes swims)");
+                  "senses group roam habitat settlements weight range keeps menace loot solid grazes swims)");
         }
     }
 
@@ -1344,6 +1379,11 @@ std::optional<Genome> CreatureDb::parseGenome(std::string_view word, std::string
     const std::size_t plus = word.find(':');
     const std::string_view extras = plus == std::string_view::npos ? std::string_view{} : word.substr(plus + 1);
     word = word.substr(0, plus);
+    // "@<gene>=<level>" after the genes: that gene set by name (as geneInfo names it), in turn;
+    // "@<gene>~<value>" sets it to the level nearest a value on its own scale.
+    const std::size_t sets = word.find('@');
+    const std::string_view named = sets == std::string_view::npos ? std::string_view{} : word.substr(sets + 1);
+    word = word.substr(0, sets);
     const std::size_t dot = word.find('.');
     const std::string_view id = word.substr(0, dot);
     const CreatureDef* def = find(id);
@@ -1361,6 +1401,24 @@ std::optional<Genome> CreatureDb::parseGenome(std::string_view word, std::string
         }
         if (decoded[Gene::Aspect] >= aspects_.size()) return fail("the genome names an aspect this data doesn't have");
         genome = decoded;
+    }
+    for (std::size_t at = 0; at < named.size();) {
+        const std::size_t end = std::min(named.find('@', at), named.size());
+        const std::string_view set = named.substr(at, end - at);
+        at = end + 1;
+        const std::size_t equals = set.find_first_of("=~");
+        int level = -1;
+        if (equals != std::string_view::npos && equals + 1 < set.size() && set[equals] == '=') {
+            level = 0;
+            for (const char ch : set.substr(equals + 1)) level = ch >= '0' && ch <= '9' && level >= 0 && level < 1000 ? level * 10 + (ch - '0') : -1;
+        } else if (equals != std::string_view::npos && equals + 1 < set.size()) {
+            const std::optional<Gene> gene = geneNamed(set.substr(0, equals));
+            const std::optional<float> value = engine::parseFloat(set.substr(equals + 1));
+            if (gene && value && geneInfo(*gene).kind == GeneKind::Scalar) level = geneLevel(*gene, *value);
+        }
+        if (level < 0 || !setGene(genome, set.substr(0, equals), level)) {
+            return fail("'@" + std::string(set) + "' doesn't set a gene: @<gene>=<level> (a gene's name and one of its levels) or @<gene>~<value>");
+        }
     }
     for (std::size_t at = 0; at < extras.size();) {
         const std::size_t end = std::min(extras.find(':', at), extras.size());

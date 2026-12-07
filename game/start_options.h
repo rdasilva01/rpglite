@@ -128,14 +128,17 @@ struct RpgOptions {
     int crowdCount = 0;
     // The Creatures view. --creatures-page families|elements[:<family>]|strains[:<family>
     // [:<regions>]]|rare|world[:<seed>[:<band>]]|random[:<seed>[:<count>[:<wild>]]]|
-    // chaos[:<seed>[:<count>]] picks its page. world: the animals that world has of its own
-    // (this run's seed by default), a row per distance band with their names, or one band
-    // alone (1: the nearest) with what each is. random: every family's typical animal
-    // strayed by <wild> (0 a little .. 1 a lot, default 0.6: crossed toward another family
-    // and its build varied as a whole; up to 2: strange). chaos: fully random creatures, any
-    // skeleton and parts. --genome <word>,... shows those genomes ("<family>.<genes>" as
-    // the view logs them, or a family's id: its typical one; either with ":<element>" and
-    // ":<aspect>" after it, "fox:fire:moon"). Both start in the Creatures view.
+    // chaos[:<seed>[:<count>]]|great[:<family>[:<seed>]] picks its page. world: the animals
+    // that world has of its own (this run's seed by default), a row per distance band with
+    // their names, or one band alone (1: the nearest) with what each is. random: every
+    // family's typical animal strayed by <wild> (0 a little .. 1 a lot, default 0.6: crossed
+    // toward another family and its build varied as a whole; up to 2: strange). chaos: fully
+    // random creatures, any skeleton and parts. great: a family's great forms (default the
+    // drake's, from seed 1) beside its typical creature, and the steps between. --genome
+    // <word>,... shows those genomes ("<family>.<genes>" as the view logs them, or a family's
+    // id: its typical one; either with "@<gene>=<level>" or "@<gene>~<value>" after it, a
+    // gene set by its name, and then ":<element>" and ":<aspect>", "fox:fire:moon"). Both
+    // start in the Creatures view.
     std::string creaturesPage;
     std::string genomes;
     // --creatures-turn <degrees>: the Creatures view's lineup starts turned that far from
@@ -144,12 +147,16 @@ struct RpgOptions {
     float creaturesTurn = 0.0f;
     // --creatures-pitch <degrees>: how far down its camera looks (default about 26; 5: from the side).
     float creaturesPitch = 0.0f;
+    // --creatures-zoom <meters>[:body]: a close-up, that many meters from top to bottom round
+    // the first creature's head (0: the whole page), or with `:body` round all of it.
+    float creaturesZoom = 0.0f;
+    bool creaturesZoomBody = false;
     // --creatures-move walk|trot|run|<m/s>: the Creatures view's creatures go on the spot,
     // the lawn running under them: each at an easy walk, half a run or flat out for its
     // own legs, or all at that speed. Empty: they idle.
     std::string creaturesMove;
-    // --creatures-pose alert|windup|strike|hurt|dead|bend[:<amount>]: they hold that much
-    // (0..1, default 1; bend: -1..1, a winding body's turn) of that moment.
+    // --creatures-pose alert|windup|strike|hurt|dead|bend|roar[:<amount>]: they hold that
+    // much (0..1, default 1; bend: -1..1, a winding body's turn) of that moment.
     std::string creaturesPose;
     // --time <hours>: the hour the game starts at (default mid-morning). --day-minutes <m>:
     // real minutes per game day. --weather rain|clear: force the weather (default: the

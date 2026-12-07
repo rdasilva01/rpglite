@@ -64,7 +64,20 @@ struct LimbPlan {
     // the rump) is built that much smaller (SkeletonLimb::length says what it came to). It
     // isn't a gene of its own: the genome's wing style says it (skeletonOf).
     bool membrane = false;
+    // A leg's sprawl, 0..1: its elbow or knee points out to the side instead of along the
+    // body (the plane it bends in turned about the line from its root to its foot, the way
+    // its first joint leans, kSprawlTurn at 1), it stands folded by at least kSprawlFold of
+    // its length at 1 (so there is an elbow to point), and its foot stands outside its root
+    // (the whole leg tipped out, kSprawlTilt at 1), toes forward. 0: a leg under the body, as
+    // every one was. Legs only.
+    float sprawl = 0.0f;
+    // A wing's carriage, 0..1: 0 it lies folded on the flank; 1 it is carried raised and half
+    // open. A carried wing needn't fold away on the body, so the fit above eases with it.
+    float carry = 0.0f;
 };
+inline constexpr float kSprawlTurn = 1.2f;  // radians
+inline constexpr float kSprawlTilt = 0.3f;
+inline constexpr float kSprawlFold = 0.14f;
 // How thick such a wing's arm is across the folded wing, of its thickness: a strap lying on
 // the skin, so the leaves of the screen stack close to the body.
 inline constexpr float kWingArmFlat = 0.3f;
@@ -104,6 +117,13 @@ struct SkeletonLimb {
     float sole = 0.0f;        // the last joint's height above the ground when the foot is down
     int chain = -1;           // its skin chain (wings: none)
     bool membrane = false;    // a wing that folds like a screen (LimbPlan::membrane)
+    float sprawl = 0.0f;      // LimbPlan::sprawl (legs)
+    float carry = 0.0f;       // LimbPlan::carry (wings)
+    engine::Vec3 pole{0.0f, 0.0f, -1.0f};  // a sprawled leg's: where its first joint points from the line hip to foot, at rest
+    // How far it would stand folded (0: straight .. 1) if no leg of its body sprawled: what its
+    // way of going is read from (locomotion.h), so bending the legs outward changes how they
+    // look and not whether the creature walks or hops. Under 0 (no leg sprawls): as it stands.
+    float fold = -1.0f;
 };
 
 // A skeleton at rest: the rig (bones are unrotated at rest, as every rig's), the chains

@@ -24,10 +24,12 @@ struct BestiaryPage {
         Rare,      // rare finds: individuals with a `rare` part or an element their land doesn't give
         Genomes,   // the genomes asked for (--genome)
         World,     // a world's own animals (world_animals.h): a row for each band of distance from its spawn
+        Great,     // a family's great forms (greatGenome): its typical creature beside great ones, and the steps between
         Count
     };
     Kind kind = Kind::Families;
-    std::string family;  // Elements and Strains: whose (empty: the first family that makes a good show)
+    std::string family;  // Elements, Strains and Great: whose (empty: the first family that makes a good show; Great: the drake)
+    std::uint32_t greatSeed = 1;  // Great: the first great form's seed (the next ones': the seeds after it)
     int rows = 0;        // Strains: how many regions (0: three)
     std::vector<Genome> genomes;  // Genomes: which
     std::vector<std::string> notes;  // Genomes: a line under each one's name (none, or an empty one: its element)
@@ -44,9 +46,13 @@ struct BestiaryPage {
     bool moving() const { return run >= 0.0f || speed > 0.0f; }
     // Held: every creature keeps this much (0..1) of one moment instead of idling freely:
     // wary, gathering to strike, striking, hit, dead, or (a winding body) turning.
-    enum class Hold : std::uint8_t { None, Alert, Windup, Strike, Hurt, Dead, Bend };
+    enum class Hold : std::uint8_t { None, Alert, Windup, Strike, Hurt, Dead, Bend, Roar };
     Hold hold = Hold::None;
     float held = 1.0f;
+    // A close-up: the camera frames this many meters (top to bottom) round the first
+    // creature's head (`zoomBody`: round all of it) instead of the whole page (0: the page).
+    float zoom = 0.0f;
+    bool zoomBody = false;
 };
 std::string_view bestiaryPageName(BestiaryPage::Kind kind);
 
@@ -123,6 +129,8 @@ private:
     float run_ = -1.0f, speed_ = 0.0f;  // the page's moving (BestiaryPage)
     BestiaryPage::Hold hold_ = BestiaryPage::Hold::None;  // ...and what it holds
     float held_ = 1.0f;
+    float zoom_ = 0.0f;  // the page's close-up (BestiaryPage::zoom)
+    bool zoomBody_ = false;
     engine::Vec3 travel_, prevTravel_;  // how far the lawn has run
     float speedOf(const Entry& e) const;
 };

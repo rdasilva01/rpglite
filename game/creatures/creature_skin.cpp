@@ -321,6 +321,13 @@ engine::SkinWeights CreatureSkin::weights(Vec3 p) const {
         return left && b >= 0 && b < static_cast<int>(mirrorBone_.size()) ? mirrorBone_[static_cast<std::size_t>(b)] : b;
     };
     w.bone = twin(w.bone), w.bone2 = twin(w.bone2);
+    if (flap_.bone >= 0 && flap_.under(p) && w.bone == flap_.base && (w.bone2 < 0 || w.bone2 == flap_.base || w.weight <= 0.0f)) {
+        const auto chain = static_cast<std::size_t>(flap_.chain);
+        bool nearest = chain < hits.size();
+        for (std::size_t o = 0; nearest && o < hits.size(); ++o) nearest = hits[o].d >= hits[chain].d;
+        const float share = nearest ? flap_.weight(p, hits[chain].u) : 0.0f;
+        if (share > 0.0f) w.bone2 = flap_.bone, w.weight = share;
+    }
     return w;
 }
 
@@ -342,10 +349,11 @@ void CreatureSkin::build(std::vector<SkinChain> chains, std::span<const SkinPain
 }
 
 void CreatureSkin::shape(std::vector<SkinChain> chains, std::span<const int> mirrorBone, float detail,
-                         std::span<const SkinClear> clear) {
+                         std::span<const SkinClear> clear, const SkinFlap& flap) {
     chains_ = std::move(chains);
     mirrorBone_.assign(mirrorBone.begin(), mirrorBone.end());
     clear_.assign(clear.begin(), clear.end());
+    flap_ = flap;
     sampled_.clear();
     mesh.clear();
     stats = {};
@@ -699,6 +707,24 @@ void CreatureSkin::finish(std::span<const SkinPaint> paints, std::span<const Ski
             cut(work, [&](std::uint32_t v) { return inMark(m, mirrored(work.pos[v])); }, wants, made);
         }
     }
+    // The flap: a clean cut along its plane from the hinge forward; the chain's triangles
+    // under it there are the flap's (they get vertices of their own below).
+    std::vector<std::uint8_t> flapped(work.label.size(), 0);
+    const bool flaps = flap_.bone >= 0 && static_cast<std::size_t>(flap_.chain) < count;
+    const auto middleOf = [&](std::size_t t) {
+        return (work.pos[work.tri[t * 3]] + work.pos[work.tri[t * 3 + 1]] + work.pos[work.tri[t * 3 + 2]]) / 3.0f;
+    };
+    if (flaps) {
+        const auto chain = static_cast<std::size_t>(flap_.chain);
+        const auto ofFlap = [&](std::size_t t) {
+            return work.label[t] == flap_.chain && dot(middleOf(t) - flap_.hinge, flap_.forward) > -2.5f * cell_ &&
+                   along(t, chain) > flap_.from - 0.5f;
+        };
+        cut(work, [&](std::uint32_t v) { return dot(work.pos[v] - flap_.hinge, flap_.up); }, ofFlap, made);
+        flapped.assign(work.label.size(), 0);
+        for (std::size_t t = 0; t < work.label.size(); ++t) flapped[t] = ofFlap(t) && flap_.under(middleOf(t)) ? 1 : 0;
+    }
+
     // The mark a triangle wears on a side (the last one that covers it), or -1.
     const auto markOf = [&](std::size_t t, bool left) {
         if (marks.empty()) return -1;
@@ -755,16 +781,17 @@ void CreatureSkin::finish(std::span<const SkinPaint> paints, std::span<const Ski
         thinned[v] = static_cast<std::uint8_t>((1.0f - open * open * (3.0f - 2.0f * open)) * 255.0f + 0.5f);
     }
     std::unordered_map<std::uint64_t, std::uint32_t> made2, madeLeft;
-    const auto keyOf = [](std::uint32_t v, std::size_t c, int paint) {
-        return (static_cast<std::uint64_t>(v) << 24) | (static_cast<std::uint64_t>(c) << 12) | static_cast<std::uint64_t>(paint + 1);
+    const auto keyOf = [](std::uint32_t v, std::size_t c, int paint, bool flap) {
+        return (static_cast<std::uint64_t>(v) << 24) | (static_cast<std::uint64_t>(c) << 12) | (flap ? 0x800u : 0u) |
+               static_cast<std::uint64_t>(paint + 1);
     };
     const auto twin = [&](std::uint8_t b) {
         return b < mirrorBone_.size() ? static_cast<std::uint8_t>(mirrorBone_[b]) : b;
     };
-    const auto vertex = [&](std::uint32_t v, std::size_t c, int paint, bool left) {
+    const auto vertex = [&](std::uint32_t v, std::size_t c, int paint, bool left, bool flap) {
         left = left && work.pos[v].x != 0.0f;
         std::unordered_map<std::uint64_t, std::uint32_t>& known = left ? madeLeft : made2;
-        const std::uint64_t key = keyOf(v, c, paint);
+        const std::uint64_t key = keyOf(v, c, paint, flap);
         const auto found = known.find(key);
         if (found != known.end()) return found->second;
         const SkinPaint look = paint >= 0 && paint < static_cast<int>(paints.size()) ? paints[static_cast<std::size_t>(paint)] : SkinPaint{};
@@ -786,6 +813,10 @@ void CreatureSkin::finish(std::span<const SkinPaint> paints, std::span<const Ski
         out.bone = static_cast<std::uint8_t>(std::max(w.bone, 0));
         out.bone2 = static_cast<std::uint8_t>(w.bone2 >= 0 ? w.bone2 : std::max(w.bone, 0));
         out.weight = static_cast<std::uint8_t>(std::clamp(w.bone2 >= 0 ? w.weight : 0.0f, 0.0f, 1.0f) * 255.0f + 0.5f);
+        if (flap && out.bone == flap_.base && (out.bone2 == flap_.base || out.weight == 0)) {
+            const float share = flap_.weight(work.pos[v], h.u);
+            if (share > 0.0f) out.bone2 = static_cast<std::uint8_t>(flap_.bone), out.weight = static_cast<std::uint8_t>(share * 255.0f + 0.5f);
+        }
         if (left) {
             out.position.x = -out.position.x, out.normal.x = -out.normal.x;
             out.bone = twin(out.bone), out.bone2 = twin(out.bone2);
@@ -803,6 +834,11 @@ void CreatureSkin::finish(std::span<const SkinPaint> paints, std::span<const Ski
         const SkinZone& zone = chains_[c].zones[static_cast<std::size_t>(z)];
         const float theta = (hit(work.tri[t * 3], c).theta + hit(work.tri[t * 3 + 1], c).theta + hit(work.tri[t * 3 + 2], c).theta) / 3.0f;
         base[t] = zone.belly >= 0 && theta > chains_[c].belly ? zone.belly : zone.paint;
+        // (Ahead of a flap's hinge the underside's paint begins at the cut.)
+        if (flaps && work.label[t] == flap_.chain && zone.belly >= 0 && dot(middleOf(t) - flap_.hinge, flap_.forward) > 0.0f &&
+            along(t, c) > flap_.from) {
+            base[t] = flapped[t] ? zone.belly : zone.paint;
+        }
     }
     for (int side = 0; side < 2; ++side) {
         const bool left = side == 1;
@@ -810,8 +846,9 @@ void CreatureSkin::finish(std::span<const SkinPaint> paints, std::span<const Ski
             const auto c = static_cast<std::size_t>(work.label[t]);
             const int worn = markOf(t, left);
             const int paint = worn >= 0 ? worn : base[t];
-            const std::uint32_t a = vertex(work.tri[t * 3], c, paint, left), b = vertex(work.tri[t * 3 + 1], c, paint, left),
-                                d = vertex(work.tri[t * 3 + 2], c, paint, left);
+            const bool flap = flapped[t] != 0;
+            const std::uint32_t a = vertex(work.tri[t * 3], c, paint, left, flap), b = vertex(work.tri[t * 3 + 1], c, paint, left, flap),
+                                d = vertex(work.tri[t * 3 + 2], c, paint, left, flap);
             if (left) {
                 mesh.indices.insert(mesh.indices.end(), {a, d, b});  // a mirror turns the winding
             } else {

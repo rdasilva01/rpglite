@@ -54,6 +54,42 @@ LimbShape limbShape(const LimbPlan& l, int segments, float fold, bool least) {
     return out;
 }
 
+// A leg as it stands: limbShape, and for a sprawled one (LimbPlan::sprawl) folded as far as
+// that asks, turned about its own line from root to foot so its first joint points out to
+// the side, and tipped out. `pole` is where that joint points from the line, at rest.
+LimbShape legShape(const LimbPlan& l, int segments, float fold, bool least, Vec3* pole = nullptr) {
+    LimbShape shape = limbShape(l, segments, fold, least);
+    const float s = l.kind == LimbKind::Leg ? engine::clamp(l.sprawl, 0.0f, 1.0f) : 0.0f;
+    if (s <= 0.0f || segments < 2) return shape;
+    float total = 0.0f;
+    for (int i = 0; i < segments; ++i) total += std::max(l.length[static_cast<std::size_t>(i)], 0.01f);
+    const float want = (1.0f - kSprawlFold * s) * total;
+    if (length(shape.joint[static_cast<std::size_t>(segments)]) > want) {
+        float straight = fold, folded = std::max(30.0f, 2.0f * fold);
+        for (int i = 0; i < 28; ++i) {
+            const float mid = 0.5f * (straight + folded);
+            (length(limbShape(l, segments, mid, true).joint[static_cast<std::size_t>(segments)]) > want ? straight : folded) = mid;
+        }
+        shape = limbShape(l, segments, 0.5f * (straight + folded), true);
+    }
+    const Vec3 end = shape.joint[static_cast<std::size_t>(segments)];
+    const Vec3 chord = length(end) > 1e-5f ? normalize(end) : Vec3{0.0f, -1.0f, 0.0f};
+    Vec3 lean = shape.joint[1] - chord * dot(shape.joint[1], chord);
+    lean = length(lean) > 1e-5f ? normalize(lean) : Vec3{0.0f, 0.0f, 1.0f};
+    // About the chord, the way that takes the first joint outward (+x on the right side).
+    const Vec3 axis = dot(cross(chord, lean), Vec3{1.0f, 0.0f, 0.0f}) > 0.0f ? chord : chord * -1.0f;
+    const float turn = kSprawlTurn * s, tilt = kSprawlTilt * s;
+    const float ct = std::cos(turn), st = std::sin(turn), cl = std::cos(tilt), sl = std::sin(tilt);
+    const auto placed = [&](Vec3 v) {
+        v = v * ct + cross(axis, v) * st + axis * (dot(axis, v) * (1.0f - ct));
+        return Vec3{v.x * cl - v.y * sl, v.x * sl + v.y * cl, v.z};
+    };
+    for (int i = 1; i <= segments; ++i) shape.joint[static_cast<std::size_t>(i)] = placed(shape.joint[static_cast<std::size_t>(i)]);
+    shape.drop = -shape.joint[static_cast<std::size_t>(segments)].y;
+    if (pole) *pole = normalize(placed(lean));
+    return shape;
+}
+
 }  // namespace
 
 Skeleton buildSkeleton(const SkeletonPlan& plan) {
@@ -84,6 +120,7 @@ Skeleton buildSkeleton(const SkeletonPlan& plan) {
         LimbShape shape;
         int at = 0, segments = 1;
         float sole = 0.0f;
+        Vec3 pole{0.0f, 0.0f, -1.0f};
     };
     std::array<Limb, kMaxLimbPairs> limb;
     float stand = 1e9f;
@@ -95,7 +132,7 @@ Skeleton buildSkeleton(const SkeletonPlan& plan) {
         out.at = std::clamp(l.at, 0, n);
         out.segments = std::clamp(l.segments, 1, kMaxLimbSegments);
         out.hip = joint[static_cast<std::size_t>(out.at)] + Vec3{l.side * width(out.at), 0.0f, 0.0f} + jointUp(out.at) * (l.set * height(out.at));
-        out.shape = limbShape(l, out.segments, 1.0f, false);
+        out.shape = legShape(l, out.segments, 1.0f, false, &out.pole);
         out.sole = 0.8f * std::max(l.thick[static_cast<std::size_t>(out.segments)], 0.005f);
         if (l.kind != LimbKind::Leg) continue;
         stand = std::min(stand, out.shape.drop + out.sole - out.hip.y);
@@ -124,9 +161,46 @@ Skeleton buildSkeleton(const SkeletonPlan& plan) {
             float straight = 0.0f, folded = 30.0f;
             for (int i = 0; i < 28; ++i) {
                 const float mid = 0.5f * (straight + folded);
-                (limbShape(l, out.segments, mid, true).drop > target ? straight : folded) = mid;
+                (legShape(l, out.segments, mid, true).drop > target ? straight : folded) = mid;
             }
-            out.shape = limbShape(l, out.segments, 0.5f * (straight + folded), true);
+            out.shape = legShape(l, out.segments, 0.5f * (straight + folded), true, &out.pole);
+        }
+    }
+    // With a leg that sprawls: how far every leg would stand folded if none did.
+    std::array<float, kMaxLimbPairs> plainFold;
+    plainFold.fill(-1.0f);
+    bool sprawls = false;
+    for (int k = 0; k < pairs; ++k) {
+        const LimbPlan& l = plan.limb[static_cast<std::size_t>(k)];
+        sprawls = sprawls || (l.kind == LimbKind::Leg && l.sprawl > 0.0f && limb[static_cast<std::size_t>(k)].segments >= 2);
+    }
+    if (sprawls) {
+        std::array<LimbShape, kMaxLimbPairs> plain;
+        float plainStand = 1e9f;
+        for (int k = 0; k < pairs; ++k) {
+            const LimbPlan& l = plan.limb[static_cast<std::size_t>(k)];
+            const Limb& in = limb[static_cast<std::size_t>(k)];
+            if (l.kind != LimbKind::Leg) continue;
+            plain[static_cast<std::size_t>(k)] = limbShape(l, in.segments, 1.0f, false);
+            plainStand = std::min(plainStand, plain[static_cast<std::size_t>(k)].drop + in.sole - in.hip.y);
+        }
+        for (int k = 0; k < pairs; ++k) {
+            const LimbPlan& l = plan.limb[static_cast<std::size_t>(k)];
+            const Limb& in = limb[static_cast<std::size_t>(k)];
+            if (l.kind != LimbKind::Leg) continue;
+            LimbShape& shape = plain[static_cast<std::size_t>(k)];
+            const float target = plainStand + in.hip.y - in.sole;
+            if (shape.drop > target + 1e-4f && in.segments >= 2) {
+                float straight = 0.0f, folded = 30.0f;
+                for (int i = 0; i < 28; ++i) {
+                    const float mid = 0.5f * (straight + folded);
+                    (limbShape(l, in.segments, mid, true).drop > target ? straight : folded) = mid;
+                }
+                shape = limbShape(l, in.segments, 0.5f * (straight + folded), true);
+            }
+            float full = 0.0f;
+            for (int i = 0; i < in.segments; ++i) full += std::max(l.length[static_cast<std::size_t>(i)], 0.01f);
+            plainFold[static_cast<std::size_t>(k)] = engine::clamp(1.0f - length(shape.joint[static_cast<std::size_t>(in.segments)]) / full, 0.0f, 1.0f);
         }
     }
     const Vec3 lift{0.0f, stand, -middle};
@@ -217,6 +291,9 @@ Skeleton buildSkeleton(const SkeletonPlan& plan) {
         out.parent = in.at == 0 ? sk.root : sk.spine[static_cast<std::size_t>(in.at - 1)];
         out.membrane = l.kind == LimbKind::Wing && l.membrane;
         if (!out.membrane) out.bend = in.shape.bend;
+        if (l.kind == LimbKind::Leg && in.segments >= 2 && l.sprawl > 0.0f) out.sprawl = engine::clamp(l.sprawl, 0.0f, 1.0f), out.pole = in.pole;
+        if (l.kind == LimbKind::Wing) out.carry = engine::clamp(l.carry, 0.0f, 1.0f);
+        if (l.kind == LimbKind::Leg) out.fold = plainFold[static_cast<std::size_t>(k)];
         out.sole = in.sole;
         // Arms hang a little out from the body. Wings lie folded along it: from the shoulder
         // back along the spine there, a little out and down, their joints bending up or down.
@@ -249,6 +326,8 @@ Skeleton buildSkeleton(const SkeletonPlan& plan) {
                 for (int i = 0; i < in.segments; ++i) back += (in.segments == 3 && i == 1 ? -1.0f : 1.0f) * std::max(l.length[static_cast<std::size_t>(i)], 0.01f);
                 const float room = joint[0].z + 0.55f * std::min(width(0), height(0)) - hip.z;
                 if (back > room) fit = std::max(room / back, kFitLeast);
+                // (A wing that is carried raised needn't fold away: that eases with its carriage.)
+                fit = engine::lerp(fit, 1.0f, engine::clamp(l.carry, 0.0f, 1.0f));
             }
             const auto segment = [&](int i) { return std::max(l.length[static_cast<std::size_t>(i)], 0.01f) * fit; };
             // (The body's half width beside the wing: at the spine's sections, and halfway between them.)
@@ -301,6 +380,7 @@ Skeleton buildSkeleton(const SkeletonPlan& plan) {
             const Vec3 p = in.shape.joint[static_cast<std::size_t>(i)];
             out.joint[static_cast<std::size_t>(i)] = out.membrane               ? folded[static_cast<std::size_t>(i)]
                                                      : l.kind == LimbKind::Wing ? hip + along * -p.y + over * -p.z
+                                                     : out.sprawl > 0.0f        ? hip + p
                                                                                 : hip + Vec3{-p.y * std::sin(splay), p.y * std::cos(splay), p.z};
             const float thick = std::max(l.thick[static_cast<std::size_t>(i)], 0.004f);
             chain.joints.push_back({out.joint[static_cast<std::size_t>(i)], thick, thick});

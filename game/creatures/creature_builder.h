@@ -56,6 +56,10 @@ struct CreatureShape {
     std::array<SkeletonLimb, kMaxLimbPairs> limbs;
     int legPairs = 0;
     int earR = -1, earL = -1;
+    // A mouth that opens (the Fierce and Teeth genes on a muzzle): the lower jaw's bone, under
+    // the head (-1: none), and how wide it opens at most, 0..1 of kJawGape.
+    int jawBone = -1;
+    float jawOpen = 0.0f;
     // Bat wings: each wing is built shut (its hand's fan and the sail from it to the body
     // pressed up under its arm), and the pose opens it by scaling the wing's first bone along
     // Y by up to this (kWingFan; batWingPose), and shuts it further folded. 0: its wings have no fan.
@@ -81,6 +85,22 @@ inline constexpr float kWingSwing = 1.2f;
 inline constexpr float kWingRaise = 0.32f;
 inline constexpr float kWingUnfold = 0.18f;
 inline constexpr float kWingBeat = 0.42f;  // how far up and down from there a beat rolls the arm
+// A wing that is carried (SkeletonLimb::carry, 0..1) never lies folded. By 1 a wing of three
+// bones stands over the back, held kCarryOpen of the way open (so its arm is out from the
+// flank and its sail shows from every side, walking too): the forearm rises from the elbow
+// forward, out and up to a wrist high above the shoulder (kCarryLift: its pitch, under the
+// wing's scale, which makes it steep), and the hand sweeps back, out and down from there
+// (kCarryDip: its own pitch), its fan hanging from it kCarryFan open. kCarryTurn is how far
+// each bone's heading is from where it lies at that spread (radians: toward its side
+// positive) and kCarryRoll how far the whole wing leans in over the back. The first levels
+// raise it most (the carry is eased out), so half way there the sail already stands open.
+// The pose gives way as the wing spreads wide, where a carried wing is rolled kCarryWide
+// further up than a folding one. (A wing of fewer bones has no forearm to raise: it is
+// rolled up by kCarryRaise instead.)
+inline constexpr float kCarryTurn[3] = {0.14f, -0.8f, 0.62f};
+inline constexpr float kCarryLift = 0.32f, kCarryDip = 0.24f, kCarryRoll = 0.12f, kCarryFan = 1.0f, kCarryRaise = 0.9f;
+inline constexpr float kCarryOpen = 0.55f;  // how far open a carried wing's arm is at rest
+inline constexpr float kCarryWide = 0.5f;  // how much further up than kWingRaise a carried wing is rolled when it spreads wide
 
 // Folded, a bat wing is pressed further shut than it is built: its hand's fan to
 // kWingGather of that (the fingers gathered into a bundle along the flank), and what hangs
@@ -101,7 +121,8 @@ struct BatWingPose {
     engine::Vec3 scale{1.0f, 1.0f, 1.0f};
     engine::Vec3 hand{1.0f, 1.0f, 1.0f};
 };
-BatWingPose batWingPose(const SkeletonLimb& wing, float spread);
+// `carry`: how much of the carried pose it keeps while it isn't spread (SkeletonLimb::carry).
+BatWingPose batWingPose(const SkeletonLimb& wing, float spread, float carry = 0.0f);
 
 // A family's typical body (spawning spaces groups by it).
 CreatureShape creatureShape(const CreatureDef& def);
@@ -136,6 +157,25 @@ CreatureShape creatureShape(const Genome& genome);
 //     and in front of them (SkinClear), and a ruff stays behind the face: on a neck too
 //     short or thick for it, it sits further back or is left out.
 inline constexpr float kEyeFloor = 0.03f;  // an eye's half height, of the bulk (the families' own are 0.04 and up)
+// A fierce face (the Fierce gene, 0..1) narrows its eyes: by 1 an eye is kFierceWide times as
+// wide and kFierceLow times as tall as the same eye wide open, slanted kFierceSlant down
+// toward the muzzle, under a brow ridge that never reaches over it.
+inline constexpr float kFierceWide = 1.35f, kFierceLow = 0.7f, kFierceSlant = 0.42f;
+// Its brow comes down over the eye: by 1 it hides kBrowIn of the eye's height at the corner
+// toward the muzzle and kBrowOut at the other, so the eye that shows is a slanted wedge.
+inline constexpr float kBrowIn = 0.46f, kBrowOut = 0.06f;
+// Round the eye a dark socket grows, kFierceRim of the eye's size wide; a dark eye lights up
+// an iris kFierceIris of its size.
+inline constexpr float kFierceRim = 0.07f, kFierceIris = 0.88f;
+// On a head with a muzzle the eyes also move: by 1 kFierceHigh (radians) up the head, and
+// out to where they clear the muzzle's side by kFierceBeside of their size seen from the
+// front (no further round than kFierceOut from straight ahead).
+inline constexpr float kFierceHigh = 0.2f, kFierceBeside = 0.1f, kFierceOut = 0.95f;
+// A mouth: how far down its muzzle's section the lips part, and how far the jaw drops wide open (radians).
+inline constexpr float kMouthLow = 0.32f;
+inline constexpr float kJawGape = 0.85f;
+// A roar aims the muzzle this far above level (radians), wherever the head points at rest.
+inline constexpr float kRoarAim = 0.36f;
 // How light a palette color is, 0 black .. 1 white.
 float lightness(Pal color);
 // The color eyes are drawn in on a head of a color.

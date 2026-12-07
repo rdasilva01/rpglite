@@ -136,6 +136,20 @@ struct GeneTable {
         put(Gene::Defense, "defense", factor);
         put(Gene::Bold, "bold", {{}, S, 63, 32, GeneScale::Linear, -1.0f, 0.96875f});  // 0 at level 32
         put(Gene::Wary, "wary", {{}, S, 63, 32, GeneScale::Linear, -1.0f, 0.96875f});
+        // The fearsome parts: each from nothing (level 0) to all of it.
+        const GeneInfo grows = {{}, S, 63, 0, GeneScale::Linear, 0.0f, 1.0f};
+        put(Gene::Fierce, "fierce", grows);
+        put(Gene::Teeth, "teeth", grows);
+        put(Gene::Crown, "crown", grows);
+        put(Gene::ChinSpikes, "chin_spikes", grows);
+        for (int k = 0; k < kMaxLimbPairs; ++k) put(sprawlGene(k), "limb" + std::to_string(k + 1) + "_sprawl", grows);
+        put(Gene::Claws, "claws", grows);
+        put(Gene::WingCarry, "wing_carry", grows);
+        put(Gene::WingSkin, "wing_skin", choice(static_cast<int>(Pal::Count)));
+        put(Gene::Plates, "plates", grows);
+        put(Gene::SpineRun, "spine_run", grows);
+        put(Gene::TailTip, "tail_tip", choice(kTailTipStyles - 1));
+        put(Gene::TailTipSize, "tail_tip_size", grows);
         for (std::size_t i = 0; i < kGeneCount; ++i) info[i].name = names[i];
     }
 };
@@ -258,9 +272,35 @@ void clampGenome(Genome& genome) {
 }
 
 std::string encodeGenes(const Genome& genome) {
-    std::string word(kGeneCount, '0');
-    for (std::size_t i = 0; i < kGeneCount; ++i) word[i] = kGeneAlphabet[std::min<std::size_t>(genome.genes[i], 63)];
+    std::size_t count = kGeneCount;
+    while (count > kBaseGenes && genome.genes[count - 1] == geneTable().info[count - 1].neutral) --count;
+    std::string word(count, '0');
+    for (std::size_t i = 0; i < count; ++i) word[i] = kGeneAlphabet[std::min<std::size_t>(genome.genes[i], 63)];
     return word;
+}
+
+std::optional<Gene> geneNamed(std::string_view name) {
+    const GeneTable& table = geneTable();
+    for (std::size_t i = 0; i < kGeneCount; ++i) {
+        if (table.names[i] == name) return static_cast<Gene>(i);
+    }
+    return std::nullopt;
+}
+
+bool setGene(Genome& genome, std::string_view name, int level) {
+    const std::optional<Gene> gene = geneNamed(name);
+    if (!gene) return false;
+    const GeneInfo& g = geneInfo(*gene);
+    if (level < 0 || level > g.max || (g.kind == GeneKind::Color && !validColorGene(level))) return false;
+    genome[*gene] = static_cast<std::uint8_t>(level);
+    return true;
+}
+
+std::string_view tailTipStyleName(TailTipStyle style) {
+    constexpr std::string_view kNames[] = {"none", "blade", "club", "spikes"};
+    static_assert(std::size(kNames) == kTailTipStyles);
+    const auto i = static_cast<std::size_t>(style);
+    return i < std::size(kNames) ? kNames[i] : std::string_view{};
 }
 
 bool decodeGenes(std::string_view word, Genome& genome) {
@@ -308,6 +348,8 @@ SkeletonPlan skeletonOf(const Genome& g) {
         for (int i = 0; i + 1 < kMaxLimbSegments; ++i) l.bend[static_cast<std::size_t>(i)] = g.value(limbGene(k, LimbGene::Bend, i));
         l.rake = g.value(limbGene(k, LimbGene::Rake)), l.foot = g.value(limbGene(k, LimbGene::Foot));
         l.membrane = l.kind == LimbKind::Wing && g[Gene::Wings] == static_cast<std::uint8_t>(WingStyle::Bat);
+        l.sprawl = l.kind == LimbKind::Leg ? g.value(sprawlGene(k)) : 0.0f;
+        l.carry = l.kind == LimbKind::Wing ? g.value(Gene::WingCarry) : 0.0f;
     }
     return p;
 }
@@ -338,6 +380,9 @@ void setSkeleton(Genome& g, const SkeletonPlan& p) {
         for (int i = 0; i <= kMaxLimbSegments; ++i) g.set(limbGene(k, LimbGene::Thick, i), l.thick[static_cast<std::size_t>(i)]);
         for (int i = 0; i + 1 < kMaxLimbSegments; ++i) g.set(limbGene(k, LimbGene::Bend, i), l.bend[static_cast<std::size_t>(i)]);
         g.set(limbGene(k, LimbGene::Rake), l.rake), g.set(limbGene(k, LimbGene::Foot), l.foot);
+        // (A plan that says nothing of them leaves the genome's own: they aren't the skeleton's layout.)
+        if (l.sprawl > 0.0f) g.set(sprawlGene(k), l.sprawl);
+        if (l.carry > 0.0f) g.set(Gene::WingCarry, l.carry);
     }
 }
 
@@ -377,6 +422,12 @@ CreatureForm formOf(const Genome& g) {
         f.elements[s] = slotPresent(g, slot) ? g[slotGene(slot)] : 0;
     }
     f.aspect = g[Gene::Aspect];
+    f.fierce = g.value(Gene::Fierce), f.teeth = g.value(Gene::Teeth);
+    f.crown = g.value(Gene::Crown), f.chinSpikes = g.value(Gene::ChinSpikes);
+    f.claws = g.value(Gene::Claws), f.plates = g.value(Gene::Plates), f.spineRun = g.value(Gene::SpineRun);
+    f.wingSkin = std::min<int>(g[Gene::WingSkin], static_cast<int>(Pal::Count));
+    f.tailTip = static_cast<TailTipStyle>(std::min<int>(g[Gene::TailTip], kTailTipStyles - 1));
+    f.tailTipSize = f.tailTip == TailTipStyle::None ? 0.0f : g.value(Gene::TailTipSize);
     return f;
 }
 
@@ -464,7 +515,20 @@ Genome meshGenome(const Genome& genome, int step) {
     }
     // Colors of parts that aren't there.
     if (!has(CreaturePartKind::Ears)) neutral(Gene::EarColor), neutral(Gene::InnerColor);
-    if (!has(CreaturePartKind::Horns) && !has(CreaturePartKind::Tusks)) neutral(Gene::HornColor);
+    // The fearsome parts: rounded like every measure, and left out where what they grow on isn't there.
+    for (int g = static_cast<int>(kBaseGenes); g < static_cast<int>(kGeneCount); ++g) {
+        if (geneInfo(static_cast<Gene>(g)).kind == GeneKind::Scalar) round(static_cast<Gene>(g), step);
+    }
+    for (int k = 0; k < kMaxLimbPairs; ++k) {
+        if (k >= pairs || m[limbGene(k, LimbGene::Kind)] != static_cast<std::uint8_t>(LimbKind::Leg)) neutral(sprawlGene(k));
+    }
+    if (m.value(Gene::Muzzle) <= 0.01f) neutral(Gene::Teeth);
+    if (!hasLimb(m, LimbKind::Leg) && !hasLimb(m, LimbKind::Arm)) neutral(Gene::Claws);
+    if (!hasLimb(m, LimbKind::Wing)) neutral(Gene::WingCarry), neutral(Gene::WingSkin);
+    if (tail == 0 || m[Gene::TailTip] == 0 || m[Gene::TailTipSize] == 0) neutral(Gene::TailTip), neutral(Gene::TailTipSize);
+    const bool horny = m[Gene::Teeth] != 0 || m[Gene::Claws] != 0 || m[Gene::ChinSpikes] != 0 || m[Gene::TailTip] != 0 || m[Gene::Crown] != 0 ||
+                       m[Gene::SpineRun] != 0;
+    if (!has(CreaturePartKind::Horns) && !has(CreaturePartKind::Tusks) && !horny) neutral(Gene::HornColor);
     if (tail == 0) neutral(Gene::TailColor), neutral(Gene::TipColor);
     if (!has(CreaturePartKind::Wool)) neutral(Gene::WoolColor);
     if (!has(CreaturePartKind::Mane) && !has(CreaturePartKind::Beard)) neutral(Gene::ManeColor);

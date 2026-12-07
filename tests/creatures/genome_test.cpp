@@ -14,6 +14,7 @@
 #include "engine/core/file.h"
 #include "engine/math/hash.h"
 #include "engine/math/scalar.h"
+#include "engine/platform/time.h"
 #include "game/character/character_anim.h"
 #include "game/creatures/creature_anim.h"
 #include "game/creatures/creature_aura.h"
@@ -313,7 +314,10 @@ TEST_CASE("genome: every gene has a range, a neutral level and a scale that read
     CHECK(static_cast<int>(Gene::Aspect) == 139);
     CHECK(static_cast<int>(Gene::Health) == 140);
     CHECK(static_cast<int>(Gene::Bold) == 144);
-    CHECK(kGeneCount == 146);
+    // (The fearsome genes come after them: the "fearsome:" tests below.)
+    CHECK(kBaseGenes == 146);
+    CHECK(static_cast<int>(Gene::Fierce) == 146);
+    CHECK(kGeneCount == 160);
     // The rig the genes can describe fits the character shader's bones: a root, the spine,
     // the head, the tail, the limbs' two sides, and a pair of ears.
     CHECK(1 + kMaxSpineBones + 1 + kMaxTailBones + 2 * kMaxLimbPairs * kMaxLimbSegments + 2 <= kMaxCreatureBones);
@@ -330,8 +334,9 @@ TEST_CASE("genome: a word reads back, and older and newer words read too") {
     for (std::size_t f = 0; f < db.size(); ++f) {
         for (int i = 0; i < 40; ++i) {
             const Genome g = wildGenome(db, static_cast<int>(f), 99, idOf(i, -i, i * 7), WildSpot{i, -i, 1 + i % 15});
+            // (No fearsome genes at the spawn: the word is as long as it was before them.)
             const std::string genes = encodeGenes(g);
-            CHECK(genes.size() == kGeneCount);
+            CHECK(genes.size() == kBaseGenes);
             Genome back;
             back.family = g.family;
             REQUIRE(decodeGenes(genes, back));
@@ -356,7 +361,7 @@ TEST_CASE("genome: a word reads back, and older and newer words read too") {
     for (std::size_t i = 60; i < kGeneCount; ++i) CHECK(shorter.genes[i] == geneInfo(static_cast<Gene>(i)).neutral);
     // A word from a version with more genes: the extra ones are ignored.
     Genome longer;
-    REQUIRE(decodeGenes(genes + "abc", longer));
+    REQUIRE(decodeGenes(genes + std::string(kGeneCount - genes.size(), kGeneAlphabet[0]) + "abc", longer));
     longer.family = full.family;
     CHECK(longer == full);
     // An empty word is the neutral creature; characters that aren't levels fail.
@@ -1161,6 +1166,7 @@ TEST_CASE("wild genomes: in the game's world, elements follow the land") {
                     const HabitatSample home = sampleHabitat(seed, g.home.x, g.home.y);
                     const int rx = strainRegionOf(g.home.x), rz = strainRegionOf(g.home.y);
                     const int land = habitatElement(db, seed, g.species, rx, rz, home);
+                    const float fierce = db.world().fierceAt(engine::length(g.home - worldSpawn(seed)));
                     // What the land gives fits the land.
                     if (land != 0) CHECK(elementFits(db.element(land), home));
                     for (const SpawnMember& m : g.members) {
@@ -1168,10 +1174,10 @@ TEST_CASE("wild genomes: in the game's world, elements follow the land") {
                         // Its genome is the one its id makes there: of its family, or of the
                         // world's own animal its group is.
                         if (g.animal < 0) {
-                            CHECK(m.genome == wildGenome(db, g.species, seed, m.id, WildSpot{rx, rz, land}));
+                            CHECK(m.genome == wildGenome(db, g.species, seed, m.id, WildSpot{rx, rz, land, fierce}));
                         } else {
                             const WorldAnimal own = worldAnimals(seed, db).animals[static_cast<std::size_t>(g.animal)];
-                            CHECK(m.genome == wildIndividual(db, own.genome, own.key, seed, m.id, WildSpot{rx, rz, land}));
+                            CHECK(m.genome == wildIndividual(db, own.genome, own.key, seed, m.id, WildSpot{rx, rz, land, fierce}));
                         }
                         CHECK(m.genome[Gene::Aspect] == 0);
                         const ElementMix mix = elementsOf(db, m.genome);
@@ -1185,10 +1191,10 @@ TEST_CASE("wild genomes: in the game's world, elements follow the land") {
                         // (A world animal's individual has its own rolls: the rare find is its own.)
                         WildNotes notes;
                         if (g.animal < 0) {
-                            wildGenome(db, g.species, seed, m.id, WildSpot{rx, rz, land}, &notes);
+                            wildGenome(db, g.species, seed, m.id, WildSpot{rx, rz, land, fierce}, &notes);
                         } else {
                             const WorldAnimal own = worldAnimals(seed, db).animals[static_cast<std::size_t>(g.animal)];
-                            wildIndividual(db, own.genome, own.key, seed, m.id, WildSpot{rx, rz, land}, &notes);
+                            wildIndividual(db, own.genome, own.key, seed, m.id, WildSpot{rx, rz, land, fierce}, &notes);
                         }
                         if (notes.rareElement) {
                             ++outOfPlace;
@@ -3271,6 +3277,1052 @@ TEST_CASE("world animals: reptiles live from the spawn on, and what reads as a d
     CHECK(nearReptiles > 0);  // (lizards and snakes do live near the spawn)
 }
 
+// --- the fearsome parts ------------------------------------------------------------------------------
+
+namespace {
+
+// The game's data without the wild's fierceness: its world as it was before the fearsome genes.
+const CreatureDb& tameDb() {
+    static const CreatureDb parsed = [] {
+        CreatureDb out;
+        std::vector<std::string> errors;
+        std::string text = engine::readTextFile(RPGLITE_ASSET_DIR "/data/creatures.txt").value_or("");
+        std::erase(text, '\r');  // a checkout may have turned the line ends
+        const std::size_t from = text.find("\n  fierce ");
+        if (from != std::string::npos) text.erase(from, text.find('\n', from + 1) - from);
+        CreatureDb::parse(text, out, errors);
+        return out;
+    }();
+    return parsed;
+}
+
+// Whether a genome has none of the fearsome parts: the creature its older genes alone make.
+bool tame(const Genome& g) {
+    for (std::size_t i = kBaseGenes; i < kGeneCount; ++i) {
+        if (g.genes[i] != 0) return false;
+    }
+    return true;
+}
+// Whether two genomes are the same creature in every gene older than the fearsome ones.
+bool sameOldGenes(const Genome& a, const Genome& b) {
+    return a.family == b.family && std::equal(a.genes.begin(), a.genes.begin() + static_cast<std::ptrdiff_t>(kBaseGenes), b.genes.begin());
+}
+// The fearsome genes the wild may show (creature_genes.h): every other one is a great form's.
+bool wildGene(Gene gene) {
+    return gene == Gene::Fierce || gene == Gene::Claws || gene == Gene::Crown || gene == Gene::Teeth;
+}
+
+// A build's surface: its skin and the parts on it, without what is only painted on (eyes,
+// marks: they lie on the skin and carry no ink).
+float meshArea(const CreatureBuild& b) {
+    float sum = 0.0f;
+    const auto& idx = b.mesh.indices;
+    for (std::size_t i = 0; i + 2 < idx.size(); i += 3) {
+        if (b.mesh.vertices[idx[i]].flags & engine::kVertexNoOutline) continue;
+        const Vec3 a = b.mesh.vertices[idx[i]].position;
+        sum += 0.5f * engine::length(engine::cross(b.mesh.vertices[idx[i + 1]].position - a, b.mesh.vertices[idx[i + 2]].position - a));
+    }
+    return sum;
+}
+
+// How much of a fierce eye shows of the eye it narrows: lower, and under its brow.
+float fierceShown(float fierce) {
+    return engine::lerp(1.0f, kFierceLow, fierce) * (1.0f - 0.5f * (kBrowIn + kBrowOut) * fierce);
+}
+
+// The face rules on a built creature, fierce or not: its eyes exist, what shows of them is big
+// enough against the whole creature (as far as its skull has room), in a color that shows on
+// the head, and nothing lies over them: not a brow, a horn or a spike, seen straight on or
+// from a little above (where the game's camera is).
+void checkFace(const Genome& g, const CreatureBuild& b, float& smallest) {
+    const CreatureFace& face = b.face;
+    CHECK(face.eyeWidth > 0.0f);
+    CHECK(face.eye.x > 0.0f);
+    CHECK(face.normal.x > 0.0f);
+    const float bulk = std::sqrt(b.shape.height * b.shape.length);
+    const Skeleton sk = buildSkeleton(skeletonOf(g));
+    const float room = 0.27f * 1.7f * std::min(sk.skullWidth, std::max(sk.skullLength, sk.skullHeight)) * fierceShown(g.value(Gene::Fierce));
+    CHECK(face.eyeHeight >= 0.98f * std::min(kEyeFloor * bulk, room));
+    smallest = std::min(smallest, face.eyeHeight / bulk);
+    CHECK(std::fabs(lightness(face.eyeColor) - lightness(face.headColor)) >= 0.3f);
+    const Vec3 from = face.eye + face.normal * 0.012f;
+    CHECK(rayHit(b.mesh, from, face.normal) > 2.0f * face.eyeHeight);
+    CHECK(rayHit(b.mesh, from, engine::normalize(face.normal + Vec3{0.0f, 0.35f, 0.0f})) > 2.0f * face.eyeHeight);
+}
+
+// A built creature stands, fits the rig, faces out and moves through every pose, a roar too.
+void checkSound(const Genome& g, const CreatureBuild& b) {
+    checkStands(b);
+    checkAnimates(b);
+    CHECK(inwardShare(b) < 0.01f);
+    CHECK(sameBones(creatureShape(g), b.shape));
+    CHECK(creatureShape(g).jawBone == b.shape.jawBone);
+    engine::Pose pose;
+    CreatureMotion roar;
+    roar.roar = 1.0f, roar.time = 0.3f;
+    animateCreature(b.shape, b.rig, roar, pose);
+    bool finite = pose.rotation.size() == b.rig.size();
+    for (const Vec3& r : pose.rotation) finite = finite && std::isfinite(r.x + r.y + r.z);
+    CHECK(finite);
+}
+
+}  // namespace
+
+TEST_CASE("fearsome: the new genes come last, read as none, and have their names") {
+    const std::vector<std::pair<Gene, const char*>> expected = {
+        {Gene::Fierce, "fierce"},       {Gene::Teeth, "teeth"},          {Gene::Crown, "crown"},          {Gene::ChinSpikes, "chin_spikes"},
+        {sprawlGene(0), "limb1_sprawl"}, {sprawlGene(1), "limb2_sprawl"}, {sprawlGene(2), "limb3_sprawl"}, {Gene::Claws, "claws"},
+        {Gene::WingCarry, "wing_carry"}, {Gene::WingSkin, "wing_skin"},   {Gene::Plates, "plates"},        {Gene::SpineRun, "spine_run"},
+        {Gene::TailTip, "tail_tip"},     {Gene::TailTipSize, "tail_tip_size"}};
+    REQUIRE(kMaxLimbPairs == 3);
+    REQUIRE(expected.size() == kGeneCount - kBaseGenes);
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        const Gene gene = expected[i].first;
+        const std::string_view name = expected[i].second;
+        INFO(name);
+        // In this order, after every gene there was before them.
+        CHECK(static_cast<std::size_t>(gene) == kBaseGenes + i);
+        const GeneInfo& info = geneInfo(gene);
+        CHECK(info.name == name);
+        const std::optional<Gene> named = geneNamed(name);
+        REQUIRE(named);
+        CHECK(*named == gene);
+        // None of it at level 0, which is what a word without the gene reads as.
+        CHECK(info.neutral == 0);
+        if (gene == Gene::WingSkin || gene == Gene::TailTip) {
+            CHECK(info.kind == GeneKind::Choice);
+            continue;
+        }
+        // From nothing to all of it in even steps: a level or two is a small change anywhere.
+        CHECK(info.kind == GeneKind::Scalar);
+        CHECK(info.max == 63);
+        CHECK(geneValue(gene, 0) == 0.0f);
+        CHECK(geneValue(gene, 63) == doctest::Approx(1.0f));
+        for (int level = 1; level <= 63; ++level) CHECK(geneValue(gene, level) - geneValue(gene, level - 1) == doctest::Approx(1.0f / 63.0f));
+    }
+    CHECK(geneInfo(Gene::TailTip).max == kTailTipStyles - 1);
+    CHECK(geneInfo(Gene::WingSkin).max == static_cast<int>(Pal::Count));  // none, or a palette entry + 1
+
+    // Nothing the data's families are has any: a plain genome, and every family's typical creature.
+    const CreatureDb& db = gameDb();
+    CHECK(tame(Genome{}));
+    for (const CreatureDef& def : db.species()) {
+        INFO(def.id);
+        const Genome g = baseGenome(def);
+        CHECK(tame(g));
+        CHECK(encodeGenes(g).size() == kBaseGenes);
+        const CreatureForm form = formOf(g);
+        CHECK(form.fierce == 0.0f);
+        CHECK(form.teeth == 0.0f);
+        CHECK(form.crown == 0.0f);
+        CHECK(form.chinSpikes == 0.0f);
+        CHECK(form.claws == 0.0f);
+        CHECK(form.plates == 0.0f);
+        CHECK(form.spineRun == 0.0f);
+        CHECK(form.wingSkin == 0);
+        CHECK(form.tailTip == TailTipStyle::None);
+        CHECK(form.tailTipSize == 0.0f);
+        for (const LimbPlan& l : form.skeleton.limb) {
+            CHECK(l.sprawl == 0.0f);
+            CHECK(l.carry == 0.0f);
+        }
+        CHECK(creatureShape(g).jawBone == -1);
+    }
+
+    // Set, the form reads them: a leg's sprawl is its pair's, a wing's carry the wings'.
+    const CreatureDef* drake = db.find("drake");
+    REQUIRE(drake);
+    Genome g = baseGenome(*drake);
+    g[Gene::Fierce] = 63, g[Gene::Teeth] = 21, g[Gene::Claws] = 42;
+    g[sprawlGene(0)] = 0, g[sprawlGene(1)] = 21, g[sprawlGene(2)] = 63;  // (the third pair are its wings)
+    g[Gene::WingCarry] = 63;
+    g[Gene::WingSkin] = static_cast<std::uint8_t>(static_cast<int>(Pal::Violet) + 1);
+    g[Gene::TailTip] = static_cast<std::uint8_t>(TailTipStyle::Club), g[Gene::TailTipSize] = 42;
+    REQUIRE(validGenome(g));
+    const CreatureForm form = formOf(g);
+    CHECK(form.fierce == doctest::Approx(1.0f));
+    CHECK(form.teeth == doctest::Approx(1.0f / 3.0f));
+    CHECK(form.claws == doctest::Approx(2.0f / 3.0f));
+    REQUIRE(form.skeleton.limbs == 3);
+    REQUIRE(form.skeleton.limb[2].kind == LimbKind::Wing);
+    CHECK(form.skeleton.limb[0].sprawl == 0.0f);
+    CHECK(form.skeleton.limb[1].sprawl == doctest::Approx(1.0f / 3.0f));
+    CHECK(form.skeleton.limb[2].sprawl == 0.0f);  // wings don't sprawl
+    CHECK(form.skeleton.limb[2].carry == doctest::Approx(1.0f));
+    CHECK(form.skeleton.limb[1].carry == 0.0f);  // legs aren't carried
+    CHECK(form.wingSkin == static_cast<int>(Pal::Violet) + 1);
+    CHECK(form.tailTip == TailTipStyle::Club);
+    CHECK(form.tailTipSize == doctest::Approx(2.0f / 3.0f));
+    g[Gene::TailTip] = 0;
+    CHECK(formOf(g).tailTipSize == 0.0f);  // no part, no size
+    // A skeleton's plan carries the sprawl and the carry back into the genes.
+    Genome again = baseGenome(*drake);
+    setSkeleton(again, form.skeleton);
+    CHECK(again[sprawlGene(1)] == 21);
+    CHECK(again[Gene::WingCarry] == 63);
+
+    // The mesh genome keeps them, for they show (rounded like every measure), and leaves out
+    // those of what a body doesn't have: no jaws without a muzzle, no claws without limbs, no
+    // sprawl but a leg's, no carry or skin without wings, no tail tip without a tail.
+    g[Gene::TailTip] = static_cast<std::uint8_t>(TailTipStyle::Club);
+    const Genome shown = meshGenome(g);
+    for (const Gene gene : {Gene::Fierce, Gene::Teeth, Gene::Claws, sprawlGene(1), Gene::WingCarry, Gene::TailTipSize}) {
+        CHECK(std::abs(static_cast<int>(shown[gene]) - static_cast<int>(g[gene])) <= 1);
+    }
+    CHECK(shown[sprawlGene(2)] == 0);
+    CHECK(shown[Gene::WingSkin] == g[Gene::WingSkin]);
+    CHECK(shown[Gene::TailTip] == g[Gene::TailTip]);
+    Genome blob = bare(Body::Blob);
+    for (std::size_t i = kBaseGenes; i < kGeneCount; ++i) blob.genes[i] = std::min<std::uint8_t>(geneInfo(static_cast<Gene>(i)).max, 40);
+    REQUIRE(validGenome(blob));
+    const Genome round = meshGenome(blob);
+    for (const Gene gene : {Gene::Teeth, Gene::Claws, sprawlGene(0), sprawlGene(1), sprawlGene(2), Gene::WingCarry, Gene::WingSkin, Gene::TailTip,
+                            Gene::TailTipSize}) {
+        INFO(geneInfo(gene).name);
+        CHECK(round[gene] == 0);
+    }
+    CHECK(round[Gene::Fierce] == 40);  // (a blob glares too)
+}
+
+TEST_CASE("fearsome: words write the new genes only when set, and @gene sets one by name") {
+    const CreatureDb& db = gameDb();
+    const CreatureDef* drake = db.find("drake");
+    REQUIRE(drake);
+    const Genome typical = baseGenome(*drake);
+    // A creature without them has the word it always had, and that word reads as it always did.
+    const std::string old = db.genomeWord(typical);
+    CHECK(old.size() == std::string("drake.").size() + kBaseGenes);
+    const std::optional<Genome> read = db.parseGenome(old);
+    REQUIRE(read);
+    CHECK(*read == typical);
+    CHECK(tame(*read));
+    // Set, the word runs on to the last one that isn't none, and reads back.
+    Genome g = typical;
+    g[Gene::Claws] = 20;
+    const std::string longer = encodeGenes(g);
+    CHECK(longer.size() == static_cast<std::size_t>(Gene::Claws) + 1);
+    CHECK(longer.substr(0, kBaseGenes) == encodeGenes(typical));
+    std::optional<Genome> back = db.parseGenome(db.genomeWord(g));
+    REQUIRE(back);
+    CHECK(*back == g);
+    g[Gene::TailTipSize] = 63, g[Gene::TailTip] = 2, g[Gene::Fierce] = 1;
+    CHECK(encodeGenes(g).size() == kGeneCount);
+    back = db.parseGenome(db.genomeWord(g));
+    REQUIRE(back);
+    CHECK(*back == g);
+
+    // By name: a level, or a value on the gene's own scale; several in turn; after a word,
+    // before an element.
+    const std::optional<Genome> set = db.parseGenome("drake@fierce=40");
+    REQUIRE(set);
+    CHECK((*set)[Gene::Fierce] == 40);
+    CHECK(sameOldGenes(*set, typical));
+    const std::optional<Genome> several = db.parseGenome("drake@limb2_sprawl=63@wing_carry=30@tail_tip=2@tail_tip_size=50");
+    REQUIRE(several);
+    CHECK((*several)[sprawlGene(1)] == 63);
+    CHECK((*several)[Gene::WingCarry] == 30);
+    CHECK((*several)[Gene::TailTip] == 2);
+    CHECK((*several)[Gene::TailTipSize] == 50);
+    CHECK((*several)[Gene::Fierce] == 0);
+    const std::optional<Genome> valued = db.parseGenome("drake@claws~0.5@teeth~2@plates~0");
+    REQUIRE(valued);
+    CHECK((*valued)[Gene::Claws] == geneLevel(Gene::Claws, 0.5f));
+    CHECK((*valued)[Gene::Teeth] == 63);  // (clamped to the scale)
+    CHECK((*valued)[Gene::Plates] == 0);
+    const std::optional<Genome> mixed = db.parseGenome(old + "@crown=21:fire");
+    REQUIRE(mixed);
+    CHECK((*mixed)[Gene::Crown] == 21);
+    CHECK(elementsOf(db, *mixed).named == db.elementIndex("fire"));
+    // The older genes take it too.
+    const std::optional<Genome> big = db.parseGenome("drake@size~1.5");
+    REQUIRE(big);
+    CHECK(big->value(Gene::Size) == doctest::Approx(1.5f).epsilon(0.03));
+    CHECK(tame(*big));
+    // What doesn't set a gene says so.
+    for (const char* bad : {"drake@fierce=64", "drake@fierce=", "drake@fierce", "drake@=3", "drake@nonsense=3", "drake@tail_tip=4",
+                            "drake@tail_tip~0.5", "drake@fierce=-1", "drake@fierce=4x", "drake@fierce~much"}) {
+        INFO(std::string(bad));
+        std::string error;
+        CHECK_FALSE(db.parseGenome(bad, &error));
+        CHECK(error.find('@') != std::string::npos);
+    }
+}
+
+TEST_CASE("fearsome: the data's fierce and menace lines") {
+    const std::string body = "\n  spine 0.2x0.2 0.3 0.2x0.2\n";
+    const std::string animals = "creature hunter" + body + "  temper aggressive\ncreature fighter" + body + "  temper neutral\ncreature shy" + body +
+                                "  temper skittish\ncreature mild" + body + "  temper passive\ncreature farmed" + body +
+                                "  temper aggressive\n  settlements near 30 hut\ncreature told" + body + "  temper passive\n  menace 0.7\n";
+    const auto parsed = [&](const std::string& block, std::vector<std::string>& errors) {
+        CreatureDb db;
+        CreatureDb::parse(animals + block, db, errors);
+        return db;
+    };
+    const auto errorsOf = [&](const std::string& block) {
+        std::vector<std::string> errors;
+        parsed(block, errors);
+        return errors;
+    };
+    {
+        std::vector<std::string> errors;
+        const CreatureDb db = parsed("world\n  band 0 0.3 1\n  band 1000 0.6 1\n  band 3000 1 1\n  fierce 0 0.4 0.5\n", errors);
+        for (const std::string& e : errors) MESSAGE(e);
+        REQUIRE(errors.empty());
+        // How much of it a family shows: what its line says, else by what it is.
+        CHECK(db.find("hunter")->menaceShare() == 1.0f);
+        CHECK(db.find("fighter")->menaceShare() == doctest::Approx(0.8f));
+        CHECK(db.find("shy")->menaceShare() == doctest::Approx(0.3f));
+        CHECK(db.find("mild")->menaceShare() == doctest::Approx(0.2f));
+        CHECK(db.find("farmed")->menaceShare() == 0.0f);  // farm animals stay themselves
+        CHECK(db.find("told")->menaceShare() == doctest::Approx(0.7f));
+        // The wild's fierceness: its value where each band starts, straight lines between,
+        // level past the last.
+        const WorldRules& w = db.world();
+        REQUIRE(w.fierce.size() == 3);
+        CHECK(w.fierceAt(-50.0f) == 0.0f);
+        CHECK(w.fierceAt(0.0f) == 0.0f);
+        CHECK(w.fierceAt(500.0f) == doctest::Approx(0.2f));
+        CHECK(w.fierceAt(1000.0f) == doctest::Approx(0.4f));
+        CHECK(w.fierceAt(2000.0f) == doctest::Approx(0.45f));
+        CHECK(w.fierceAt(3000.0f) == doctest::Approx(0.5f));
+        CHECK(w.fierceAt(90000.0f) == doctest::Approx(0.5f));
+        float before = 0.0f;
+        for (int d = 0; d <= 4000; d += 25) {
+            const float at = w.fierceAt(static_cast<float>(d));
+            CHECK(at >= before);
+            CHECK(at - before < 0.011f);  // no steps
+            before = at;
+        }
+    }
+    {
+        // Fewer values than bands: level from the last one given. More: the rest mean nothing.
+        std::vector<std::string> errors;
+        const CreatureDb few = parsed("world\n  band 0 0.3 1\n  band 1000 0.6 1\n  band 3000 1 1\n  fierce 0 0.3\n", errors);
+        CHECK(few.world().fierceAt(500.0f) == doctest::Approx(0.15f));
+        CHECK(few.world().fierceAt(2500.0f) == doctest::Approx(0.3f));
+        const CreatureDb many = parsed("world\n  band 0 0.3 1\n  band 1000 0.6 1\n  fierce 0 0.3 0.9 1\n", errors);
+        CHECK(many.world().fierceAt(5000.0f) == doctest::Approx(0.3f));
+        // No line, or no bands: the wild is nowhere fierce.
+        const CreatureDb none = parsed("world\n  band 0 0.3 1\n  band 1000 0.6 1\n", errors);
+        CHECK(none.world().fierce.empty());
+        CHECK(none.world().fierceAt(5000.0f) == 0.0f);
+        const CreatureDb bare = parsed("", errors);
+        CHECK(bare.world().fierceAt(5000.0f) == 0.0f);
+        CHECK(errors.empty());
+    }
+    CHECK(errorsOf("world\n  fierce\n").size() == 1);
+    CHECK(errorsOf("world\n  fierce 0 1.5\n").size() == 1);
+    CHECK(errorsOf("world\n  fierce 0 lots\n").size() == 1);
+    CHECK(errorsOf("world\n  fierce 0 -0.1\n").size() == 1);
+    CHECK(errorsOf("creature x" + body + "  menace 2\n").size() == 1);
+    CHECK(errorsOf("creature x" + body + "  menace\n").size() == 1);
+    CHECK(errorsOf("creature x" + body + "  menace 0.5 1\n").size() == 1);
+    CHECK(errorsOf("creature x" + body + "  menace 0.5\n").empty());
+
+    // The game's: nothing in the whole first band, then more band by band, to about the middle
+    // of the genes' range far out (the top half is a final evolution's).
+    const CreatureDb& db = gameDb();
+    const WorldRules& w = db.world();
+    REQUIRE(w.bands.size() >= 3);
+    REQUIRE(w.fierce.size() == w.bands.size());
+    CHECK(w.fierce[0] == 0.0f);
+    CHECK(w.fierce[1] == 0.0f);
+    CHECK(w.fierceAt(w.bands[1].from) == 0.0f);
+    CHECK(w.fierceAt(0.5f * w.bands[1].from) == 0.0f);
+    for (std::size_t i = 2; i < w.fierce.size(); ++i) CHECK(w.fierce[i] > w.fierce[i - 1]);
+    CHECK(w.fierce.back() >= 0.4f);
+    CHECK(w.fierce.back() <= 0.5f);
+    CHECK(w.fierceAt(w.bands.back().from + 20000.0f) == w.fierce.back());
+    for (const CreatureDef& def : db.species()) {
+        INFO(def.id);
+        const float share = def.menaceShare();
+        CHECK(share >= 0.0f);
+        CHECK(share <= 1.0f);
+        if (def.settlements == SettlementRule::Near) CHECK(share == 0.0f);
+        // Hunters and those that fight back the most, the rest a touch.
+        if (def.settlements != SettlementRule::Near && def.menace < 0.0f) {
+            CHECK((share >= 0.8f) == (def.temper == Temper::Aggressive || def.temper == Temper::Neutral));
+        }
+    }
+    for (const char* id : {"wolf", "boar", "snake", "drake", "slime", "shroomling"}) CHECK(db.find(id)->menaceShare() >= 0.8f);
+    for (const char* id : {"sheep", "rabbit", "deer", "goat", "duck", "lizard"}) CHECK(db.find(id)->menaceShare() <= 0.3f);
+    for (const char* id : {"chicken", "cow"}) CHECK(db.find(id)->menaceShare() == 0.0f);
+}
+
+TEST_CASE("fearsome: the wild is as it was but for the new genes, and those only past the first band") {
+    const CreatureDb& db = gameDb();
+    const CreatureDb& was = tameDb();
+    REQUIRE(db.size() == was.size());
+    REQUIRE(was.world().fierce.empty());
+    REQUIRE(was.world().bands.size() == db.world().bands.size());
+    REQUIRE(db.world().bands.size() >= 2);
+    const float firstBand = db.world().bands[1].from;
+    int members = 0, nearMembers = 0, farMembers = 0, fierceFar = 0, farm = 0, own = 0;
+    float most = 0.0f;
+    std::array<int, 4> shown{};  // far ones with a fierce face, claws, more horns, teeth
+    for (const std::uint32_t seed : {1337u, 42u, 7u}) {
+        const Vec2 spawn = worldSpawn(seed);
+        // The cells round the spawn, and patches along three directions out to 8 km.
+        std::vector<std::pair<int, int>> cells;
+        const int sx = spawnCellOf(spawn.x), sz = spawnCellOf(spawn.y);
+        for (int j = -6; j <= 6; ++j) {
+            for (int i = -6; i <= 6; ++i) cells.push_back({sx + i, sz + j});
+        }
+        for (const Vec2 dir : {Vec2{1.0f, 0.0f}, Vec2{0.0f, 1.0f}, Vec2{-0.7f, -0.7f}}) {
+            for (const float out : {1000.0f, 1500.0f, 2400.0f, 3200.0f, 5500.0f, 8000.0f}) {
+                const Vec2 at = spawn + dir * out;
+                for (int j = -1; j <= 1; ++j) {
+                    for (int i = -1; i <= 1; ++i) cells.push_back({spawnCellOf(at.x) + i, spawnCellOf(at.y) + j});
+                }
+            }
+        }
+        // (One data's world at a time: worldAnimals keeps the last roster asked for.)
+        std::vector<std::vector<SpawnGroup>> now, then;
+        for (const auto& [cx, cz] : cells) now.push_back(spawnGroupsInCell(seed, cx, cz, db));
+        for (const auto& [cx, cz] : cells) then.push_back(spawnGroupsInCell(seed, cx, cz, was));
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            CAPTURE(seed);
+            CAPTURE(cells[c].first);
+            CAPTURE(cells[c].second);
+            // Who spawns where: the same groups of the same families and animals, in the same places.
+            REQUIRE(now[c].size() == then[c].size());
+            for (std::size_t k = 0; k < now[c].size(); ++k) {
+                const SpawnGroup& g = now[c][k];
+                const SpawnGroup& t = then[c][k];
+                CHECK(g.id == t.id);
+                CHECK(g.species == t.species);
+                CHECK(g.animal == t.animal);
+                CHECK(g.home.x == t.home.x);
+                CHECK(g.home.y == t.home.y);
+                CHECK(g.roam == t.roam);
+                REQUIRE(g.members.size() == t.members.size());
+                const CreatureDef& def = db.species()[static_cast<std::size_t>(g.species)];
+                const float fromSpawn = engine::length(g.home - spawn);
+                for (std::size_t m = 0; m < g.members.size(); ++m) {
+                    const SpawnMember& a = g.members[m];
+                    const SpawnMember& b = t.members[m];
+                    ++members;
+                    // The same creature in the same spot, in every gene it had before.
+                    CHECK(a.id == b.id);
+                    CHECK(a.position.x == b.position.x);
+                    CHECK(a.position.y == b.position.y);
+                    CHECK(a.yaw == b.yaw);
+                    CHECK(sameOldGenes(a.genome, b.genome));
+                    CHECK(tame(b.genome));
+                    CHECK(validGenome(a.genome));
+                    if (g.animal >= 0) ++own;
+                    // Near the spawn, and on farms anywhere: exactly the creature it was.
+                    if (fromSpawn < firstBand) {
+                        ++nearMembers;
+                        CHECK(a.genome == b.genome);
+                        continue;
+                    }
+                    if (def.settlements == SettlementRule::Near) {
+                        ++farm;
+                        CHECK(a.genome == b.genome);
+                        continue;
+                    }
+                    ++farMembers;
+                    if (!tame(a.genome)) ++fierceFar;
+                    // Farther out only the wild's parts, each to about the middle of its range
+                    // at most; the rest are a final evolution's.
+                    for (std::size_t i = kBaseGenes; i < kGeneCount; ++i) {
+                        const Gene gene = static_cast<Gene>(i);
+                        if (!wildGene(gene)) {
+                            INFO(geneInfo(gene).name);
+                            CHECK(a.genome.genes[i] == 0);
+                        }
+                    }
+                    const float fierce = a.genome.value(Gene::Fierce), claws = a.genome.value(Gene::Claws);
+                    most = std::max({most, fierce, claws});
+                    CHECK(fierce <= 0.6f);
+                    CHECK(claws <= 0.6f);
+                    CHECK(a.genome.value(Gene::Crown) <= kWildCrown + 0.01f);  // one more pair of horns at most
+                    CHECK(meshGenome(a.genome).value(Gene::Crown) * 3.0f <= 1.0f);  // ...in the model that is drawn too
+                    if (a.genome[Gene::Crown] != 0) CHECK(a.genome[Gene::Horns] != 0);  // and only on a horned one
+                    CHECK(a.genome.value(Gene::Teeth) <= 0.5f * kWildTeeth + 0.02f);
+                    if (a.genome[Gene::Teeth] != 0) {
+                        CHECK((def.temper == Temper::Aggressive || a.genome[Gene::Tusks] == static_cast<std::uint8_t>(TuskStyle::Fangs)));
+                    }
+                    // A family shows its share of it: no more than the wild is fierce there
+                    // (an individual a little its own way).
+                    const float fair = db.world().fierceAt(fromSpawn + 2.0f * kSpawnCell) * def.menaceShare();
+                    if (g.animal < 0) CHECK(fierce <= 1.12f * fair + 0.5f / 63.0f);
+                    if (fierce > 0.0f) ++shown[0];
+                    if (claws > 0.0f) ++shown[1];
+                    if (a.genome[Gene::Crown] != 0) ++shown[2];
+                    if (a.genome[Gene::Teeth] != 0) ++shown[3];
+                }
+            }
+        }
+    }
+    MESSAGE(members << " creatures: " << nearMembers << " in the first band, " << farm << " farm animals farther out, " << farMembers
+                    << " wild ones farther out, " << fierceFar << " of them fierce (a face " << shown[0] << ", claws " << shown[1]
+                    << ", more horns " << shown[2] << ", teeth " << shown[3] << "); the fiercest at " << most << "; " << own
+                    << " are a world's own animals");
+    CHECK(nearMembers > 300);
+    CHECK(farMembers > 300);
+    CHECK(own > 100);
+    CHECK(fierceFar > farMembers / 2);
+    CHECK(shown[0] > 0);
+    CHECK(shown[1] > 0);
+    CHECK(shown[2] > 0);
+    CHECK(shown[3] > 0);
+    CHECK(most > 0.35f);  // far out it does reach about the middle
+}
+
+TEST_CASE("fearsome: a world's own animals carry their band's fierceness, and a herd is one animal") {
+    const CreatureDb& db = gameDb();
+    const CreatureDb& was = tameDb();
+    const WorldRules& rules = db.world();
+    std::vector<float> byBand(rules.bands.size(), 0.0f);
+    std::vector<int> counted(rules.bands.size(), 0);
+    for (std::uint32_t seed = 1; seed <= 12; ++seed) {
+        const WorldAnimals now = makeWorldAnimals(seed, db);
+        const WorldAnimals then = makeWorldAnimals(seed, was);
+        REQUIRE(now.animals.size() == then.animals.size());
+        for (std::size_t i = 0; i < now.animals.size(); ++i) {
+            const WorldAnimal& a = now.animals[i];
+            const WorldAnimal& b = then.animals[i];
+            INFO("seed " << seed << ": " << a.name);
+            // The same animal it was: its name, family, band, where it lives, every older gene.
+            CHECK(a.name == b.name);
+            CHECK(a.family == b.family);
+            CHECK(a.other == b.other);
+            CHECK(a.band == b.band);
+            CHECK(a.from == b.from);
+            CHECK(a.key == b.key);
+            CHECK(sameOldGenes(a.genome, b.genome));
+            CHECK(tame(b.genome));
+            const CreatureDef& def = db.species()[static_cast<std::size_t>(a.family)];
+            const auto band = static_cast<std::size_t>(a.band);
+            // The first band's are exactly what they were.
+            if (a.band == 0) CHECK(a.genome == b.genome);
+            for (std::size_t g = kBaseGenes; g < kGeneCount; ++g) {
+                if (!wildGene(static_cast<Gene>(g))) CHECK(a.genome.genes[g] == 0);
+            }
+            // Its fierceness is the wild's in the middle of its band (the last band's: where
+            // it starts), by its family's share.
+            const float end = band + 1 < rules.bands.size() ? rules.bands[band + 1].from : rules.bands[band].from;
+            const float fair = rules.fierceAt(0.5f * (rules.bands[band].from + end)) * def.menaceShare();
+            CHECK(a.genome.value(Gene::Fierce) >= 0.88f * fair - 0.5f / 63.0f);
+            CHECK(a.genome.value(Gene::Fierce) <= 1.12f * fair + 0.5f / 63.0f);
+            CHECK(a.genome.value(Gene::Claws) <= 1.12f * fair + 0.5f / 63.0f);
+            if (def.menaceShare() >= 0.8f) byBand[band] += a.genome.value(Gene::Fierce), ++counted[band];
+            // A herd is one animal: its members are as fierce as it, a level or two their own way.
+            for (int n = 0; n < 6; ++n) {
+                const Genome one = wildIndividual(db, a.genome, a.key, seed, idOf(n, 3 - n, n * 5), WildSpot{n, 3 - n, 0, 0.9f});
+                for (const Gene gene : {Gene::Fierce, Gene::Claws}) {
+                    CHECK(std::abs(static_cast<int>(one[gene]) - static_cast<int>(a.genome[gene])) <= 2);
+                    CHECK((one[gene] == 0) == (a.genome[gene] == 0));
+                }
+                CHECK(one[Gene::Crown] == a.genome[Gene::Crown]);
+                CHECK(one[Gene::Teeth] == a.genome[Gene::Teeth]);
+                for (std::size_t g = kBaseGenes; g < kGeneCount; ++g) {
+                    if (!wildGene(static_cast<Gene>(g))) CHECK(one.genes[g] == 0);
+                }
+            }
+        }
+    }
+    // Band by band, the animals that fight are fiercer.
+    std::string line;
+    for (std::size_t b = 0; b < byBand.size(); ++b) {
+        REQUIRE(counted[b] > 0);
+        byBand[b] /= static_cast<float>(counted[b]);
+        line += "  from " + std::to_string(static_cast<int>(rules.bands[b].from)) + " m: " + std::to_string(byBand[b]);
+        if (b >= 2) CHECK(byBand[b] > byBand[b - 1]);
+    }
+    CHECK(byBand[0] == 0.0f);
+    CHECK(byBand.back() >= 0.35f);
+    CHECK(byBand.back() <= 0.56f);
+    MESSAGE("how fierce a face the hunters and fighters of a world's animals have, by band:" << line);
+}
+
+TEST_CASE("fearsome: every part grows in from nothing, level by level, on every kind of body") {
+    const CreatureDb& db = gameDb();
+    const std::array<int, 7> levels = {0, 1, 2, 6, 16, 36, 63};
+    struct Part {
+        Gene gene;
+        TailTipStyle tip;
+    };
+    std::vector<Part> parts = {{Gene::Fierce, TailTipStyle::None},        {Gene::Teeth, TailTipStyle::None},
+                               {Gene::Crown, TailTipStyle::None},         {Gene::ChinSpikes, TailTipStyle::None},
+                               {Gene::Claws, TailTipStyle::None},         {Gene::Plates, TailTipStyle::None},
+                               {Gene::SpineRun, TailTipStyle::None},      {Gene::TailTipSize, TailTipStyle::Blade},
+                               {Gene::TailTipSize, TailTipStyle::Club},   {Gene::TailTipSize, TailTipStyle::Spikes},
+                               {sprawlGene(0), TailTipStyle::None},       {sprawlGene(1), TailTipStyle::None},
+                               {sprawlGene(2), TailTipStyle::None}};
+    std::size_t mostBones = 0;
+    float worstStep = 0.0f;
+    std::string worstWhere;
+    for (const Body body : {Body::Quadruped, Body::Bird, Body::Blob, Body::Most}) {
+        Genome base = bare(body);
+        // (With horns, where a crown has something to grow beside.)
+        if (body == Body::Quadruped || body == Body::Most) base[Gene::Horns] = 1;
+        REQUIRE(validGenome(base));
+        const CreatureBuild plain = buildCreature(base, db, {}, kCoarse);
+        const float size = std::max(plain.shape.height, plain.shape.length), plainArea = meshArea(plain);
+        for (const Part& part : parts) {
+            struct Step {
+                float area;
+                Vec3 lo, hi;
+            };
+            std::vector<Step> steps;
+            bool differs = false;
+            for (const int level : levels) {
+                Genome g = base;
+                g[part.gene] = static_cast<std::uint8_t>(level);
+                g[Gene::TailTip] = static_cast<std::uint8_t>(part.tip);
+                REQUIRE(validGenome(g));
+                INFO(std::string(bodyName(body)) << " " << geneInfo(part.gene).name << " " << tailTipStyleName(part.tip) << " at level " << level);
+                const CreatureBuild b = buildCreature(g, db, {}, kCoarse);
+                checkStands(b);
+                CHECK(inwardShare(b) < 0.01f);
+                CHECK(sameBones(creatureShape(g), b.shape));
+                CHECK(b.rig.size() <= static_cast<std::size_t>(kMaxCreatureBones));
+                mostBones = std::max(mostBones, b.rig.size());
+                // None of it is the creature as it was, to the vertex.
+                if (level == 0) CHECK(sameMesh(b, plain));
+                if (level == 63) differs = !sameMesh(b, plain);
+                Step s;
+                s.area = meshArea(b);
+                boundsOf(b, s.lo, s.hi);
+                steps.push_back(s);
+            }
+            // On a body with a muzzle, a tail and legs every one of them shows.
+            if (body == Body::Quadruped && part.gene != sprawlGene(2)) CHECK(differs);
+            // It grows in: between two levels the model changes by no more than those levels'
+            // share of all the gene does (and a little: the skin is meshed anew each time). A
+            // crown's and the chin spikes' three pairs come one after another, each over a
+            // third of the range, so while a pair grows it grows three levels' worth a level.
+            const float pace = part.gene == Gene::Crown || part.gene == Gene::ChinSpikes ? 3.2f : 2.0f;
+            const Step& none = steps.front();
+            const Step& all = steps.back();
+            for (std::size_t i = 1; i < steps.size(); ++i) {
+                const float share = static_cast<float>(levels[i] - levels[i - 1]) / 63.0f;
+                const Step& a = steps[i - 1];
+                const Step& b = steps[i];
+                INFO(std::string(bodyName(body)) << " " << geneInfo(part.gene).name << " " << tailTipStyleName(part.tip) << " from level "
+                                                 << levels[i - 1] << " to " << levels[i]);
+                CHECK(std::fabs(b.area - a.area) <= 0.03f * plainArea + pace * share * std::fabs(all.area - none.area));
+                const float moved = std::max(engine::length(b.hi - a.hi), engine::length(b.lo - a.lo));
+                const float whole = std::max(engine::length(all.hi - none.hi), engine::length(all.lo - none.lo));
+                CHECK(moved <= 0.03f * size + pace * share * whole);
+                if (i == 1 && moved / size > worstStep) {
+                    worstStep = moved / size;
+                    worstWhere = std::string(bodyName(body)) + " " + std::string(geneInfo(part.gene).name);
+                }
+            }
+        }
+    }
+    MESSAGE("the first level of a part moves a body's bounds by at most " << worstStep << " of its size (" << worstWhere << "); at most "
+                                                                           << mostBones << " bones");
+    // The budget with jaws that open: one bone more than a body could have before.
+    CHECK(1 + kMaxSpineBones + 1 + kMaxTailBones + 2 * kMaxLimbPairs * kMaxLimbSegments + 2 + 1 <= kMaxCreatureBones);
+    Genome most = bare(Body::Most);
+    most[Gene::Ears] = static_cast<std::uint8_t>(EarStyle::Long);
+    for (std::size_t i = kBaseGenes; i < kGeneCount; ++i) most.genes[i] = geneInfo(static_cast<Gene>(i)).max;
+    most[Gene::WingSkin] = 0;
+    REQUIRE(validGenome(most));
+    const CreatureBuild b = buildCreature(most, db, {}, kCoarse);
+    CHECK(b.shape.jawBone >= 0);
+    CHECK(b.rig.size() == static_cast<std::size_t>(kMaxCreatureBones));
+    checkAnimates(b);
+    CHECK(inwardShare(b) < 0.01f);
+}
+
+TEST_CASE("fearsome: great forms are pure, grow in step by step and are sound, for every family") {
+    const CreatureDb& db = gameDb();
+    float smallestEye = 1.0f;
+    std::size_t mostBones = 0, mostVertices = 0;
+    for (int f = 0; f < static_cast<int>(db.size()); ++f) {
+        const CreatureDef& def = db.species()[static_cast<std::size_t>(f)];
+        for (std::uint32_t seed = 0; seed < 6; ++seed) {
+            INFO(def.id << " seed " << seed);
+            // A pure function of the family and the seed.
+            const Genome great = greatGenome(db, f, seed);
+            CHECK(great == greatGenome(db, f, seed));
+            CHECK(validGenome(great));
+            CHECK(great.family == def.key());
+            // None of the way there it is its family's typical creature in one of its looks;
+            // all of the way, fierce and bigger.
+            const Genome from = greatGenome(db, f, seed, 0.0f);
+            CHECK(tame(from));
+            CHECK(validGenome(from));
+            CHECK(from[Gene::Spine] == baseGenome(def)[Gene::Spine]);
+            CHECK(great[Gene::Fierce] == 63);
+            CHECK(great.value(Gene::Size) >= 1.28f * from.value(Gene::Size));
+            CHECK(greatGenome(db, f, seed, 7.0f) == great);  // (no further than all of it)
+            // Step by step every fearsome part and the size only ever grow, a share of the way
+            // at a time, and the body's plan stays what it is.
+            Genome before = from;
+            for (int step = 1; step <= 8; ++step) {
+                const Genome g = greatGenome(db, f, seed, static_cast<float>(step) / 8.0f);
+                CHECK(validGenome(g));
+                CHECK(g == greatGenome(db, f, seed, static_cast<float>(step) / 8.0f));
+                for (std::size_t i = kBaseGenes; i < kGeneCount; ++i) {
+                    if (geneInfo(static_cast<Gene>(i)).kind != GeneKind::Scalar) continue;
+                    CHECK(g.genes[i] >= before.genes[i]);
+                    CHECK(g.genes[i] - before.genes[i] <= 9);  // an eighth of the scale and the rounding
+                }
+                CHECK(g[Gene::Size] >= before[Gene::Size]);
+                for (const Gene gene : layoutGenes()) CHECK(g[gene] == from[gene]);
+                before = g;
+            }
+            CHECK(before == great);
+
+            // Built: it stands on its feet, fits the rig, moves through every pose, and its
+            // face keeps the rules: eyes that show, big enough, in a color that reads, with no
+            // brow, horn or spike over them.
+            const auto built = [&](const Genome& genome) {
+                const Genome g = meshGenome(genome);
+                const CreatureBuild b = buildCreature(g, db, {}, kCoarse);
+                checkSound(g, b);
+                checkFace(g, b, smallestEye);
+                CHECK(facePitch(genome) <= kFaceUp + 2.0f);
+                CHECK(facePitch(genome) >= -kFaceDown - 2.0f);
+                mostBones = std::max(mostBones, b.rig.size());
+                mostVertices = std::max(mostVertices, b.mesh.vertices.size());
+            };
+            built(great);
+            if (seed == 0) {
+                for (const float amount : {0.25f, 0.5f, 0.75f}) {
+                    INFO("at " << amount << " of the way");
+                    built(greatGenome(db, f, seed, amount));
+                }
+            }
+        }
+    }
+    MESSAGE("great forms: at most " << mostBones << " bones, " << mostVertices << " vertices in a coarse skin; the smallest eye shows "
+                                    << smallestEye << " of its creature's bulk (half its height)");
+    CHECK(mostBones <= static_cast<std::size_t>(kMaxCreatureBones));
+
+    // A great dragon: wings carried raised in a skin of their own, plates, spines, a tail's
+    // end, front legs bent outward more than the hind ones; and its posture by the seed: most
+    // carry the chest and the head high on a long neck, some stay long and low.
+    const int drake = db.indexOf("drake");
+    REQUIRE(drake >= 0);
+    const CreatureDef& def = db.species()[static_cast<std::size_t>(drake)];
+    const CreatureShape typical = creatureShape(baseGenome(def));
+    const int many = 80;
+    int low = 0, dark = 0;
+    std::set<std::uint8_t> skins, tips;
+    float lowest = 1e9f, highest = 0.0f;
+    for (std::uint32_t seed = 0; seed < static_cast<std::uint32_t>(many); ++seed) {
+        INFO("seed " << seed);
+        const Genome g = greatGenome(db, drake, seed);
+        CHECK(g[Gene::WingCarry] == 63);
+        CHECK(g[Gene::WingSkin] != 0);
+        CHECK(g[Gene::Plates] >= 50);
+        CHECK(g[Gene::SpineRun] >= 50);
+        CHECK(g[Gene::Claws] >= 48);
+        CHECK(g[Gene::Teeth] >= 50);
+        CHECK(g[Gene::TailTip] != 0);
+        CHECK(g[Gene::TailTipSize] >= 40);
+        CHECK(g[sprawlGene(1)] > g[sprawlGene(0)]);
+        CHECK(g[sprawlGene(0)] > 0);
+        CHECK(g[sprawlGene(2)] == 0);
+        skins.insert(g[Gene::WingSkin]), tips.insert(g[Gene::TailTip]);
+        if (g[Gene::FeetColor] == static_cast<std::uint8_t>(Pal::Black)) ++dark;
+        const CreatureShape s = creatureShape(g);
+        const float rise = s.head.y / typical.head.y;
+        lowest = std::min(lowest, rise), highest = std::max(highest, rise);
+        CHECK(rise > 1.0f);  // every one carries its head higher than a drake does
+        float neck = 0.0f;    // how steeply its neck rises, degrees
+        for (int i = 2; i < 4; ++i) neck += g.value(boneGene(i, BoneGene::Bend));
+        if (neck < 45.0f) ++low;
+        // Its feet reach the ground under the raised chest, and it is no bone more than the rig holds.
+        CHECK(s.legPairs == 2);
+        CHECK(s.boundsMin.y > -0.03f);
+        CHECK(s.boundsMin.y < 0.05f);
+    }
+    MESSAGE("great dragons of " << many << " seeds: " << low << " long and low, " << dark << " with black feet, spines and tail tip, "
+                                << skins.size() << " wing skins, " << tips.size() << " tail ends; heads " << lowest << " to " << highest
+                                << " times as high as a drake's");
+    CHECK(low >= many / 10);
+    CHECK(low <= many * 45 / 100);
+    CHECK(dark >= many * 45 / 100);
+    CHECK(dark <= many * 85 / 100);
+    CHECK(skins.size() >= 4);
+    CHECK(tips.size() == 3);
+    CHECK(highest > 1.6f);
+}
+
+TEST_CASE("fearsome: the wild's fierce faces keep the face rules, as far as the wild gets") {
+    const CreatureDb& db = gameDb();
+    float smallest = 1.0f;
+    int fierce = 0;
+    for (int f = 0; f < static_cast<int>(db.size()); ++f) {
+        const CreatureDef& def = db.species()[static_cast<std::size_t>(f)];
+        for (int i = 0; i < 4; ++i) {
+            INFO(def.id << " " << i);
+            // As fierce as the far wilds make its family, and a fierce one of it in every element.
+            const Genome g = meshGenome(wildGenome(db, f, 77, idOf(5 * i, i - 2, 13 * i), WildSpot{5 * i, i - 2, (7 * i) % 17, i == 0 ? 0.25f : 0.5f}));
+            if (g[Gene::Fierce] != 0) ++fierce;
+            const CreatureBuild b = buildCreature(g, db, {}, kCoarse);
+            checkSound(g, b);
+            checkFace(g, b, smallest);
+        }
+    }
+    MESSAGE(fierce << " fierce faces; the smallest eye shows " << smallest << " of its creature's bulk (half its height)");
+    CHECK(fierce >= 3 * (static_cast<int>(db.size()) - 2) - 4);
+}
+
+TEST_CASE("fearsome: carried wings stand over the back, off the ground and within the span they are culled by") {
+    const CreatureDb& db = gameDb();
+    const int drake = db.indexOf("drake");
+    REQUIRE(drake >= 0);
+    struct Case {
+        std::string what;
+        Genome genome;
+        int level;  // of the carry alone on a drake; -1: a great dragon
+    };
+    std::vector<Case> cases;
+    for (const int level : {0, 8, 16, 32, 48, 63}) {
+        Genome g = baseGenome(db.species()[static_cast<std::size_t>(drake)]);
+        g[Gene::WingCarry] = static_cast<std::uint8_t>(level);
+        cases.push_back({"a drake's wings carried at level " + std::to_string(level), g, level});
+    }
+    for (const std::uint32_t seed : {1u, 4u, 7u}) cases.push_back({"great dragon " + std::to_string(seed), greatGenome(db, drake, seed), -1});
+    float before = -1e9f;
+    for (const Case& c : cases) {
+        INFO(c.what);
+        const CreatureBuild b = buildCreature(meshGenome(c.genome), db, {}, kCoarse);
+        const CreatureShape& sh = b.shape;
+        const SkeletonLimb* wing = nullptr;
+        for (int k = 0; k < sh.limbCount; ++k) {
+            if (sh.limbs[static_cast<std::size_t>(k)].kind == LimbKind::Wing) wing = &sh.limbs[static_cast<std::size_t>(k)];
+        }
+        REQUIRE(wing);
+        REQUIRE(wing->membrane);
+        REQUIRE(wing->segments == 3);
+        CHECK(wing->carry == doctest::Approx(c.level < 0 ? 1.0f : static_cast<float>(c.level) / 63.0f).epsilon(0.04));
+        const auto onWing = [&](int bone) {
+            for (int i = 0; i < wing->segments; ++i) {
+                if (wing->right[static_cast<std::size_t>(i)] == bone || wing->left[static_cast<std::size_t>(i)] == bone) return true;
+            }
+            return false;
+        };
+        BoneMatrices transforms, skin;
+        struct Reach {
+            float out = 0.0f, up = 0.0f, low = 1e9f, wrist = 0.0f;
+        };
+        const auto reachOf = [&](const CreatureMotion& m) {
+            engine::Pose pose;
+            animateCreature(sh, b.rig, m, pose);
+            poseMatrices(b.rig, pose, transforms, skin);
+            Reach r;
+            for (const engine::SkinnedVertex& v : b.mesh.vertices) {
+                if (!onWing(v.bone)) continue;
+                const Vec3 p = engine::skinnedPosition(v, skin);
+                r.out = std::max(r.out, std::fabs(p.x)), r.up = std::max(r.up, p.y), r.low = std::min(r.low, p.y);
+            }
+            // (The wrist: where the hand's bone starts.)
+            r.wrist = engine::transformPoint(skin[static_cast<std::size_t>(wing->right[2])], wing->joint[2]).y;
+            return r;
+        };
+        // Standing, at a moment nothing shivers: the wrist rises above the shoulder with every
+        // level of the gene, the first levels raising it most, and stands high over it at the top.
+        CreatureMotion rest;
+        rest.time = 0.0f;
+        const Reach standing = reachOf(rest);
+        const float raised = standing.wrist - wing->joint[0].y;
+        if (c.level >= 0) {
+            if (c.level > 0) CHECK(raised > before + 0.01f);
+            if (c.level == 32) CHECK(raised > 0.3f * wing->length[1]);  // half way there the sail already stands open
+            before = raised;
+        }
+        if (c.level == 63 || c.level < 0) {
+            CHECK(raised > 0.5f * wing->length[1]);
+            CHECK(standing.up > sh.height);  // the sail tops the creature
+        }
+        MESSAGE(c.what << ": the wrist " << raised << " m above the shoulder (a forearm is " << wing->length[1] << "), the wings up to "
+                       << standing.up << " (it is " << sh.height << " tall), down to " << standing.low << "; wingSpan " << sh.wingSpan);
+        // Whatever it does, the wings stay off the ground and within the span the view culls by.
+        std::vector<CreatureMotion> motions;
+        for (int i = 0; i < 60; ++i) {
+            CreatureMotion m;
+            m.time = 0.05f * static_cast<float>(i);
+            m.walkPhase = 0.35f * static_cast<float>(i);
+            m.walkAmount = i < 20 ? 0.0f : 1.0f;
+            m.run = i < 40 ? 0.0f : 1.0f;
+            motions.push_back(m);
+        }
+        for (int i = 0; i <= 4; ++i) {
+            const float t = 0.25f * static_cast<float>(i);
+            CreatureMotion m;
+            m.time = 0.4f;
+            m.alert = t, motions.push_back(m);
+            m.alert = 0.0f, m.windup = t, motions.push_back(m);
+            m.windup = 0.0f, m.strike = t, motions.push_back(m);
+            m.strike = 0.0f, m.roar = t, motions.push_back(m);
+            m.roar = 0.0f, m.hurt = t, motions.push_back(m);
+            m.hurt = 0.0f, m.graze = t, motions.push_back(m);
+        }
+        Reach all;
+        for (const CreatureMotion& m : motions) {
+            const Reach r = reachOf(m);
+            all.out = std::max(all.out, r.out), all.up = std::max(all.up, r.up), all.low = std::min(all.low, r.low);
+        }
+        CHECK(all.low > -0.03f);
+        CHECK(all.out <= 1.02f * sh.wingSpan);
+        CHECK(all.up <= 1.02f * sh.wingSpan);
+    }
+}
+
+TEST_CASE("fearsome: jaws open on a bone of their own, as wide as the face is fierce, and a roar lifts the head") {
+    const CreatureDb& db = gameDb();
+    const auto build = [&](const char* word) {
+        const std::optional<Genome> g = db.parseGenome(word);
+        REQUIRE(g);
+        return buildCreature(meshGenome(*g, 1), db, {}, kCoarse);
+    };
+    const CreatureBuild plain = build("drake");
+    CHECK(plain.shape.jawBone == -1);  // today's creatures have none: their rigs are what they were
+    const CreatureBuild fierce = build("drake@fierce=63@teeth=63");
+    REQUIRE(fierce.shape.jawBone >= 0);
+    CHECK(fierce.rig.size() == plain.rig.size() + 1);
+    CHECK(fierce.shape.jawBone == static_cast<int>(fierce.rig.size()) - 1);
+    const auto jaw = static_cast<std::size_t>(fierce.shape.jawBone);
+    CHECK(fierce.rig.bones[jaw].parent == fierce.shape.headBone);
+    CHECK(fierce.shape.jawOpen == doctest::Approx(1.0f));
+    int riding = 0;
+    for (const engine::SkinnedVertex& v : fierce.mesh.vertices) riding += v.bone == jaw ? 1 : 0;
+    CHECK(riding > 20);  // the lower jaw and its teeth
+    // How wide it opens grows with either gene.
+    CHECK(build("drake@teeth=21").shape.jawOpen == doctest::Approx(1.0f / 3.0f));
+    CHECK(build("drake@fierce=8").shape.jawOpen == doctest::Approx(8.0f / 63.0f));
+    CHECK(build("drake@fierce=8@teeth=40").shape.jawOpen == doctest::Approx(40.0f / 63.0f));
+    // No muzzle, or a beak or a bill on it: nothing opens.
+    CHECK(build("slime@fierce=63@teeth=63").shape.jawBone == -1);
+    CHECK(build("duck@fierce=63@teeth=63").shape.jawBone == -1);
+    CHECK(build("chicken@fierce=63@teeth=63").shape.jawBone == -1);
+
+    const auto posed = [&](const CreatureBuild& b, const CreatureMotion& m) {
+        engine::Pose pose;
+        animateCreature(b.shape, b.rig, m, pose);
+        return pose;
+    };
+    const auto headHeight = [&](const CreatureBuild& b, const CreatureMotion& m) {
+        engine::Pose pose;
+        animateCreature(b.shape, b.rig, m, pose);
+        BoneMatrices transforms, skin;
+        poseMatrices(b.rig, pose, transforms, skin);
+        return engine::transformPoint(skin[static_cast<std::size_t>(b.shape.headBone)], b.shape.head).y;
+    };
+    CreatureMotion rest;
+    rest.time = 0.3f;
+    CHECK(posed(fierce, rest).rotation[jaw].x == 0.0f);
+    // A roar: the jaws wide, the head carried higher.
+    CreatureMotion roar = rest;
+    roar.roar = 1.0f;
+    CHECK(posed(fierce, roar).rotation[jaw].x < -0.8f * kJawGape);
+    CHECK(posed(fierce, roar).rotation[jaw].x >= -kJawGape);
+    CHECK(headHeight(fierce, roar) > headHeight(fierce, rest) + 0.05f * fierce.shape.height);
+    // It comes on smoothly.
+    float open = 0.0f;
+    for (int i = 1; i <= 10; ++i) {
+        roar.roar = 0.1f * static_cast<float>(i);
+        const float now = -posed(fierce, roar).rotation[jaw].x;
+        CHECK(now > open);
+        CHECK(now - open < 0.2f * kJawGape);
+        open = now;
+    }
+    // Gathering to strike it opens part of the way, snaps shut in the lunge, and gapes when hit.
+    CreatureMotion m = rest;
+    m.windup = 1.0f;
+    CHECK(posed(fierce, m).rotation[jaw].x == doctest::Approx(-0.7f * kJawGape));
+    m.strike = 0.6f;
+    CHECK(posed(fierce, m).rotation[jaw].x == 0.0f);
+    m = rest, m.hurt = 1.0f;
+    CHECK(posed(fierce, m).rotation[jaw].x < -0.3f * kJawGape);
+    m.dead = 1.0f;
+    CHECK(posed(fierce, m).rotation[jaw].x == 0.0f);
+    // A creature without jaws roars with its head and wings alone.
+    roar.roar = 1.0f;
+    CHECK(headHeight(plain, roar) > headHeight(plain, rest));
+}
+
+// Run with: rpglite_tests -tc="fearsome: timing" --no-skip (use a Release build).
+TEST_CASE("fearsome: timing" * doctest::skip()) {
+    const CreatureDb& db = gameDb();
+    const auto time = [&](const std::string& what, const Genome& genome) {
+        const Genome g = meshGenome(genome);
+        const int builds = 8;
+        std::uint64_t start = engine::nowNs();
+        std::size_t vertices = 0, bones = 0;
+        for (int i = 0; i < builds; ++i) {
+            const CreatureBuild b = buildCreature(g, db, {});
+            vertices = b.mesh.vertices.size(), bones = b.rig.size();
+        }
+        const double buildMs = static_cast<double>(engine::nowNs() - start) * 1e-6 / builds;
+        const CreatureBuild b = buildCreature(g, db, {});
+        engine::Pose pose;
+        BoneMatrices transforms, skin;
+        const int poses = 20000;
+        float sum = 0.0f;
+        start = engine::nowNs();
+        for (int i = 0; i < poses; ++i) {
+            CreatureMotion m;
+            m.time = 0.01f * static_cast<float>(i), m.walkPhase = 0.05f * static_cast<float>(i), m.walkAmount = 1.0f, m.run = i % 2 ? 1.0f : 0.0f;
+            animateCreature(b.shape, b.rig, m, pose);
+            sum += pose.rotation[0].x;
+        }
+        const double poseUs = static_cast<double>(engine::nowNs() - start) * 1e-3 / poses;
+        start = engine::nowNs();
+        for (int i = 0; i < poses; ++i) {
+            poseMatrices(b.rig, pose, transforms, skin);
+            sum += skin[0].m[0];
+        }
+        const double matrixUs = static_cast<double>(engine::nowNs() - start) * 1e-3 / poses;
+        start = engine::nowNs();
+        for (int i = 0; i < poses; ++i) sum += creatureShape(g).height;
+        const double shapeUs = static_cast<double>(engine::nowNs() - start) * 1e-3 / poses;
+        MESSAGE(what << ": " << vertices << " vertices (" << vertices * sizeof(engine::SkinnedVertex) / 1024 << " KB), " << bones << " bones, "
+                     << buildMs << " ms to build, " << poseUs << " us to pose + " << matrixUs << " us for its matrices, " << shapeUs
+                     << " us for its shape");
+        // What the world treats it as: its size, its collision and hit circle, how tall it is
+        // to the top of its head (its health bar hangs over that) and how far its wings reach.
+        const float size = genome.value(Gene::Size);
+        MESSAGE("   in the world: size " << size << ", a circle of " << b.shape.radius * size << " m, " << b.shape.height * size << " m tall, "
+                                         << b.shape.length * size << " m long, wings to " << b.shape.wingSpan * size << " m, bounds up to "
+                                         << b.shape.boundsMax.y * size << " m");
+        CHECK(std::isfinite(sum));
+    };
+    const int drake = db.indexOf("drake");
+    REQUIRE(drake >= 0);
+    time("a drake", baseGenome(db.species()[static_cast<std::size_t>(drake)]));
+    for (const std::uint32_t seed : {1u, 4u, 7u}) time("a great dragon (seed " + std::to_string(seed) + ")", greatGenome(db, drake, seed));
+    for (const char* id : {"wolf", "boar", "fox", "lizard", "sheep"}) {
+        const int f = db.indexOf(id);
+        REQUIRE(f >= 0);
+        time(id, baseGenome(db.species()[static_cast<std::size_t>(f)]));
+        time(std::string("a great ") + id, greatGenome(db, f, 1));
+    }
+    // A far wolf, as fierce as the wild gets.
+    const int wolf = db.indexOf("wolf");
+    time("a far wolf", wildGenome(db, wolf, 77, idOf(3, 4, 5), WildSpot{3, 4, 0, 0.5f}));
+    std::uint64_t start = engine::nowNs();
+    const int genomes = 20000;
+    std::uint32_t sum = 0;
+    for (int i = 0; i < genomes; ++i) sum += greatGenome(db, drake, static_cast<std::uint32_t>(i))[Gene::Size];
+    MESSAGE("a great genome: " << static_cast<double>(engine::nowNs() - start) * 1e-3 / genomes << " us");
+    CHECK(sum > 0);
+    // What each part costs a great dragon in vertices: it without that one.
+    const Genome great = meshGenome(greatGenome(db, drake, 1));
+    const std::size_t whole = buildCreature(great, db, {}).mesh.vertices.size();
+    std::string line;
+    for (std::size_t i = kBaseGenes; i < kGeneCount; ++i) {
+        const Gene gene = static_cast<Gene>(i);
+        if (great[gene] == 0 || gene == Gene::WingSkin || gene == Gene::TailTip) continue;
+        Genome without = great;
+        without[gene] = 0;
+        const std::size_t rest = buildCreature(without, db, {}).mesh.vertices.size();
+        line += "  " + std::string(geneInfo(gene).name) + " " + std::to_string(static_cast<long long>(whole) - static_cast<long long>(rest));
+    }
+    MESSAGE("of a great dragon's " << whole << " vertices:" << line);
+}
+
 // Run with: RPGLITE_GENOME=<word> rpglite_tests -tc="genome: body lines" --no-skip
 // Prints a genome's body as a family's lines for data/creatures.txt (meters at size 1), so a
 // creature found in the Creatures view, or one made by hand from genes, can become a family.
@@ -3316,4 +4368,112 @@ TEST_CASE("genome: body lines" * doctest::skip()) {
     }
     const CreatureForm form = formOf(*genome);
     std::printf("  (size %s; the genome's own: its parts, colors and coat aren't printed)\n", n(form.size).c_str());
+}
+
+// Run with: RPGLITE_DIGEST=<file> rpglite_tests -tc="creatures: model digest" --no-skip
+// Writes a line for every creature the game makes today (families' typical models, wild
+// individuals as cells spawn them, every world animal of a few seeds, strays and chaos
+// creatures): its word's first 146 genes (the genes it had before the fearsome ones), whether
+// every later gene is neutral, and hashes of its built model, rig, shape and stats. A change
+// that must leave today's creatures alone leaves this file the same, line for line.
+TEST_CASE("creatures: model digest" * doctest::skip()) {
+    const CreatureDb& db = gameDb();
+    const char* path = std::getenv("RPGLITE_DIGEST");
+    std::FILE* out = path ? std::fopen(path, "wb") : stdout;
+    REQUIRE(out);
+    constexpr std::size_t kOldGenes = 146;
+    struct Fnv {
+        std::uint64_t h = 1469598103934665603ULL;
+        void bytes(const void* p, std::size_t n) {
+            const auto* b = static_cast<const unsigned char*>(p);
+            for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ULL;
+        }
+        void f(float v) { bytes(&v, sizeof v); }
+        void v3(Vec3 v) { f(v.x), f(v.y), f(v.z); }
+        void i(int v) { bytes(&v, sizeof v); }
+    };
+    const MaterialLookup layers = [](std::string_view name) { return static_cast<int>(engine::hashString(name) % 211U); };
+    const auto line = [&](const std::string& tag, const Genome& g, bool build) {
+        const std::string word = encodeGenes(g);
+        bool neutral = true;
+        for (std::size_t i = kOldGenes; i < kGeneCount; ++i) neutral = neutral && g.genes[i] == geneInfo(static_cast<Gene>(i)).neutral;
+        const int family = db.indexOfKey(g.family);
+        Fnv shape, stats;
+        const CreatureShape s = creatureShape(meshGenome(g));
+        shape.f(s.height), shape.f(s.length), shape.f(s.radius), shape.f(s.bodyY), shape.f(s.lieDrop), shape.f(s.legLength), shape.f(s.clearance);
+        shape.f(s.stride), shape.f(s.graze), shape.v3(s.head), shape.v3(s.forward), shape.v3(s.boundsMin), shape.v3(s.boundsMax);
+        shape.i(s.spineBones), shape.i(s.tailBones), shape.i(s.limbCount), shape.i(s.legPairs), shape.i(s.neckFrom), shape.i(s.earR);
+        for (const float girth : s.girth) shape.f(girth);
+        shape.f(s.move.leg), shape.f(s.move.travel), shape.f(s.move.push), shape.f(s.move.hopHeight), shape.f(s.move.pace), shape.f(s.move.sprawl);
+        shape.i(static_cast<int>(s.move.manner));
+        for (const float speed : {0.5f, 2.0f, 6.0f}) shape.f(strideAt(s.move, speed));
+        if (family >= 0) {
+            const CreatureStats c = creatureStats(db, db.species()[static_cast<std::size_t>(family)], g);
+            stats.f(c.health), stats.f(c.damage), stats.f(c.walkSpeed), stats.f(c.runSpeed), stats.f(c.defense), stats.f(c.alert), stats.i(c.element);
+        }
+        std::string model = "-";
+        if (build) {
+            const CreatureBuild b = buildCreature(meshGenome(g), db, layers);
+            Fnv mesh, rig;
+            for (const engine::SkinnedVertex& v : b.mesh.vertices) {
+                mesh.v3(v.position), mesh.v3(v.normal), mesh.f(v.uv.x), mesh.f(v.uv.y), mesh.f(v.layer);
+                mesh.bytes(&v.color, sizeof v.color);
+                const unsigned char skin[4] = {v.bone, v.flags, v.bone2, v.weight};
+                mesh.bytes(skin, sizeof skin);
+            }
+            mesh.bytes(b.mesh.indices.data(), b.mesh.indices.size() * sizeof(b.mesh.indices[0]));
+            for (std::size_t i = 0; i < b.rig.size(); ++i) {
+                rig.v3(b.rig.restPivot(static_cast<int>(i))), rig.i(b.rig.bones[i].parent);
+                rig.bytes(b.rig.bones[i].name.data(), b.rig.bones[i].name.size());
+            }
+            rig.v3(b.face.eye), rig.f(b.face.eyeWidth), rig.f(b.face.eyeHeight), rig.i(static_cast<int>(b.face.eyeColor));
+            rig.f(b.shape.wingSpan), rig.f(b.shape.lieDrop), rig.v3(b.shape.boundsMin), rig.v3(b.shape.boundsMax);
+            char text[96];
+            std::snprintf(text, sizeof text, "v=%zu i=%zu b=%zu m=%016llx r=%016llx", b.mesh.vertices.size(), b.mesh.indices.size(), b.rig.size(),
+                          static_cast<unsigned long long>(mesh.h), static_cast<unsigned long long>(rig.h));
+            model = text;
+        }
+        std::fprintf(out, "%s %s.%s n=%d s=%016llx t=%016llx %s\n", tag.c_str(), family >= 0 ? db.species()[static_cast<std::size_t>(family)].id.c_str() : "?",
+                     word.substr(0, kOldGenes).c_str(), neutral ? 1 : 0, static_cast<unsigned long long>(shape.h),
+                     static_cast<unsigned long long>(stats.h), model.c_str());
+    };
+    // The families' typical creatures.
+    for (const CreatureDef& def : db.species()) line("typical", baseGenome(def), true);
+    // Wild individuals, as the cells round each seed's spawn give them (the family's, and the
+    // world's own animals among them): every one's genes, every fourth one's model.
+    for (const std::uint32_t seed : {1337u, 42u, 7u}) {
+        const Vec2 spawn = worldSpawn(seed);
+        int count = 0;
+        for (const Vec2 off : {Vec2{0.0f, 0.0f}, Vec2{2500.0f, 900.0f}, Vec2{-800.0f, 5200.0f}, Vec2{-6800.0f, -2400.0f}}) {
+            const int cx = spawnCellOf(spawn.x + off.x), cz = spawnCellOf(spawn.y + off.y);
+            for (int dz = -3; dz <= 3; ++dz) {
+                for (int dx = -3; dx <= 3; ++dx) {
+                    for (const SpawnGroup& group : spawnGroupsInCell(seed, cx + dx, cz + dz, db)) {
+                        for (const SpawnMember& m : group.members) {
+                            char tag[96];
+                            std::snprintf(tag, sizeof tag, "wild %u %016llx a=%d", seed, static_cast<unsigned long long>(m.id), group.animal);
+                            line(tag, m.genome, count++ % 4 == 0);
+                        }
+                    }
+                }
+            }
+        }
+        // The world's own animals.
+        const WorldAnimals world = makeWorldAnimals(seed, db);
+        for (const WorldAnimal& a : world.animals) {
+            char tag[160];
+            std::snprintf(tag, sizeof tag, "animal %u %d %s band=%d from=%.0f", seed, a.index, a.name.c_str(), a.band, static_cast<double>(a.from));
+            line(tag, a.genome, true);
+        }
+    }
+    // Strays and chaos creatures, as the Creatures view's pages make them.
+    for (int family = 0; family < static_cast<int>(db.size()); ++family) {
+        for (const float wild : {0.2f, 0.6f, 1.2f, 1.9f}) {
+            char tag[64];
+            std::snprintf(tag, sizeof tag, "random %.1f", static_cast<double>(wild));
+            line(tag, randomGenome(db, family, 0xABCDu + static_cast<std::uint32_t>(family), wild), wild > 0.5f && wild < 1.5f);
+        }
+        line("chaos", chaosGenome(db, family, 0x77u + static_cast<std::uint32_t>(family)), true);
+    }
+    if (out != stdout) std::fclose(out);
 }

@@ -64,7 +64,7 @@ constexpr std::string_view kTestOptions[] = {
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
     "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift", "--hurt",
     "--guide-unlock", "--equip", "--equip-every", "--keys", "--keys-step", "--genome", "--creatures-page",
-    "--creatures-turn", "--creatures-move", "--creatures-pitch", "--creatures-pose",
+    "--creatures-turn", "--creatures-move", "--creatures-pitch", "--creatures-pose", "--creatures-zoom",
 };
 
 }  // namespace
@@ -258,14 +258,19 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.creaturesTurn = static_cast<float>(std::atof(argv[++i]));  // degrees
         } else if (std::strcmp(arg, "--creatures-pitch") == 0 && hasValue) {
             options.creaturesPitch = static_cast<float>(std::atof(argv[++i]));  // degrees
+        } else if (std::strcmp(arg, "--creatures-zoom") == 0 && hasValue) {
+            options.creaturesZoom = static_cast<float>(std::atof(argv[++i]));  // meters: a close-up of the first one's head
+            options.creaturesZoomBody = std::strstr(argv[i], ":body") != nullptr;  // (or of all of it)
+            options.view = View::Creatures;
         } else if (std::strcmp(arg, "--creatures-move") == 0 && hasValue) {
             options.creaturesMove = argv[++i];  // walk|trot|run|<m/s>
             options.view = View::Creatures;
         } else if (std::strcmp(arg, "--creatures-pose") == 0 && hasValue) {
-            options.creaturesPose = argv[++i];  // alert|windup|strike|hurt|dead|bend[:<amount>]
+            options.creaturesPose = argv[++i];  // alert|windup|strike|hurt|dead|bend|roar[:<amount>]
             options.view = View::Creatures;
         } else if (std::strcmp(arg, "--creatures-page") == 0 && hasValue) {
-            // families | elements[:<family>] | strains[:<family>[:<regions>]] | rare: the Creatures view's page
+            // families | elements[:<family>] | strains[:<family>[:<regions>]] | rare | world... | great[:<family>[:<seed>]] |
+            // random... | chaos...: the Creatures view's page
             options.creaturesPage = argv[++i];
             options.view = View::Creatures;
         } else if (std::strcmp(arg, "--crowd") == 0 && hasValue) {
@@ -1438,7 +1443,15 @@ void RpgApp::applyCreaturesPage() {
             if (words.size() > 2) page.band = std::clamp(std::atoi(words[2].c_str()), 0, static_cast<int>(db.world().bands.size()));
             words.resize(1);
         }
-        if (!known) engine::logError("--creatures-page: no page '%s' (families, elements, strains, rare, world, random, chaos)", words[0].c_str());
+        if (words[0] == "great") {
+            // great[:<family>[:<seed>]]: the family's typical creature beside its great forms
+            // (default: the drake's), and the steps from one to the other.
+            if (words.size() > 2) page.greatSeed = static_cast<std::uint32_t>(std::strtoul(words[2].c_str(), nullptr, 10));
+            words.resize(std::min<std::size_t>(words.size(), 2));
+        }
+        if (!known) {
+            engine::logError("--creatures-page: no page '%s' (families, elements, strains, rare, world, great, random, chaos)", words[0].c_str());
+        }
         if (words.size() > 1 && !words[1].empty()) {
             if (db.indexOf(words[1]) < 0) {
                 engine::logError("--creatures-page: no creature '%s' in data/creatures.txt", words[1].c_str());
@@ -1465,6 +1478,8 @@ void RpgApp::applyCreaturesPage() {
         }
     }
     page.turn = engine::radians(options_.creaturesTurn);
+    page.zoom = std::max(options_.creaturesZoom, 0.0f);
+    page.zoomBody = options_.creaturesZoomBody;
     if (options_.creaturesPitch > 0.0f) page.pitch = engine::radians(options_.creaturesPitch);
     if (options_.creaturesMove == "walk") {
         page.run = 0.0f;
@@ -1481,12 +1496,13 @@ void RpgApp::applyCreaturesPage() {
         const std::string what = options_.creaturesPose.substr(0, colon);
         static constexpr std::pair<const char*, BestiaryPage::Hold> kHolds[] = {
             {"alert", BestiaryPage::Hold::Alert}, {"windup", BestiaryPage::Hold::Windup}, {"strike", BestiaryPage::Hold::Strike},
-            {"hurt", BestiaryPage::Hold::Hurt},   {"dead", BestiaryPage::Hold::Dead},     {"bend", BestiaryPage::Hold::Bend}};
+            {"hurt", BestiaryPage::Hold::Hurt},   {"dead", BestiaryPage::Hold::Dead},     {"bend", BestiaryPage::Hold::Bend},
+            {"roar", BestiaryPage::Hold::Roar}};
         for (const auto& [name, hold] : kHolds) {
             if (what == name) page.hold = hold;
         }
         if (page.hold == BestiaryPage::Hold::None) {
-            engine::logError("--creatures-pose expects alert, windup, strike, hurt, dead or bend, got '%s'", what.c_str());
+            engine::logError("--creatures-pose expects alert, windup, strike, hurt, dead, bend or roar, got '%s'", what.c_str());
         }
         if (colon != std::string::npos) page.held = engine::clamp(static_cast<float>(std::atof(options_.creaturesPose.c_str() + colon + 1)), -1.0f, 1.0f);
     }

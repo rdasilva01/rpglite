@@ -1887,12 +1887,12 @@ void RpgApp::hurtPlayer(float damage, Vec3 direction, float knockback, std::uint
     hud_.setHealth(player_.vitals().health, player_.vitals().maxHealth);
 }
 
-// The Creatures view's keys: 1-6 pick the page, Left and Right the family of the pages that
+// The Creatures view's keys: 1-7 pick the page, Left and Right the family of the pages that
 // show one, Space turns everyone around.
 void RpgApp::tickBestiary(engine::AppContext& ctx) {
     const engine::Input& input = ctx.input;
     constexpr engine::Key kPageKeys[] = {engine::Key::Num1, engine::Key::Num2, engine::Key::Num3, engine::Key::Num4,
-                                         engine::Key::Num5, engine::Key::Num6};
+                                         engine::Key::Num5, engine::Key::Num6, engine::Key::Num7};
     static_assert(std::size(kPageKeys) == static_cast<std::size_t>(BestiaryPage::Kind::Count));
     for (int k = 0; k < static_cast<int>(BestiaryPage::Kind::Count); ++k) {
         const auto kind = static_cast<BestiaryPage::Kind>(k);

@@ -94,6 +94,35 @@ struct SkinMark {
     int chain = -1;  // only this chain's skin (-1: whatever is inside)
 };
 
+// A flap of the skin that opens (a lower jaw). The skin of one chain is cut along a plane, and
+// what lies under the plane and ahead of a hinge line in it follows `bone` instead of the bone
+// it followed (`base`: only skin that is all that bone's opens), more and more over `ease`
+// from the hinge on. The two sides of the cut share no vertices, so nothing shows at rest and
+// the cut opens from the hinge forward when the bone turns. Under the plane, ahead of the
+// hinge, the chain's skin wears its underside's paint right up to the cut. The plane and the
+// hinge are the same on both sides of the body (the hinge runs along x).
+struct SkinFlap {
+    int chain = 0;
+    int bone = -1;  // -1: no flap
+    int base = -1;
+    engine::Vec3 hinge;                      // a point of the hinge line
+    engine::Vec3 up{0.0f, 1.0f, 0.0f};       // the plane's normal, away from the flap
+    engine::Vec3 forward{0.0f, 0.0f, -1.0f}; // the way the flap runs from the hinge, in the plane
+    float ease = 0.05f;   // meters from the hinge to where the flap follows its bone wholly
+    float from = 0.0f;    // only the chain's skin from here on (in joints), eased in over `fade` more
+    float fade = 0.5f;
+
+    bool under(engine::Vec3 p) const { return engine::dot(p - hinge, up) < 0.0f; }
+    // How much of the flap's bone the skin at a point under the plane follows, 0..1 (`u`: how
+    // far along the chain the point is).
+    float weight(engine::Vec3 p, float u) const {
+        if (bone < 0) return 0.0f;
+        const float a = std::clamp(engine::dot(p - hinge, forward) / std::max(ease, 1e-5f), 0.0f, 1.0f);
+        const float b = std::clamp((u - from) / std::max(fade, 1e-5f), 0.0f, 1.0f);
+        return a * a * (3.0f - 2.0f * a) * b * b * (3.0f - 2.0f * b);
+    }
+};
+
 struct SkinStats {
     float cell = 0.0f;  // the mesher's cell, meters
     int samples = 0;    // field samples taken
@@ -114,7 +143,7 @@ public:
     // shape() the surface can be asked (value, surface, normal, project, weights, cell);
     // finish() meshes it with the marks painted in.
     void shape(std::vector<SkinChain> chains, std::span<const int> mirrorBone, float detail = 4200.0f,
-               std::span<const SkinClear> clear = {});
+               std::span<const SkinClear> clear = {}, const SkinFlap& flap = {});
     void finish(std::span<const SkinPaint> paints, std::span<const SkinMark> marks = {});
     float cell() const { return cell_; }
 
@@ -129,8 +158,9 @@ public:
     engine::Vec3 normal(engine::Vec3 at) const;
     // A point near the skin moved onto it.
     engine::Vec3 project(engine::Vec3 p) const;
-    // How the skin at a point is bound to the rig.
+    // How the skin at a point is bound to the rig (a point of a flap, under its cut: with the flap).
     engine::SkinWeights weights(engine::Vec3 p) const;
+    const SkinFlap& flap() const { return flap_; }
     // The chain nearest a point, and how far along it the point is (in joints).
     int chainAt(engine::Vec3 p, float* along = nullptr) const;
 
@@ -163,6 +193,7 @@ private:
     std::vector<Sampled> sampled_;
     std::vector<int> mirrorBone_;
     std::vector<SkinClear> clear_;
+    SkinFlap flap_;
     float cell_ = 0.01f;
     engine::FieldGrid grid_;  // the field as shape() sampled it, for finish()
 };

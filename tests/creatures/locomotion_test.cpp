@@ -17,6 +17,7 @@
 #include "game/creatures/creature_anim.h"
 #include "game/creatures/creature_builder.h"
 #include "game/creatures/creature_db.h"
+#include "game/creatures/creature_genes.h"
 #include "game/creatures/genome.h"
 #include "game/creatures/locomotion.h"
 #include "game/creatures/skeleton.h"
@@ -760,6 +761,91 @@ TEST_CASE("locomotion: every body moves smoothly through standing, walking, runn
             CHECK(s.shakes == 0);  // nothing vibrates
         }
     }
+}
+
+TEST_CASE("locomotion: legs bent outward and great forms keep their feet planted and their bodies up") {
+    const CreatureDb& db = gameDb();
+    struct Body {
+        std::string name;
+        CreatureBuild build;
+        float walk, run;
+        Locomotion kind;  // its family's typical way of going
+    };
+    std::vector<Body> bodies;
+    const auto add = [&](const std::string& name, const Genome& genome, const CreatureDef& def) {
+        bodies.push_back({name, buildCreature(genome, db, {}, 600.0f), def.walkSpeed, def.runSpeed, creatureShape(def).move});
+    };
+    // Legs bent outward, step by step: the front pair, both pairs, on a drake, a lizard, a
+    // wolf and a boar.
+    for (const char* word : {"drake@limb2_sprawl=8", "drake@limb2_sprawl=24", "drake@limb2_sprawl=44", "drake@limb2_sprawl=63",
+                             "drake@limb1_sprawl=63@limb2_sprawl=63", "lizard@limb1_sprawl=40@limb2_sprawl=63", "wolf@limb2_sprawl=40",
+                             "wolf@limb1_sprawl=63@limb2_sprawl=63", "boar@limb2_sprawl=63@claws=63"}) {
+        const std::optional<Genome> g = db.parseGenome(word);
+        REQUIRE(g);
+        add(word, *g, db.species()[static_cast<std::size_t>(db.indexOfKey(g->family))]);
+    }
+    // Great forms, as they are drawn (the mesh genome): dragons upright and long and low,
+    // and every other family's with two pairs of legs or more.
+    int greats = 0;
+    for (const CreatureDef& def : db.species()) {
+        const int f = db.indexOf(def.id);
+        if (creatureShape(def).legPairs < 2) continue;
+        for (std::uint32_t seed = 1; seed <= (def.id == "drake" ? 12u : 2u); ++seed) {
+            add("great " + def.id + " " + std::to_string(seed), meshGenome(greatGenome(db, f, seed)), def);
+            ++greats;
+        }
+    }
+    float deepest = 0.0f, hopped = 0.0f;
+    std::string deepestWho, hoppedWho;
+    for (const Body& body : bodies) {
+        const CreatureShape& sh = body.build.shape;
+        const Locomotion& mv = sh.move;
+        const float leg = sh.legLength, size = std::max(sh.height, sh.length);
+        INFO(body.name << ": " << describe(mv));
+        REQUIRE(sh.legPairs >= 2);
+        // It goes the way its kind does: legs bent outward, or longer ones under a raised
+        // chest, make no hopper of a walker (nor a walker of a hopper).
+        CHECK(mv.hop < body.kind.hop + 0.12f);
+        CHECK(mv.hop > body.kind.hop - 0.25f);
+        CHECK((mv.manner == Manner::Hop) == (body.kind.manner == Manner::Hop));
+        if (mv.hop - body.kind.hop > hopped) hopped = mv.hop - body.kind.hop, hoppedWho = body.name;
+        // Standing as built, its feet are on the ground and its belly not under it.
+        CHECK(sh.boundsMin.y > -0.03f);
+        CHECK(sh.clearance >= 0.0f);
+        const bool leaper = mv.legs > 0 && mv.hop > 0.35f;
+        const float run = leaper ? std::min(body.run, kLeapReach * mv.push * 30.0f) : body.run;
+        for (const float speed : {body.walk, run}) {
+            const Footing f = footing(body.build, speed);
+            INFO(body.name << " at " << speed << " m/s: slide " << f.slide << " (" << f.worst << "), " << f.above / leg << " of a leg up, down for " << f.share);
+            CHECK(f.slide < 0.08f);        // the foot stays where it is
+            CHECK(f.above < 0.05f * leg);  // and it is on the ground then
+        }
+        // Walking and running, the body stays up: its root never drops far below where it
+        // stands (a leg bent outward doesn't let the chest down onto the ground).
+        const float standing = sh.bodyY;
+        float lowest = 1e9f;
+        const std::vector<Stretch> paces = {{0.4f, 0.0f}, {2.0f, body.walk}, {2.0f, run}, {1.0f, 0.0f}};
+        drive(body.build, paces, [&](const Shown& s) {
+            lowest = std::min(lowest, engine::transformPoint((*s.transforms)[static_cast<std::size_t>(sh.rootBone)], {}).y);
+        });
+        const float sank = (standing - lowest) / std::max(leg, 0.01f);
+        INFO(body.name << ": its root " << sank << " of a leg below where it stands at the lowest");
+        CHECK(sank < 0.3f);
+        CHECK(lowest > 0.5f * standing);
+        if (sank > deepest) deepest = sank, deepestWho = body.name;
+        // And it moves smoothly through every pace.
+        const std::vector<Stretch> walking = {{0.4f, 0.0f}, {3.0f, body.walk}, {1.0f, 0.0f}};
+        const std::vector<Stretch> running = {{0.4f, 0.0f}, {3.0f, run}, {1.0f, 0.0f}};
+        const std::pair<const char*, const std::vector<Stretch>*> cases[] = {{"walk", &walking}, {"run", &running}, {"every pace", &paces}};
+        for (const auto& [what, stretches] : cases) {
+            const Smoothness s = smoothness(body.build, *stretches, 0.004f * size);
+            INFO(body.name << " " << std::string(what) << ": worst " << s.worst << " " << s.jerk / size << " of its size, shook: " << s.shook);
+            CHECK(s.jerk < (leaper ? 0.15f : 0.05f) * size);
+            CHECK(s.shakes == 0);
+        }
+    }
+    MESSAGE(bodies.size() << " bodies (" << greats << " great forms); the deepest a root sinks under way: " << deepest << " of a leg ("
+                          << deepestWho << "); the most a hop's share rose over its family's: " << hopped << " (" << hoppedWho << ")");
 }
 
 TEST_CASE("locomotion: dump" * doctest::skip()) {

@@ -30,6 +30,8 @@ struct CreatureMotion {
     float pep = 1.0f;            // its Pep gene: calm .. bouncy
     float bend = 0.0f;           // -1..1: how hard its path turns (+ = to its left), for a winding body,
                                  // which lies along the path it came by: 1 a quarter turn over its length
+    float roar = 0.0f;           // 0..1 a roar: the head high and forward, the jaws wide, the chest out, wings up
+                                 // and spread (nothing in the simulation roars yet: the Creatures view holds it)
 };
 
 // A winding body's line (a legless one that slithers): where each of its joints lies, from

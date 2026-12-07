@@ -36,6 +36,18 @@ struct Pick {
 };
 using PickRow = std::pair<std::string, std::vector<Pick>>;
 
+// How tall a creature stands, at size 1: its bounds, or its wings where it carries them raised.
+float standsTall(const CreatureShape& shape) {
+    float top = shape.boundsMax.y;
+    for (int k = 0; k < shape.limbCount; ++k) {
+        const SkeletonLimb& l = shape.limbs[static_cast<std::size_t>(k)];
+        if (l.kind != LimbKind::Wing || !l.membrane || l.carry <= 0.0f || l.segments < 3) continue;
+        // (Held half open over the back, its fan reaches about the arm's length up.)
+        top = std::max(top, l.joint[0].y + l.carry * 1.05f * (l.length[0] + l.length[1] + l.length[2]));
+    }
+    return top;
+}
+
 // An individual of a family as the wild would make it: the `index`-th member of a group
 // living in a strain region.
 Pick wildPick(const CreatureDb& db, int family, std::uint32_t seed, int regionX, int regionZ, int index, int element,
@@ -250,6 +262,37 @@ void genomesPage(const CreatureDb& db, const std::vector<Genome>& genomes, const
     }
 }
 
+// A family's great forms: its typical creature beside great ones of a few seeds, and under
+// them the way from the typical one to the first of those in even steps.
+void greatPage(const CreatureDb& db, int family, std::uint32_t seed, std::vector<PickRow>& rows) {
+    if (family < 0) return;
+    const CreatureDef& def = db.species()[static_cast<std::size_t>(family)];
+    constexpr int kGreat = 3, kSteps = 5;
+    const auto pick = [&](const Genome& g, std::uint64_t id, std::string note) {
+        Pick p;
+        p.genome = g;
+        p.id = 0x62EA7000ULL + id;
+        p.label = def.name;
+        p.sublabel = std::move(note);
+        p.room = 3.0f;
+        return p;
+    };
+    std::vector<Pick> great;
+    great.push_back(pick(baseGenome(def), 0, "typical"));
+    for (int i = 0; i < kGreat; ++i) {
+        great.push_back(pick(greatGenome(db, family, seed + static_cast<std::uint32_t>(i)), static_cast<std::uint64_t>(1 + i),
+                             "great, seed " + std::to_string(seed + static_cast<std::uint32_t>(i))));
+    }
+    rows.emplace_back("Great forms", std::move(great));
+    std::vector<Pick> steps;
+    for (int i = 0; i < kSteps; ++i) {
+        const float amount = static_cast<float>(i) / static_cast<float>(kSteps - 1);
+        steps.push_back(pick(greatGenome(db, family, seed, amount), static_cast<std::uint64_t>(16 + i),
+                             i == 0 ? std::string("as it is") : std::to_string(100 * i / (kSteps - 1)) + "% of the way"));
+    }
+    rows.emplace_back("Step by step", std::move(steps));
+}
+
 // A world's own animals. Every band with only their names (band 0: up to six to a row, a
 // band of more in even rows, so the names stay apart), or one band alone, four to a row, with
 // what each is made of and its kind and element under its name.
@@ -311,6 +354,7 @@ std::string_view bestiaryPageName(BestiaryPage::Kind kind) {
         case BestiaryPage::Kind::Rare: return "rare";
         case BestiaryPage::Kind::Genomes: return "genomes";
         case BestiaryPage::Kind::World: return "world";
+        case BestiaryPage::Kind::Great: return "great";
         case BestiaryPage::Kind::Count: break;
     }
     return "";
@@ -354,6 +398,11 @@ void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf, std::u
                 title_ = "The animals of world " + std::to_string(page.worldSeed.value_or(seed));
                 if (page.band > 0) title_ += ", band " + std::to_string(page.band);
                 break;
+            case BestiaryPage::Kind::Great:
+                family_ = showFamily(db, page.family.empty() ? std::string_view("drake") : std::string_view(page.family));
+                greatPage(db, family_, page.greatSeed, rows);
+                title_ = "Great forms of " + db.species()[static_cast<std::size_t>(family_)].name;
+                break;
             case BestiaryPage::Kind::Families:
             case BestiaryPage::Kind::Count:
                 familiesPage(db, seed, rows);
@@ -381,7 +430,7 @@ void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf, std::u
     for (std::size_t r = rows.size(); r-- > 1;) {
         float tall = 0.0f;
         for (const Pick& p : rows[r].second) {
-            tall = std::max(tall, models_.get(db, meshGenome(p.genome), layerOf).shape.boundsMax.y * p.genome.value(Gene::Size));
+            tall = std::max(tall, standsTall(models_.get(db, meshGenome(p.genome), layerOf).shape) * p.genome.value(Gene::Size));
         }
         // (Sooner where that row has a line under its names. A band's rows are already deeper.)
         bool lines = false;
@@ -403,7 +452,7 @@ void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf, std::u
             const float w = std::max(p.room, (0.8f * m.shape.length + 1.2f * reach) * s + 0.5f);
             widths.push_back(w);
             models.push_back(&m);
-            tallest_ = std::max(tallest_, m.shape.boundsMax.y * s);
+            tallest_ = std::max(tallest_, standsTall(m.shape) * s);
             total += w;
         }
         float x = -0.5f * total;
@@ -445,6 +494,8 @@ void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf, std::u
     // (Not under creatures that move on the spot: the lawn runs under them, and wraps.)
     run_ = page.run, speed_ = page.speed;
     hold_ = page.hold, held_ = page.held;
+    zoom_ = page.zoom;
+    zoomBody_ = page.zoomBody;
     travel_ = prevTravel_ = {};
     for (const Row& row : rows_) {
         if (page.moving()) break;
@@ -520,10 +571,20 @@ void Bestiary::tick(float dt, bool toggleTurn) {
 // What the camera looks at: the middle of the rows (a close page: of its creatures, from
 // their feet to the top of their horns and wings).
 Vec3 Bestiary::target() const {
+    if (zoom_ > 0.0f && !entries_.empty() && entries_.front().model) {
+        const Entry& e = entries_.front();
+        const CreatureShape& shape = e.model->shape;
+        if (zoomBody_) {
+            const Vec3 middle{0.0f, 0.5f * shape.height, 0.5f * (shape.boundsMin.z + shape.boundsMax.z)};
+            return transformPoint(creatureWorld(e.position, kFacing + turn_, e.scale), middle);
+        }
+        return transformPoint(creatureWorld(e.position, kFacing + turn_, e.scale), shape.head + shape.forward * (0.12f * zoom_ / std::max(e.scale, 0.1f)));
+    }
     if (close_) return {0.0f, 0.5f * tallest_ - 0.12f, 0.0f};
     // (A little in front of the rows' middle: the last row's names and notes go under it.)
     const float midZ = rows_.empty() ? 0.0f : 0.5f * rows_.front().z + 1.4f;
-    return {-0.3f * titleRoom_, 0.6f, midZ};
+    // (And higher where something stands very tall: a great dragon's raised wings.)
+    return {-0.3f * titleRoom_, 0.6f + 0.5f * std::max(0.0f, tallest_ - 1.7f), midZ};
 }
 
 Vec3 Bestiary::eye() const {
@@ -535,7 +596,7 @@ Mat4 Bestiary::viewProj(float aspect) const {
     // As tall as the rows need: the tallest creature counts, so wings and horns aren't cut off.
     float tall = depth * std::sin(pitch_) + std::max(2.2f, tallest_ + 0.5f) * std::cos(pitch_) + 1.3f;
     if (close_) tall = tallest_ * std::cos(pitch_) + 1.5f * std::sin(pitch_) + 0.55f;
-    const float halfW = std::max(width_ * 0.5f, 0.5f * tall * aspect);
+    const float halfW = zoom_ > 0.0f ? 0.5f * zoom_ * aspect : std::max(width_ * 0.5f, 0.5f * tall * aspect);
     const float halfH = halfW / aspect;
     const Mat4 view = engine::lookAt(eye(), target(), {0.0f, 1.0f, 0.0f});
     return engine::orthographic(-halfW, halfW, -halfH, halfH, 0.1f, 200.0f) * view;
@@ -572,6 +633,7 @@ void Bestiary::collect(float alpha, std::vector<CharacterInstance>& out) {
             if (hold_ == BestiaryPage::Hold::Hurt) motion.hurt = held_;
             if (hold_ == BestiaryPage::Hold::Dead) motion.dead = held_, motion.lookYaw = 0.0f, motion.walkAmount = 0.0f;
             if (hold_ == BestiaryPage::Hold::Bend) motion.bend = held_;
+            if (hold_ == BestiaryPage::Hold::Roar) motion.roar = held_;
         }
         animateCreature(shape, e.model->model.rig(), motion, pose_);
         CharacterInstance c;

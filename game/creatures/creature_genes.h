@@ -26,6 +26,7 @@ int strainRegionOf(float coordinate);  // the region index along one axis
 struct WildSpot {
     int regionX = 0, regionZ = 0;  // its strain's region (strainRegionOf of its group's home)
     int element = 0;               // the element the land gives its family there (habitatElement); 0: none
+    float fierce = 0.0f;           // how fierce the wild is at its group's home (WorldRules::fierceAt); 0: as ever
 };
 
 // Whether an element's habitats fit a point.
@@ -46,7 +47,10 @@ Genome wildGenome(const CreatureDb& db, int family, std::uint32_t seed, std::uin
 // An individual of a kind that has a typical genome of its own (one of a world's own animals,
 // world_animals.h; `kind` is that animal's key): the genome with its strain's and its own
 // small variation of build (varyBuild: the valley's, then less than a level of its own), a
-// coat pattern of its own, and the land's element as wildGenome gives it.
+// coat pattern of its own, and the land's element as wildGenome gives it. Its kind's
+// fierceness (see below) is in the typical genome, a level or so its own in each one; where
+// the wild has none (`spot.fierce` 0: the first band, where an animal of the next one now
+// and then strays in) it has none of the fearsome genes either.
 inline constexpr float kStrainVary = -0.1f, kIndividualVary = -0.3f;
 Genome wildIndividual(const CreatureDb& db, const Genome& typical, std::uint32_t kind, std::uint32_t seed, std::uint64_t id,
                       const WildSpot& spot, WildNotes* notes = nullptr);
@@ -111,6 +115,55 @@ bool growWings(Genome& genome, float size = 1.0f);
 // parts following its colors (0 takes it away; parts that followed it keep doing so, and
 // read as the "none" aspect's colors).
 void applyAspect(Genome& genome, const CreatureDb& db, int aspect);
+
+// --- fierceness -------------------------------------------------------------------------------------
+//
+// The fearsome genes (genome.h: Fierce .. TailTipSize) are neutral in every family's typical
+// creature. Two things raise them:
+//   - The wild: the farther from the world's spawn, the fiercer its animals look (the data's
+//     `fierce` line: none in the first band, at most about half far out). Only the face
+//     (Fierce), claws, on a horned one the crown's first extra pair at most, and on a hunter
+//     a few teeth: the top half of every gene, and the rest of them, are kept for great forms.
+//   - Great forms: what a final evolution looks like (greaten, greatGenome). Nothing in the
+//     wild is one.
+
+// A creature of a family as fierce as the wild is somewhere (`fierceness` 0..1, as
+// WorldRules::fierceAt gives it): the family's menaceShare of it on the genes above, each a
+// little its own by `self`. Only those genes change, and only upward; 0 changes nothing.
+void applyFierceness(Genome& genome, const CreatureDef& def, float fierceness, std::uint32_t self);
+// How much of the wild's genes may show: the crown's first extra pair (an even level just
+// under the third of the range where the second begins: models are built from even levels,
+// meshGenome, and an odd one there would round up into the second pair's tip), and of the
+// teeth this much of the wild's fierceness (at most half the range: three or four a side).
+inline constexpr float kWildCrown = 20.0f / 63.0f, kWildTeeth = 0.9f;
+
+// A creature grown toward the great form of its kind by `amount` 0..1 (0: itself; 1: all of
+// it), every measure and every fearsome gene moving that share of its way, so the steps
+// between are creatures too: a fierce face on a longer, flatter wedge of a skull (scaled
+// ones most), teeth, a crown of horns and cheek and chin spikes, claws, spines running on
+// down the back, a bigger body on thicker legs; for one with scales front legs bent out to
+// the sides (and lengthened by as much as that lowers it), belly plates and a part on the
+// tail's end; for one with wings of skin bigger wings carried raised, in a skin color of
+// their own (from half way). A scaled one with wings also takes a great dragon's posture: the
+// chest carried up on longer front legs and the head high on a longer, thicker neck rising in
+// a curve, over a deeper chest and a heavier rump; by the seed kGreatLow of them stay long and
+// low, and a scaled animal without wings only leans that way (kGreatLean). Most (kGreatDark)
+// get black feet, spines and tail tip. `seed` picks what a great form may choose (the
+// posture, the tail's part, the wings' skin, how far each part goes).
+// It goes the way its kind does: the front legs take the length (a level is 7%) at which the
+// other legs stand as folded against them as they did, in the model that is drawn, so a
+// raised chest or a leg bent outward makes no hopper of a walker (locomotion.h reads a
+// body's way of going from how its legs stand).
+// It never loses or shrinks what it has, keeps its coat, its layout and its family, and ends
+// with keepFace. Pure.
+Genome greaten(const CreatureDb& db, const Genome& from, std::uint32_t seed, float amount = 1.0f);
+// The great form of a family: its typical creature in one of its looks (by the seed), greatened.
+Genome greatGenome(const CreatureDb& db, int family, std::uint32_t seed, float amount = 1.0f);
+inline constexpr float kGreatSize = 1.7f;  // how much bigger a scaled great form is (others kGreatSizeFur)
+inline constexpr float kGreatSizeFur = 1.4f;
+inline constexpr float kGreatLow = 0.25f;   // the share of great dragons that stay long and low (the others stand upright)
+inline constexpr float kGreatLean = 0.3f;   // how much of a great dragon's posture a scaled animal without wings takes
+inline constexpr float kGreatDark = 0.65f;  // the share of great forms with black feet, spines and tail tip
 
 // --- stats -----------------------------------------------------------------------------------------
 

@@ -163,6 +163,10 @@ WorldAnimals makeWorldAnimals(std::uint32_t seed, const CreatureDb& db) {
                 const bool tusked = has(typical, CreaturePartKind::Tusks);
                 a.genome[partStyleGene(tusked ? CreaturePartKind::Horns : CreaturePartKind::Tusks)] = 0;
             }
+            // A far band's animals are fiercer as a kind: as the wild is in the middle of
+            // their band (the last band's: where it starts).
+            const float bandEnd = b + 1 < rules.bands.size() ? rules.bands[b + 1].from : band.from;
+            applyFierceness(a.genome, def, rules.fierceAt(0.5f * (band.from + bandEnd)), engine::hashCombine(a.key, 0xF1E2Cu));
             // Where it lives: with its family, and one that grew wings with its kind's winged family.
             a.from = def.rangeFrom;
             if (wingedGenome(a.genome) && !wingedGenome(typical)) a.from = std::max(a.from, wingsBegin);

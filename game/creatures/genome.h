@@ -39,6 +39,10 @@ enum class SpotStyle : std::uint8_t { None, Patches, Dots, Stripes };
 enum class BeardStyle : std::uint8_t { None, Tuft };
 // The nose has no "none": every face has one.
 enum class NoseStyle : std::uint8_t { Button, Pig, Beak, Bill, Nostrils };
+// What the end of the tail carries (its own gene, with a size that starts at nothing).
+enum class TailTipStyle : std::uint8_t { None, Blade, Club, Spikes };
+inline constexpr int kTailTipStyles = 4;
+std::string_view tailTipStyleName(TailTipStyle style);
 
 enum class CreaturePartKind : std::uint8_t { Ears, Horns, Tusks, Wings, Mane, Crest, Wool, Spots, Beard, Nose, Count };
 inline constexpr std::size_t kCreaturePartKinds = static_cast<std::size_t>(CreaturePartKind::Count);
@@ -116,6 +120,24 @@ constexpr bool validColorGene(int v) {
 //   Health, Attack, Speed, Defense    factors on the family's base numbers
 //   Bold, Wary                        temper leanings around the family's usual (0): -1 timid ..
 //                                     +1 fierce; -1 trusting .. +1 watchful
+//   Fierce .. TailTipSize             the fearsome parts (kBaseGenes on): every one grows in from
+//                                     nothing, level by level, and at 0 the creature is exactly
+//                                     what the genes before them make it:
+//     Fierce          the face: eyes narrow, slant and slit, brow ridges grow over them, the
+//                     blush goes, a jaw line runs back under the eye and the jaw opens
+//     Teeth           a row of teeth along the jaw, from the middle of the row toward its ends
+//     Crown           more pairs of horns behind the first, fanned back and down to the cheeks
+//                     (a body with horns)
+//     ChinSpikes      spikes under the chin and along the jaw's corner
+//     Sprawl (per limb pair)  a leg's elbow or knee points out to the side, its foot set
+//                     outside the shoulder
+//     Claws           toes with claws on feet and hands
+//     WingCarry       wings carried raised and half open instead of folded on the flank
+//     WingSkin        the color of a wing's skin between arm and fingers: 0 the wings' own,
+//                     else a palette entry + 1
+//     Plates          bands of plates down the underside, throat to tail
+//     SpineRun        a crest of spines runs on down the back and the tail (a crest of spines)
+//     TailTip, TailTipSize   a part on the tail's end (TailTipStyle), and its size from nothing
 inline constexpr int kBoneGenes = 4;
 inline constexpr int kLimbGenes = 16;
 enum class Gene : std::uint8_t {
@@ -136,8 +158,17 @@ enum class Gene : std::uint8_t {
     CoatElement, EarElement, HornElement, TailElement, WingElement, ManeElement, CrestElement, FeetElement,
     Aspect,
     Health, Attack, Speed, Defense, Bold, Wary,
+    Fierce, Teeth, Crown, ChinSpikes,
+    Sprawl,  // kMaxLimbPairs
+    Claws = Sprawl + kMaxLimbPairs, WingCarry, WingSkin, Plates, SpineRun, TailTip, TailTipSize,
     Count
 };
+// The genes every creature had before the fearsome parts: a word of this many characters is a
+// whole creature, and the genes after them are only written while one of them isn't neutral.
+inline constexpr std::size_t kBaseGenes = static_cast<std::size_t>(Gene::Fierce);
+constexpr Gene sprawlGene(int pair) {
+    return static_cast<Gene>(static_cast<int>(Gene::Sprawl) + pair);
+}
 // A spine bone's genes, and a limb pair's (Length, Thick and Bend are the first of 3, 4 and 2).
 enum class BoneGene : std::uint8_t { Length, Bend, Width, Height };
 enum class LimbGene : std::uint8_t { Kind, At, Segments, Side, Set, Length, Thick = Length + 3, Bend = Thick + 4, Rake = Bend + 2, Foot };
@@ -221,13 +252,19 @@ bool validGenome(const Genome& genome);
 void clampGenome(Genome& genome);
 
 // The genes as text: one character per gene, in order, from kGeneAlphabet (level 0 is
-// '0', 10 'A', 36 'a', 62 '_', 63 '+'). decodeGenes reads a word back: missing genes at
-// the end keep their neutral level and characters past the last gene are ignored (words
-// from older and newer versions both read); a character that isn't a level of its gene
-// fails. The family isn't in the word: CreatureDb::genomeWord puts its id in front.
+// '0', 10 'A', 36 'a', 62 '_', 63 '+'): the kBaseGenes first, then the fearsome ones up to
+// the last that isn't neutral (so a creature without them has the word it always had).
+// decodeGenes reads a word back: missing genes at the end keep their neutral level and
+// characters past the last gene are ignored (words from older and newer versions both
+// read); a character that isn't a level of its gene fails. The family isn't in the word:
+// CreatureDb::genomeWord puts its id in front.
+// setGene sets one gene by its name (geneInfo's) to a level, for command lines and data:
+// false if there is no such gene or the level isn't one of its levels.
 inline constexpr std::string_view kGeneAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_+";
 std::string encodeGenes(const Genome& genome);
 bool decodeGenes(std::string_view word, Genome& genome);
+std::optional<Gene> geneNamed(std::string_view name);
+bool setGene(Genome& genome, std::string_view name, int level);
 
 // --- what the genes say ----------------------------------------------------------------------------
 
@@ -251,6 +288,17 @@ struct CreatureForm {
     // Each slot's element gene, 0 where the creature has no such part (see slotPresent).
     std::array<std::uint8_t, kElementSlots> elements{};
     int aspect = 0;
+    // The fearsome parts, each 0 (none: the creature as the genes above make it) .. 1.
+    float fierce = 0.0f;      // the face
+    float teeth = 0.0f;       // the row of teeth
+    float crown = 0.0f;       // more pairs of horns
+    float chinSpikes = 0.0f;
+    float claws = 0.0f;
+    float plates = 0.0f;      // the belly's
+    float spineRun = 0.0f;    // how far past the neck the spines run on
+    int wingSkin = 0;         // 0: the wings' color; else a palette entry + 1
+    TailTipStyle tailTip = TailTipStyle::None;
+    float tailTipSize = 0.0f;
 
     const PartForm& part(CreaturePartKind kind) const { return parts[static_cast<std::size_t>(kind)]; }
 };

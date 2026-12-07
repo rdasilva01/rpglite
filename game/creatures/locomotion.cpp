@@ -29,7 +29,8 @@ LegRead readLeg(const SkeletonLimb& l) {
     float full = 0.0f;
     for (int i = 0; i < l.segments; ++i) full += l.length[static_cast<std::size_t>(i)];
     const float standing = length(l.joint[static_cast<std::size_t>(l.segments)] - l.joint[0]);
-    const float fold = full > 1e-5f ? engine::clamp(1.0f - standing / full, 0.0f, 1.0f) : 0.0f;
+    // (On a body with a leg bent outward: as it would stand without that, Skeleton's `fold`.)
+    const float fold = l.fold >= 0.0f ? l.fold : (full > 1e-5f ? engine::clamp(1.0f - standing / full, 0.0f, 1.0f) : 0.0f);
     const float stout = full > 1e-5f ? 0.5f * (l.thick[0] + l.thick[1]) / full : 0.2f;
     r.hip = std::max(l.joint[0].y, 0.02f);
     r.spring = fold * engine::clamp(std::sqrt(stout / 0.2f), 0.7f, 1.3f);
