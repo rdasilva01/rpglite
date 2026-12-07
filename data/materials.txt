@@ -124,8 +124,8 @@ palette awning_sky    Cream     Sky       SkyLight      Blue
 palette awning_mint   Cream     Mint      MintLight     Moss
 palette awning_butter Cream     Yellow    Butter        Ochre
 # creatures: wool, fur and feathers (data/creatures.txt names them)
-# Creature coats: one per palette color (base, shade, highlight, ink), shared by the
-# fur_, feathers_ and wool_ materials of that color (workspace/pets1/scripts/gen_coat_materials.py wrote them).
+# Creature coats: one per palette color (base, shade, highlight, ink), shared by the fur_,
+# feathers_, wool_ and scales_ materials of that color.
 palette coat_black         Black         Slate         Stone         Black
 palette coat_cream         Cream         StoneLight    PeachLight    Black
 palette coat_skylight      SkyLight      Sky           Cream         Black
@@ -628,9 +628,13 @@ material fairy_wing fairy_wing
 # --- creatures -----------------------------------------------------------------
 # Mapped onto round shapes like clothes (0.5 m per tile). Wool: small curls; fur: short
 # strokes down the body; feathers: small scales.
-# Coats, in every palette color: the creature builder asks for fur_<color>, feathers_<color>
-# and wool_<color> (lowercase palette names) by the genome's coat and color genes. Fur: short
-# strokes down the body; feathers: small scales; wool: small curls.
+# Coats, in every palette color: the creature builder asks for fur_<color>, feathers_<color>,
+# scales_<color> and wool_<color> (lowercase palette names) by the genome's coat and color
+# genes. Fur: short strokes down the body; feathers: small arcs; wool: small curls; scales:
+# single dark pixels in staggered rows (every fourth pixel of every other row: a diagonal
+# of stripes with its odd rows taken out again) and a few glints. Nothing in it is bigger
+# than a pixel, so it reads as scales on a lizard and on a drake alike: a lattice of
+# diamonds looked like argyle on a big body.
 material fur_black coat_black
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -645,6 +649,12 @@ material wool_black coat_black
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_black coat_black
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_cream coat_cream
   fill 0
@@ -661,6 +671,12 @@ material wool_cream coat_cream
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_cream coat_cream
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_skylight coat_skylight
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -675,6 +691,12 @@ material wool_skylight coat_skylight
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_skylight coat_skylight
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_sky coat_sky
   fill 0
@@ -691,6 +713,12 @@ material wool_sky coat_sky
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_sky coat_sky
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_blue coat_blue
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -705,6 +733,12 @@ material wool_blue coat_blue
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_blue coat_blue
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_denim coat_denim
   fill 0
@@ -721,6 +755,12 @@ material wool_denim coat_denim
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_denim coat_denim
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_lavenderlight coat_lavenderlight
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -735,6 +775,12 @@ material wool_lavenderlight coat_lavenderlight
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_lavenderlight coat_lavenderlight
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_lavender coat_lavender
   fill 0
@@ -751,6 +797,12 @@ material wool_lavender coat_lavender
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_lavender coat_lavender
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_violet coat_violet
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -765,6 +817,12 @@ material wool_violet coat_violet
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_violet coat_violet
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_pinklight coat_pinklight
   fill 0
@@ -781,6 +839,12 @@ material wool_pinklight coat_pinklight
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_pinklight coat_pinklight
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_pink coat_pink
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -795,6 +859,12 @@ material wool_pink coat_pink
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_pink coat_pink
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_rose coat_rose
   fill 0
@@ -811,6 +881,12 @@ material wool_rose coat_rose
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_rose coat_rose
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_peachlight coat_peachlight
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -825,6 +901,12 @@ material wool_peachlight coat_peachlight
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_peachlight coat_peachlight
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_peach coat_peach
   fill 0
@@ -841,6 +923,12 @@ material wool_peach coat_peach
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_peach coat_peach
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_clay coat_clay
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -855,6 +943,12 @@ material wool_clay coat_clay
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_clay coat_clay
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_butter coat_butter
   fill 0
@@ -871,6 +965,12 @@ material wool_butter coat_butter
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_butter coat_butter
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_yellow coat_yellow
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -885,6 +985,12 @@ material wool_yellow coat_yellow
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_yellow coat_yellow
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_ochre coat_ochre
   fill 0
@@ -901,6 +1007,12 @@ material wool_ochre coat_ochre
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_ochre coat_ochre
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_mintlight coat_mintlight
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -915,6 +1027,12 @@ material wool_mintlight coat_mintlight
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_mintlight coat_mintlight
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_mint coat_mint
   fill 0
@@ -931,6 +1049,12 @@ material wool_mint coat_mint
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_mint coat_mint
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_grass coat_grass
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -945,6 +1069,12 @@ material wool_grass coat_grass
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_grass coat_grass
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_moss coat_moss
   fill 0
@@ -961,6 +1091,12 @@ material wool_moss coat_moss
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_moss coat_moss
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_forest coat_forest
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -975,6 +1111,12 @@ material wool_forest coat_forest
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_forest coat_forest
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_sand coat_sand
   fill 0
@@ -991,6 +1133,12 @@ material wool_sand coat_sand
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_sand coat_sand
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_dirt coat_dirt
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -1005,6 +1153,12 @@ material wool_dirt coat_dirt
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_dirt coat_dirt
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_bark coat_bark
   fill 0
@@ -1021,6 +1175,12 @@ material wool_bark coat_bark
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_bark coat_bark
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_umber coat_umber
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -1035,6 +1195,12 @@ material wool_umber coat_umber
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_umber coat_umber
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_stonelight coat_stonelight
   fill 0
@@ -1051,6 +1217,12 @@ material wool_stonelight coat_stonelight
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_stonelight coat_stonelight
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_stone coat_stone
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -1066,6 +1238,12 @@ material wool_stone coat_stone
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
 
+material scales_stone coat_stone
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
+
 material fur_slate coat_slate
   fill 0
   strokes count=28 len=2 dir=v | ink:1
@@ -1080,6 +1258,12 @@ material wool_slate coat_slate
   fill 0
   dots spacing=8 radius=1 jitter=1 | ink:1
   speckle density=0.05 seed=3 | ink:2
+
+material scales_slate coat_slate
+  fill 0
+  stripes period=4 width=1 dir=/ | ink:1
+  stripes period=2 width=1 dir=h | ink:0
+  speckle density=0.04 seed=3 | ink:2
 
 material fur_wolf fur_wolf
   fill 0

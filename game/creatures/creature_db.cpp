@@ -14,7 +14,8 @@ namespace rpg {
 namespace {
 
 constexpr std::string_view kKinds[] = {"animal", "monster"};
-constexpr std::string_view kCoats[] = {"plain", "fur", "feathers"};
+constexpr std::string_view kCoatNames[] = {"plain", "fur", "feathers", "scales"};
+static_assert(std::size(kCoatNames) == static_cast<std::size_t>(kCoats));
 constexpr std::string_view kTempers[] = {"passive", "skittish", "neutral", "aggressive"};
 constexpr std::string_view kGroups[] = {"alone", "herd", "flock", "pack"};
 constexpr std::string_view kGrounds[] = {"grass", "dirt", "sand", "rock", "snow"};
@@ -143,7 +144,7 @@ std::string_view elementPartName(ElementPart part) {
 
 std::string_view coatName(Coat coat) {
     const auto i = static_cast<std::size_t>(coat);
-    return i < std::size(kCoats) ? kCoats[i] : "";
+    return i < std::size(kCoatNames) ? kCoatNames[i] : "";
 }
 
 std::string coatMaterial(std::string_view coat, Pal color) {
@@ -154,7 +155,10 @@ std::string coatMaterial(std::string_view coat, Pal color) {
 bool CreatureDef::fierce() const {
     int legs = 0;
     for (int k = 0; k < skeleton.limbs; ++k) legs += skeleton.limb[static_cast<std::size_t>(k)].kind == LimbKind::Leg ? 1 : 0;
-    return temper == Temper::Aggressive && legs >= 2;
+    // (...or one of a kind that always shows its fangs.)
+    const FamilyPart* teeth = part(CreaturePartKind::Tusks);
+    const bool fanged = teeth && teeth->chance >= 1.0f && !teeth->styles.empty() && teeth->styles.front() == static_cast<std::uint8_t>(TuskStyle::Fangs);
+    return legs >= 2 && (temper == Temper::Aggressive || fanged);
 }
 
 CreatureColor CreatureDef::colorSource(CreatureColor part, int look) const {
@@ -228,6 +232,27 @@ public:
                 errors_.push_back(at + "creature '" + r.family + "' has a kind already");
             } else {
                 out_.species_[static_cast<std::size_t>(f)].animal = r.kind;
+            }
+        }
+        // ...and so do the families a band always has an animal of.
+        for (const BandRef& r : always_) {
+            const int f = out_.indexOf(r.family);
+            const std::string at = "line " + std::to_string(r.line) + ": ";
+            if (f < 0) {
+                errors_.push_back(at + "unknown creature '" + r.family + "'");
+            } else if (out_.species_[static_cast<std::size_t>(f)].animal == AnimalKind::None) {
+                errors_.push_back(at + "creature '" + r.family + "' has no kind (a `kind` line names the families animals are based on)");
+            } else if (out_.species_[static_cast<std::size_t>(f)].settlements == SettlementRule::Near) {
+                errors_.push_back(at + "creature '" + r.family + "' lives near settlements: no world animal is based on it");
+            } else if (!out_.species_[static_cast<std::size_t>(f)].inRange(out_.world_.bands[r.band].from)) {
+                errors_.push_back(at + "creature '" + r.family + "' doesn't live that near the spawn (its `range`)");
+            } else {
+                out_.world_.bands[r.band].always.push_back(f);
+            }
+        }
+        for (const WorldBand& band : out_.world_.bands) {
+            if (static_cast<int>(band.always.size()) > band.animals) {
+                errors_.push_back("the band from " + shortNumber(band.from) + " m names more families than it has animals");
             }
         }
         std::stable_sort(out_.world_.bands.begin(), out_.world_.bands.end(),
@@ -332,6 +357,12 @@ private:
         std::string family;
     };
     std::vector<KindRef> kinds_;
+    struct BandRef {
+        int line = 0;
+        std::size_t band = 0;  // as the bands were read (they are sorted after these are resolved)
+        std::string family;
+    };
+    std::vector<BandRef> always_;
 
     // --- each world's own animals ---
     void worldKey(std::string_view key, const std::vector<std::string_view>& words) {
@@ -347,12 +378,13 @@ private:
         } else if (key == "band") {
             WorldBand band;
             float count = 0.0f;
-            if (words.size() != 4) return error("expected 'band <from meters> <wild 0..2> <animals>'");
+            if (words.size() < 4) return error("expected 'band <from meters> <wild 0..2> <animals> [<creature> ...]'");
             if (!number(words[1], 0.0f, 100000.0f, band.from, "a distance") || !number(words[2], 0.0f, 2.0f, band.wild, "a wildness") ||
                 !number(words[3], 0.0f, 64.0f, count, "a count")) {
                 return;
             }
             band.animals = static_cast<int>(count);
+            for (std::size_t i = 4; i < words.size(); ++i) always_.push_back({line_, w.bands.size(), std::string(words[i])});
             w.bands.push_back(band);
         } else if (key == "share") {
             if (words.size() != 4) return error("expected 'share <at the spawn> <far out> <by meters>'");
@@ -369,7 +401,7 @@ private:
             if (words.size() != 3) return error("expected 'chaos <from meters> <share>'");
             if (number(words[1], 0.0f, 1000000.0f, w.chaosFrom, "a distance")) number(words[2], 0.0f, 1.0f, w.chaosShare, "a share");
         } else {
-            error("unknown world key '" + std::string(key) + "' (kind band share mix chaos)");
+            error("unknown world key '" + std::string(key) + "' (kind band share mix recolor chaos)");
         }
     }
 
@@ -602,7 +634,7 @@ private:
             if (!r || r->lo < 0.4f || r->hi > 2.7f) return error("expected 'vary <min>-<max>' within 0.4-2.7");
             c.varyMin = r->lo, c.varyMax = r->hi;
         } else if (key == "coat") {
-            word(words, kCoats, "coat", [&](int i) { c.coat = static_cast<Coat>(i); });
+            word(words, kCoatNames, "coat", [&](int i) { c.coat = static_cast<Coat>(i); });
         } else if (key == "paint") {
             if (words.size() < 2) return error("expected 'paint <part>=<color>[|<color>...] ...'");
             paints(std::span(words).subspan(1), c.paints);
@@ -648,6 +680,27 @@ private:
         } else if (key == "weight") {
             if (words.size() != 2) return error("expected 'weight <number>'");
             number(words[1], 0.0f, 1000.0f, c.weight, "a weight");
+        } else if (key == "range") {
+            if (words.size() != 2 && words.size() != 3) return error("expected 'range <from meters> [<to meters>]'");
+            float from = 0.0f, to = 0.0f;
+            if (!number(words[1], 0.0f, 1000000.0f, from, "a distance")) return;
+            if (words.size() == 3) {
+                if (!number(words[2], 1.0f, 1000000.0f, to, "a distance")) return;
+                if (to <= from) return error("expected 'range <from meters> [<to meters>]', the end past the start");
+            }
+            c.rangeFrom = from, c.rangeTo = to;
+        } else if (key == "keeps") {
+            if (words.size() < 2) return error("expected 'keeps <share 0..1> [<part> ...]'");
+            if (!number(words[1], 0.0f, 1.0f, c.keeps, "a share")) return;
+            c.keptParts = 0;
+            for (std::size_t i = 2; i < words.size(); ++i) {
+                int kind = -1;
+                for (std::size_t k = 0; k < kCreaturePartKinds; ++k) {
+                    if (creaturePartKindName(static_cast<CreaturePartKind>(k)) == words[i]) kind = static_cast<int>(k);
+                }
+                if (kind < 0) return error("unknown part '" + std::string(words[i]) + "'");
+                c.keptParts = static_cast<std::uint16_t>(c.keptParts | (1u << kind));
+            }
         } else if (key == "loot") {
             if (words.size() != 2) return error("expected 'loot <table>'");
             c.loot = std::string(words[1]);
@@ -661,7 +714,7 @@ private:
         } else {
             error("unknown creature key '" + std::string(key) +
                   "' (name kind body spread vary coat paint look feature rare elemental affinity speed health attack temper "
-                  "senses group roam habitat settlements weight loot solid grazes swims)");
+                  "senses group roam habitat settlements weight range keeps loot solid grazes swims)");
         }
     }
 

@@ -149,8 +149,9 @@ Locomotion locomotionOf(const Skeleton& sk) {
         const Vec3 along = jointAt(std::max(trunkEnd, 1)) - jointAt(0);
         const float pitch = std::atan2(along.y, -along.z);
         m.upright = m.legs == 1 ? smooth(0.7f, 1.15f, pitch) : 0.0f;
-        // Splay: legs rooted out at the body's sides, not under it, along a spine much longer than they are.
-        m.sprawl = m.legs >= 2 ? smooth(0.75f, 1.0f, side) * smooth(-0.3f, 0.3f, set) * smooth(2.0f, 4.0f, trunk / m.leg) : 0.0f;
+        // Splay: legs rooted out at the body's sides, not under it, along a spine longer than they are
+        // (a stubby lizard's trunk is about twice its hip's height).
+        m.sprawl = m.legs >= 2 ? smooth(0.75f, 1.0f, side) * smooth(-0.3f, 0.3f, set) * smooth(1.0f, 2.0f, trunk / m.leg) : 0.0f;
         m.scuttle = m.legs >= 3 ? 1.0f : 0.0f;
         m.hopHeight = (0.18f + 0.55f * m.spring) * (jointAt(0).y + deep);
         m.pace = std::sqrt(m.leg) * (1.0f - 0.2f * m.heavy) * (1.0f + 0.3f * m.hop * m.spring);
@@ -175,8 +176,8 @@ Locomotion locomotionOf(const Skeleton& sk) {
         m.manner = m.bounce >= m.slither && m.bounce >= m.inch ? Manner::Bounce : (m.slither >= m.inch ? Manner::Slither : Manner::Inch);
     } else if (m.hop > 0.5f) {
         m.manner = Manner::Hop;
-    } else if (m.legs >= 3) {
-        m.manner = Manner::Scuttle;
+    } else if (m.legs >= 3 || m.sprawl > 0.5f) {
+        m.manner = Manner::Scuttle;  // tripods, or a lizard's legs out at its sides
     } else if (m.waddle > 0.5f) {
         m.manner = Manner::Waddle;
     } else if (m.legs == 1 && m.upright > 0.5f) {

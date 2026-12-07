@@ -42,6 +42,11 @@ struct BestiaryPage {
     float run = -1.0f;
     float speed = 0.0f;
     bool moving() const { return run >= 0.0f || speed > 0.0f; }
+    // Held: every creature keeps this much (0..1) of one moment instead of idling freely:
+    // wary, gathering to strike, striking, hit, dead, or (a winding body) turning.
+    enum class Hold : std::uint8_t { None, Alert, Windup, Strike, Hurt, Dead, Bend };
+    Hold hold = Hold::None;
+    float held = 1.0f;
 };
 std::string_view bestiaryPageName(BestiaryPage::Kind kind);
 
@@ -116,6 +121,8 @@ private:
     float pitch_ = 0.45f;  // the camera looks down this much
     bool turning_ = false;
     float run_ = -1.0f, speed_ = 0.0f;  // the page's moving (BestiaryPage)
+    BestiaryPage::Hold hold_ = BestiaryPage::Hold::None;  // ...and what it holds
+    float held_ = 1.0f;
     engine::Vec3 travel_, prevTravel_;  // how far the lawn has run
     float speedOf(const Entry& e) const;
 };

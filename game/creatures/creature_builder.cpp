@@ -19,6 +19,8 @@ using engine::Vec2;
 using engine::Vec3;
 
 constexpr std::uint8_t kDetail = engine::kVertexNoOutline;
+constexpr float kArmDepth = 1.0f / kWingFan;  // a bat wing's arm is built as flat as its fan is shut: round when the wing is open
+constexpr float kInkedFang = 0.016f;  // a fang at least this thick at its root (meters, at size 1) wears the ink outline
 const Vec3 kRight{1.0f, 0.0f, 0.0f};
 float sq(float v) {
     return v * v;
@@ -49,6 +51,21 @@ Mat4 frame(Vec3 at, Vec3 x, Vec3 y, Vec3 z) {
     m.at(0, 2) = z.x, m.at(1, 2) = z.y, m.at(2, 2) = z.z;
     m.at(0, 3) = at.x, m.at(1, 3) = at.y, m.at(2, 3) = at.z;
     return m;
+}
+
+// Where a skinning matrix (or a blend of two) takes a point from: its inverse applied to `p`.
+Vec3 unskinned(const Mat4& m, Vec3 p) {
+    const Vec3 x{m.at(0, 0), m.at(1, 0), m.at(2, 0)}, y{m.at(0, 1), m.at(1, 1), m.at(2, 1)}, z{m.at(0, 2), m.at(1, 2), m.at(2, 2)};
+    const Vec3 d = p - Vec3{m.at(0, 3), m.at(1, 3), m.at(2, 3)};
+    const float det = engine::dot(x, engine::cross(y, z));
+    if (std::fabs(det) < 1e-9f) return p;
+    return Vec3{engine::dot(d, engine::cross(y, z)), engine::dot(x, engine::cross(d, z)), engine::dot(x, engine::cross(y, d))} * (1.0f / det);
+}
+// The rest-pose normal such a matrix turns into `n` (engine::skinNormal moves normals by the
+// cofactor, so it is the transpose applied), unnormalized.
+Vec3 unskinnedNormal(const Mat4& m, Vec3 n) {
+    return {m.at(0, 0) * n.x + m.at(1, 0) * n.y + m.at(2, 0) * n.z, m.at(0, 1) * n.x + m.at(1, 1) * n.y + m.at(2, 1) * n.z,
+            m.at(0, 2) * n.x + m.at(1, 2) * n.y + m.at(2, 2) * n.z};
 }
 
 int segmentsFor(float radius) {
@@ -86,6 +103,9 @@ CreatureShape shapeOf(const Skeleton& sk, const CreatureForm& form) {
     s.legPairs = sk.legPairs;
     for (std::size_t i = 0; i < sk.joints.size() && i < s.joints.size(); ++i) s.joints[i] = sk.joints[i];
     s.head = sk.skull, s.forward = sk.forward;
+    for (const SkeletonLimb& l : sk.limbs) {
+        if (l.membrane) s.wingFan = kWingFan;
+    }
     if (form.part(CreaturePartKind::Ears)) {
         s.earR = static_cast<int>(sk.rig.size());
         s.earL = s.earR + 1;
@@ -106,6 +126,7 @@ CreatureShape shapeOf(const Skeleton& sk, const CreatureForm& form) {
         front = std::min(front, j.at.z - reach), back = std::max(back, j.at.z + reach);
         wide = std::max(wide, j.w);
         if (i < sk.spineBones) torso = std::max(torso, j.w), clear = std::min(clear, j.at.y - j.h);
+        if (i <= sk.spineBones && i <= kMaxSpineBones) s.girth[static_cast<std::size_t>(i)] = j.w;
     }
     float behind = back;
     for (const Vec3& t : sk.tailJoints) behind = std::max(behind, t.z);
@@ -225,7 +246,7 @@ private:
     int layer(const std::string& name) const { return !name.empty() && layerOf_ ? layerOf_(name) : -1; }
     Surface flat(Pal c) const { return engine::flatSurface(engine::toRgba8(color(c))); }
     Surface skinOf(CreatureColor part) const { return flat(pal(part)); }
-    // A part the coat covers: fur or feathers in its color.
+    // A part the coat covers: fur, feathers or scales in its color.
     Surface coatOf(CreatureColor part, float tile = 0.5f) const {
         const Pal c = pal(part);
         const int l = f_.coat == Coat::Plain ? -1 : layer(coatMaterial(coatName(f_.coat), c));
@@ -248,7 +269,7 @@ private:
         return paint(c, f_.coat == Coat::Plain ? -1 : layer(coatMaterial(coatName(f_.coat), c)));
     }
     int flatPaint(CreatureColor part) { return paint(pal(part), -1); }
-    // A mark on the coat: the coat's own fur or feathers in another color.
+    // A mark on the coat: the coat's own fur, feathers or scales in another color.
     int markPaint(Pal c) { return paint(c, f_.coat == Coat::Plain ? -1 : layer(coatMaterial(coatName(f_.coat), c))); }
     static void zone(SkinChain& chain, float from, int paint, int belly = -1) {
         if (belly == paint) belly = -1;
@@ -417,13 +438,18 @@ private:
         // A coat of fire glows toward the belly, one of water is countershaded: a light underside.
         const ElementDef& coat = slotElement(ElementSlot::Coat);
         const bool lit = elementOf(ElementSlot::Coat) > 0 && (coat.shape == ElementShape::Flames || coat.shape == ElementShape::Fins);
-        zone(spine, 0.0f, body, lit ? markPaint(coat.colors[1]) : coatPaint(CreatureColor::Belly));
-        zone(spine, sk_.napeAt - 0.2f, coatPaint(CreatureColor::Head));
-        if (muzzle_) zone(spine, sk_.skullAt + 0.75f, coatPaint(CreatureColor::Snout));
+        // Scales: the underside is smooth skin in the belly's color, from the chin to the tail's tip.
+        const bool scaled = f_.coat == Coat::Scales;
+        const int under = lit ? markPaint(coat.colors[1]) : scaled ? flatPaint(CreatureColor::Belly) : coatPaint(CreatureColor::Belly);
+        const int along = scaled ? under : -1;
+        zone(spine, 0.0f, body, under);
+        zone(spine, sk_.napeAt - 0.2f, coatPaint(CreatureColor::Head), along);
+        if (muzzle_) zone(spine, sk_.skullAt + 0.75f, coatPaint(CreatureColor::Snout), along);
         if (sk_.tailChain >= 0) {
             SkinChain& tail = chains_[static_cast<std::size_t>(sk_.tailChain)];
-            zone(tail, 0.0f, coatPaint(CreatureColor::Tail));
-            zone(tail, 0.66f * static_cast<float>(sk_.tailBones), coatPaint(CreatureColor::Tip));
+            tail.belly = 2.1f;
+            zone(tail, 0.0f, coatPaint(CreatureColor::Tail), along);
+            zone(tail, 0.66f * static_cast<float>(sk_.tailBones), coatPaint(CreatureColor::Tip), along);
         }
         for (const SkeletonLimb& l : sk_.limbs) {
             if (l.chain < 0) continue;
@@ -735,6 +761,16 @@ private:
                 mirrorFrom(from);
                 break;
             }
+            case NoseStyle::Nostrils: {
+                // A reptile's: two small dark slits up on the end of the muzzle (a flat face: under the eyes).
+                const float k = muzzle_ ? std::min(0.07f * n, 0.3f * tip.w) : 0.05f * n;
+                const Mark from = mark();
+                const Vec3 at = muzzle_ ? skin_.surface(sk_.nose - sk_.forward * (0.2f * tip.w), sk_.forward * 0.55f + sk_.up + kRight * 0.6f)
+                                        : onHead({0.14f, -0.2f, -1.0f});
+                decal(at, 0.55f * k, k, Pal::Black, 0.5f, 0.002f);
+                mirrorFrom(from);
+                break;
+            }
             default: {
                 if (!muzzle_) break;  // a button nose wants a muzzle to sit on
                 const Vec3 at = skin_.surface(sk_.nose, sk_.forward + sk_.up * 0.55f);
@@ -804,7 +840,9 @@ private:
         mirrorFrom(from);
     }
 
-    // Tusks curve up from the sides of the mouth; fangs hang from it.
+    // Tusks curve up from the sides of the mouth; fangs hang from it. Small ones are drawn
+    // without the ink line, which would swallow them; a big mouth's fangs (a drake's) are
+    // thick enough to wear it, so they show in its outline from far off.
     void tusks() {
         const PartForm& f = part(CreaturePartKind::Tusks);
         if (!f) return;
@@ -817,7 +855,9 @@ private:
             const Vec3 along = lerp(root.at, sk_.nose, fangs ? 0.8f : 0.55f);
             if (fangs) {
                 const Vec3 at = skin_.surface(along, headDir({0.5f, -1.0f, 0.0f}));
-                taper(sk_.head, at + sk_.up * (0.06f * hr), headDir({0.05f, -1.0f, -0.1f}), 0.26f * hr, 0.07f * hr, 0.0f, ivory, sk_.forward, 1.0f, kDetail);
+                const float thick = 0.07f * hr;
+                taper(sk_.head, at + sk_.up * (0.06f * hr), headDir({0.05f, -1.0f, -0.1f}), 0.26f * hr, thick, 0.0f, ivory, sk_.forward, 1.0f,
+                      thick >= kInkedFang ? std::uint8_t{0} : kDetail);
             } else {
                 const Vec3 at = skin_.surface(along, headDir({1.0f, -0.3f, 0.0f}));
                 taper(sk_.head, at - kRight * (0.06f * hr), headDir({0.45f, 1.0f, -0.35f}), 0.36f * hr, 0.075f * hr, 0.0f, ivory, sk_.forward, 1.0f, kDetail);
@@ -866,17 +906,374 @@ private:
         }
     }
 
+    // A dragon's hand: fingers from the wrist with a membrane between them, its trailing edge
+    // scalloped from tip to tip. `at` is the wrist, `toward` where the hand's bone runs (the
+    // leading finger follows it; the fan hangs under that), `reach` the leading finger's
+    // length and `depth` how far down the open fan hangs. It is built shut: pressed up under
+    // the leading finger to 1 / kWingFan of its depth, a leaf along the flank drooping a
+    // little toward its tip, and the pose opens it by scaling the wing along Y (batWingPose),
+    // the hand pitching up as it does so the leading finger rises. So the same pieces are
+    // the folded wing and the sail. It ends at the last finger, whose tip (as built) it
+    // returns: from there in, the skin goes on to the body (wingSail).
+    Vec3 batHand(int bone, Vec3 at, Vec3 toward, float reach, float depth, float thick, const Surface& membrane, const Surface& finger) {
+        constexpr float kShut = 1.0f / kWingFan;
+        Vec3 ahead{toward.x, 0.0f, toward.z};
+        ahead = length(ahead) > 1e-4f ? normalize(ahead) : Vec3{0.0f, 0.0f, 1.0f};
+        const Vec3 out = normalize(Vec3{ahead.z, 0.0f, -ahead.x});  // off the flank
+        // u along the leading finger (in reaches), v down the fan (in depths), as it is open.
+        const auto place = [&](Vec2 p) {
+            return at + ahead * (p.x * reach) + Vec3{0.0f, -kFanDroop * p.x * reach - p.y * depth * kShut, 0.0f};
+        };
+        constexpr Vec2 kTips[] = {{1.0f, 0.03f}, {0.92f, 0.5f}, {0.6f, 0.84f}, {0.16f, 1.0f}};
+        constexpr Vec2 kHub{0.3f, 0.3f};
+        constexpr int kScallop = 5;
+        // The rim, round from the wrist: out along the leading finger, tip to tip in arcs that
+        // sag toward the wrist, and back up the last finger.
+        std::vector<Vec2> rim;
+        rim.push_back({0.0f, 0.0f});
+        for (const float t : {0.34f, 0.67f}) rim.push_back({kTips[0].x * t, kTips[0].y * t - 0.012f});
+        const auto arc = [&](Vec2 a, Vec2 b, float sag) {
+            const Vec2 c = (a + b) * (0.5f * (1.0f - sag));  // (the wrist is the origin)
+            for (int i = 0; i < kScallop; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(kScallop), s = 1.0f - t;
+                rim.push_back(a * (s * s) + c * (2.0f * s * t) + b * (t * t));
+            }
+        };
+        for (std::size_t i = 0; i + 1 < std::size(kTips); ++i) arc(kTips[i], kTips[i + 1], 0.3f);
+        rim.push_back(kTips[std::size(kTips) - 1]);
+        const int n = static_cast<int>(rim.size());
+        const float sheet = std::max(0.3f * thick, 0.006f);
+        const engine::Rgba8 rgb = membrane.color;
+        const auto first = static_cast<std::uint32_t>(out_.mesh.vertices.size());
+        const auto push = [&](Vec3 p, Vec3 normal, std::uint8_t ink) {
+            engine::SkinnedVertex v;
+            v.position = p;
+            v.normal = normalize(normal);
+            v.uv = {0.0f, 0.0f};
+            v.layer = -1.0f;
+            v.color = {rgb.r, rgb.g, rgb.b, ink};
+            v.bone = v.bone2 = static_cast<std::uint8_t>(bone);
+            out_.mesh.vertices.push_back(v);
+        };
+        // Each side: the hub, a ring just inside the rim (flat, like the hub), the rim (its
+        // normals turned outward, so the edge is round and the ink follows it: only the rim
+        // is inked, so a folded wing's leaves draw no lines between them).
+        for (const float side : {1.0f, -1.0f}) {
+            const Vec3 face = out * side, lift = out * (0.5f * sheet * side);
+            push(place(kHub) + lift, face, 255);
+            for (int i = 0; i < n; ++i) push(place(rim[static_cast<std::size_t>(i)] * 0.86f + kHub * 0.14f) + lift, face, 255);
+            for (int i = 0; i < n; ++i) {
+                const Vec3 before = place(rim[static_cast<std::size_t>((i + n - 1) % n)]), after = place(rim[static_cast<std::size_t>((i + 1) % n)]);
+                Vec3 edge = cross(after - before, out);
+                if (dot(edge, place(rim[static_cast<std::size_t>(i)]) - place(kHub)) < 0.0f) edge = edge * -1.0f;
+                push(place(rim[static_cast<std::size_t>(i)]) + lift, face * 0.6f + normalize(edge), 0);
+            }
+        }
+        const auto per = static_cast<std::uint32_t>(1 + 2 * n);
+        const auto tri = [&](std::uint32_t i, std::uint32_t j, std::uint32_t k, Vec3 facing) {
+            const Vec3 p = out_.mesh.vertices[i].position, q = out_.mesh.vertices[j].position, r = out_.mesh.vertices[k].position;
+            if (dot(cross(q - p, r - p), facing) < 0.0f) std::swap(j, k);
+            out_.mesh.indices.insert(out_.mesh.indices.end(), {i, j, k});
+        };
+        for (std::uint32_t s = 0; s < 2; ++s) {
+            const std::uint32_t hub = first + s * per, inner = hub + 1, outer = inner + static_cast<std::uint32_t>(n);
+            const Vec3 face = out * (s == 0 ? 1.0f : -1.0f);
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(n); ++i) {
+                const std::uint32_t j = (i + 1) % static_cast<std::uint32_t>(n);
+                tri(hub, inner + i, inner + j, face);
+                tri(inner + i, outer + i, outer + j, face);
+                tri(inner + i, outer + j, inner + j, face);
+            }
+        }
+        // The edge between the two sides.
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(n); ++i) {
+            const std::uint32_t j = (i + 1) % static_cast<std::uint32_t>(n);
+            const std::uint32_t a = first + 1 + static_cast<std::uint32_t>(n) + i, b = first + 1 + static_cast<std::uint32_t>(n) + j;
+            const Vec3 middle = (out_.mesh.vertices[a].position + out_.mesh.vertices[b].position) * 0.5f;
+            const Vec3 outward = middle - place(kHub);
+            tri(a, b, b + per, outward);
+            tri(a, b + per, a + per, outward);
+        }
+        // The fingers: flat rods while the fan is shut, round when it is open. The leading
+        // one is the wing's edge; the others lie on the skin and draw no line on it.
+        const float knuckle = std::max(0.42f * thick, 0.008f);
+        for (std::size_t i = 0; i < std::size(kTips); ++i) {
+            const Vec3 tip = place(kTips[i]), run = tip - at;
+            const float thin = i == 0 ? 1.0f : 0.72f;
+            taper(bone, at, run, length(run), knuckle * thin, 0.3f * knuckle * thin, finger, {0.0f, 1.0f, 0.0f}, kShut, i == 0 ? 0 : kDetail);
+        }
+        // ...and a claw on the wrist, hooked forward: short and stout, so it is a claw from
+        // any side and not a sliver.
+        const Vec3 hook = place({-0.1f, -0.11f * reach / std::max(depth, 1e-4f)}) - at;
+        taper(bone, at, hook, length(hook), 1.25f * knuckle, 0.0f, skinOf(CreatureColor::Horns), {0.0f, 1.0f, 0.0f}, 2.0f * kShut);
+        return place(kTips[std::size(kTips) - 1]);
+    }
+
+    // Every bone's skinning matrix with the bat wings spread wide (batWingPose).
+    std::vector<Mat4> wingsSpread() const {
+        engine::Pose pose(out_.rig.size());
+        for (const SkeletonLimb& l : sk_.limbs) {
+            if (!l.membrane) continue;
+            const BatWingPose wide = batWingPose(l, 1.0f);
+            for (int i = 0; i < l.segments; ++i) {
+                const Vec3 turn = wide.turn[static_cast<std::size_t>(i)];
+                pose.rotation[static_cast<std::size_t>(l.right[static_cast<std::size_t>(i)])] = turn;
+                pose.rotation[static_cast<std::size_t>(l.left[static_cast<std::size_t>(i)])] = engine::mirrorRotation(turn);
+            }
+            pose.scale[static_cast<std::size_t>(l.right[0])] = pose.scale[static_cast<std::size_t>(l.left[0])] = wide.scale;
+            if (l.segments > 1) {
+                const auto hand = static_cast<std::size_t>(l.segments - 1);
+                pose.scale[static_cast<std::size_t>(l.right[hand])] = pose.scale[static_cast<std::size_t>(l.left[hand])] = wide.hand;
+            }
+        }
+        std::vector<Mat4> transforms(out_.rig.size()), skin(out_.rig.size());
+        engine::boneTransforms(out_.rig, pose, transforms);
+        engine::skinMatrices(out_.rig, transforms, skin);
+        return skin;
+    }
+
+    // A sheet of skin stretched between bones: a thin closed sail through `rim`, a ring of
+    // points given where they are with the wings spread (`spread`: wingsSpread), each
+    // following a bone. It is laid out spread, where it is seen, with its faces flat, its
+    // rim rounded so the ink follows it, and its normals right; every vertex is then taken
+    // back to where its bone has it at rest. So folding the wing folds the sail up with it:
+    // nothing is keyed. `faces` are its flat's triangles, by their points' places in the rim
+    // (either way round). Only the rim is inked: folded, the flats of its leaves lie on each
+    // other, and a line on them would show between them.
+    struct SailPoint {
+        Vec3 at;
+        int bone = 0;
+        std::uint8_t ink = 0;  // how much thinner the outline is here (255: none)
+        float inset = 0.14f;   // how far in from it the flat of the sail begins, toward the middle
+    };
+    void sail(const std::vector<Mat4>& spread, const std::vector<SailPoint>& rim, const std::vector<std::array<std::uint32_t, 3>>& faces,
+              float sheet, engine::Rgba8 rgb) {
+        const auto count = static_cast<std::uint32_t>(rim.size());
+        if (count < 3) return;
+        const auto at = [&](std::uint32_t i) { return rim[i % count].at; };
+        Vec3 middle{}, whole{};
+        for (const SailPoint& p : rim) middle += p.at;
+        middle = middle * (1.0f / static_cast<float>(count));
+        for (std::uint32_t i = 0; i < count; ++i) whole += cross(at(i) - middle, at(i + 1) - middle);  // which way round the rim goes
+        std::vector<Vec3> normal(count);
+        for (const std::array<std::uint32_t, 3>& f : faces) {
+            Vec3 face = cross(at(f[1]) - at(f[0]), at(f[2]) - at(f[0]));  // (by area)
+            if (dot(face, whole) < 0.0f) face = face * -1.0f;
+            for (const std::uint32_t i : f) normal[i] += face;
+        }
+        for (Vec3& v : normal) v = length(v) > 1e-12f ? normalize(v) : (length(whole) > 1e-12f ? normalize(whole) : Vec3{0.0f, 1.0f, 0.0f});
+
+        const auto first = static_cast<std::uint32_t>(out_.mesh.vertices.size());
+        std::vector<Vec3> placed;  // where each vertex is spread: what the faces' winding goes by
+        const auto push = [&](const SailPoint& p, Vec3 where, Vec3 facing, std::uint8_t ink) {
+            const Mat4& m = spread[static_cast<std::size_t>(p.bone)];
+            engine::SkinnedVertex v;
+            v.position = unskinned(m, where);
+            v.normal = normalize(unskinnedNormal(m, facing));
+            v.uv = {0.0f, 0.0f};
+            v.layer = -1.0f;
+            v.color = {rgb.r, rgb.g, rgb.b, ink};
+            v.bone = v.bone2 = static_cast<std::uint8_t>(p.bone);
+            out_.mesh.vertices.push_back(v);
+            placed.push_back(where);
+        };
+        for (const float side : {1.0f, -1.0f}) {
+            for (std::uint32_t i = 0; i < count; ++i) {  // the flat of it, just inside the rim
+                const Vec3 face = normal[i] * side;
+                push(rim[i], lerp(rim[i].at, middle, rim[i].inset) + face * (0.5f * sheet), face, 255);
+            }
+            for (std::uint32_t i = 0; i < count; ++i) {  // the rim
+                const Vec3 face = normal[i] * side;
+                Vec3 edge = cross(at(i + 1) - at(i + count - 1), normal[i]);
+                edge = length(edge) > 1e-12f ? normalize(edge) : Vec3{};
+                if (dot(edge, rim[i].at - middle) < 0.0f) edge = edge * -1.0f;
+                push(rim[i], rim[i].at + face * (0.5f * sheet), face * 0.6f + edge, rim[i].ink);
+            }
+        }
+        const std::uint32_t per = 2 * count;
+        const auto tri = [&](std::uint32_t i, std::uint32_t j, std::uint32_t k, Vec3 facing) {
+            if (dot(cross(placed[j] - placed[i], placed[k] - placed[i]), facing) < 0.0f) std::swap(j, k);
+            out_.mesh.indices.insert(out_.mesh.indices.end(), {first + i, first + j, first + k});
+        };
+        for (std::uint32_t s = 0; s < 2; ++s) {
+            const std::uint32_t inner = s * per, outer = inner + count;
+            const float side = s == 0 ? 1.0f : -1.0f;
+            for (const std::array<std::uint32_t, 3>& f : faces) tri(inner + f[0], inner + f[1], inner + f[2], (normal[f[0]] + normal[f[1]] + normal[f[2]]) * side);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const std::uint32_t j = (i + 1) % count;
+                const Vec3 facing = (normal[i] + normal[j]) * side;
+                tri(inner + i, outer + i, outer + j, facing);
+                tri(inner + i, outer + j, inner + j, facing);
+            }
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {  // the edge between the two sides
+            const std::uint32_t j = (i + 1) % count, a = count + i, b = count + j;
+            const Vec3 outward = (placed[a] + placed[b]) * 0.5f - middle;
+            tri(a, b, b + per, outward);
+            tri(a, b + per, a + per, outward);
+        }
+    }
+
+    // A bat wing's skin from its hand back to the body, so the wing is one sail from the
+    // flank out: from the last finger (the wrist `roots[hand]` and that finger's tip, as
+    // built) to the flank behind the shoulder, and between the arm and the body. Its back
+    // edge sags from the fingertip to the flank like the hand's scallops. Its two points on
+    // the body follow the body; every other one follows the bone of the wing it hangs under
+    // when the wing is spread, so folding the wing folds the sail up between its arm and
+    // its hand like the leaves of a screen, pressed shut with them, and spreading draws it
+    // out. It is cut where its back edge passes under each joint, and its faces keep to one
+    // leaf each (a joint's two leaves share the line under it, their hinge), so folded it is
+    // flat leaves lying on each other with nothing stretched across from one to the next.
+    void wingSail(const SkeletonLimb& l, const std::array<Vec3, kMaxLimbSegments>& roots, Vec3 leadTip, Vec3 lastTip, float sheet) {
+        const std::vector<Mat4> spread = wingsSpread();
+        const int hand = l.segments - 1;
+        const auto bone = [&](int i) { return l.right[static_cast<std::size_t>(i)]; };
+        const auto opened = [&](int i, Vec3 p) { return transformPoint(spread[static_cast<std::size_t>(bone(i))], p); };
+        const Vec3 wrist = opened(hand, roots[static_cast<std::size_t>(hand)]), tip = opened(hand, lastTip);
+        // Where the sail's back edge comes in: the flank behind the shoulder, under the
+        // folded hand `kRoot` of the way to its tip (a little lower, `kLow` of the way round
+        // to the belly), where the gathered fan is still deep: the folded wing lies over it
+        // and over the edge that runs up from there to the arm.
+        constexpr float kRoot = 0.6f, kLow = 0.05f;
+        const Vec3 under = lerp(roots[static_cast<std::size_t>(hand)], leadTip, kRoot);
+        Along there = along(0.0f);
+        for (float u = 0.0f; u <= static_cast<float>(l.at) + 1e-3f; u += 0.05f) {
+            const Along a = along(u);
+            if (std::fabs(a.at.z - under.z) < std::fabs(there.at.z - under.z)) there = a;
+        }
+        Vec3 out = under - there.at;
+        out = out - there.axis * dot(out, there.axis);
+        out = length(out) > 1e-4f ? normalize(out) : kRight;
+        const Vec3 flank = skin_.surface(there.at, normalize(lerp(out, there.up * -1.0f, kLow)));
+        // ...and its front edge: the skin where the spread arm leaves the body.
+        const Vec3 armpit = opened(0, roots[0]);
+        const Vec3 shoulder = skin_.surface({0.0f, armpit.y, armpit.z}, kRight);
+        // The bone a point of the spread sail hangs under: the furthest one out whose joint
+        // it is beyond, as that bone lies folded.
+        const auto under_ = [&](Vec3 p) {
+            for (int i = hand; i >= 1; --i) {
+                const Vec3 run = l.joint[static_cast<std::size_t>(i + 1)] - l.joint[static_cast<std::size_t>(i)];
+                const Vec3 folded = unskinned(spread[static_cast<std::size_t>(bone(i))], p);
+                if (dot(folded - roots[static_cast<std::size_t>(i)], run) >= 0.0f) return bone(i);
+            }
+            return bone(0);
+        };
+
+        // Its back edge, flank (0) to fingertip (1).
+        const Vec3 pull = lerp((flank + tip) * 0.5f, wrist, 0.28f);
+        const auto edge = [&](float t) { return flank * ((1.0f - t) * (1.0f - t)) + pull * (2.0f * (1.0f - t) * t) + tip * (t * t); };
+        const auto leafOf = [&](Vec3 p) {
+            const int on = under_(p);
+            for (int i = hand; i >= 1; --i)
+                if (bone(i) == on) return i;
+            return 0;
+        };
+        // A point past the elbow, laid flat in its leaf of the screen (the upright plane its
+        // bone lies in, folded): off it, it would stand out from the folded wing. As it lies
+        // folded.
+        const auto inLeaf = [&](int i, Vec3 p) {
+            const Vec3 run = l.joint[static_cast<std::size_t>(i + 1)] - l.joint[static_cast<std::size_t>(i)];
+            const Vec3 face = normalize(Vec3{run.z, 0.0f, -run.x});
+            const Vec3 folded = unskinned(spread[static_cast<std::size_t>(bone(i))], p);
+            return folded - face * dot(folded - roots[static_cast<std::size_t>(i)], face);
+        };
+        struct Hung {
+            float t;
+            int leaf;       // the bone it follows
+            int towards;    // ...and the leaf its faces belong with (a cut: the one further out)
+            Vec3 at;        // spread
+        };
+        std::vector<Hung> hung;
+        constexpr int kSag = 6;
+        std::array<float, kMaxLimbSegments> cut{};
+        for (int j = 1; j <= hand; ++j) {  // where it passes under joint j: from there out it hangs under bone j
+            cut[static_cast<std::size_t>(j)] = -1.0f;
+            if (leafOf(edge(0.0f)) >= j) continue;  // (the flank is past it already)
+            float lo = 0.0f, hi = 1.0f;
+            for (int step = 0; step < 24; ++step) {
+                const float mid = 0.5f * (lo + hi);
+                (leafOf(edge(mid)) >= j ? hi : lo) = mid;
+            }
+            if (hi > 1.0f - 0.02f || hi < 0.02f) continue;
+            cut[static_cast<std::size_t>(j)] = hi;
+            // On the hinge itself: the upright line through the joint, which both its leaves
+            // turn about, so it is as still for the bone before as for the one after.
+            Vec3 on = inLeaf(j, edge(hi));
+            on.x = l.joint[static_cast<std::size_t>(j)].x, on.z = l.joint[static_cast<std::size_t>(j)].z;
+            hung.push_back({hi, j - 1, j, transformPoint(spread[static_cast<std::size_t>(bone(j - 1))], on)});
+        }
+        for (int k = 1; k < kSag; ++k) {
+            const float t = static_cast<float>(k) / static_cast<float>(kSag);
+            bool close = false;
+            for (int j = 1; j <= hand; ++j) close = close || std::fabs(t - cut[static_cast<std::size_t>(j)]) < 0.07f;
+            if (close) continue;  // (a cut does for it)
+            Vec3 at = edge(t);
+            const int i = leafOf(at);
+            if (i >= 1) at = transformPoint(spread[static_cast<std::size_t>(bone(i))], inLeaf(i, at));
+            hung.push_back({t, i, i, at});
+        }
+        std::sort(hung.begin(), hung.end(), [](const Hung& a, const Hung& b) { return a.t < b.t; });
+
+        // Round the rim: the arm from the wrist in (its joints, then where it leaves the
+        // body), the flank, and the back edge out to the fingertip.
+        std::vector<SailPoint> rim;
+        rim.push_back({wrist, bone(hand), 255});
+        for (int i = hand - 1; i >= 1; --i) rim.push_back({opened(i, roots[static_cast<std::size_t>(i)]), bone(i), 255});
+        rim.push_back({shoulder, l.parent, 255, 0.0f});
+        const auto top = static_cast<std::uint32_t>(rim.size() - 1);  // the arm's points are 0 .. top
+        rim.push_back({flank, there.bone, 255, 0.0f});
+        for (const Hung& h : hung) {
+            const auto ink = static_cast<std::uint8_t>(std::lround(255.0f * engine::clamp(1.0f - 3.0f * h.t, 0.0f, 1.0f)));  // (the line comes in from the body)
+            rim.push_back({h.at, bone(h.leaf), ink, h.leaf != h.towards ? 0.0f : h.leaf == 0 || h.leaf == hand ? 0.14f : 0.05f});
+        }
+        rim.push_back({tip, bone(hand), 0});
+        // Its faces, from the fingertip in: each point of the back edge with the next and the
+        // joint of its leaf it is nearer (under the hand: the wrist), the arm's stretch between
+        // two joints with the point where the faces change from one to the other.
+        const auto last = static_cast<std::uint32_t>(rim.size() - 1);
+        const auto joint = [&](std::uint32_t q) -> std::uint32_t {  // the arm's point a point of the back edge goes with
+            if (q == top + 1) return top;                           // (the flank: the shoulder)
+            if (q == last || hand == 0) return 0;
+            const Hung& h = hung[q - top - 2];
+            if (h.towards == hand) return 0;
+            const auto outer = static_cast<std::uint32_t>(hand - 1 - h.towards), inner = outer + 1;
+            if (h.leaf != h.towards) return inner;                  // (a cut: its joint)
+            const Vec3 a = rim[outer].at, b = rim[inner].at;
+            return dot(h.at - a, b - a) > 0.5f * dot(b - a, b - a) ? inner : outer;
+        };
+        std::vector<std::array<std::uint32_t, 3>> faces;
+        std::uint32_t a = 0;
+        for (std::uint32_t p = last; p > top + 1; --p) {
+            const std::uint32_t q = p - 1;
+            for (const std::uint32_t want = std::max(a, joint(q)); a < want; ++a) faces.push_back({a, a + 1, p});
+            faces.push_back({a, p, q});
+        }
+        for (; a < top; ++a) faces.push_back({a, a + 1, top + 1});
+        sail(spread, rim, faces, sheet, engine::toRgba8(color(pal(CreatureColor::Wings))));
+    }
+
     // Wings: their own pieces on the wing limbs' bones, lying folded along the body.
     void wings() {
         PartForm f = part(CreaturePartKind::Wings);
         if (!f) f.style = static_cast<int>(WingStyle::Feather);
-        const Surface wing = coatOf(CreatureColor::Wings), inner = skinOf(CreatureColor::Inner), arm = skinOf(CreatureColor::Feet);
+        const Surface wing = coatOf(CreatureColor::Wings), inner = skinOf(CreatureColor::Inner);
         for (const SkeletonLimb& l : sk_.limbs) {
             if (l.kind != LimbKind::Wing) continue;
             // How far the flank is beyond the shoulder the wing hangs from: it lies on it.
             const Vec3 hip = l.joint[0];
-            const float flank = std::max(skin_.surface(hip, kRight).x - hip.x, 0.0f);
+            const bool bat = l.membrane;
+            // (A wing of skin's joints are out on the flank already: its hinges are where it lies.)
+            const float flank = bat ? 0.0f : std::max(skin_.surface(hip, kRight).x - hip.x, 0.0f);
             const Mark from = mark();
+            if (bat) {
+                // Its shoulder: a mound on the body, from the skin out to the joint.
+                const Vec3 skin = skin_.surface({0.0f, hip.y, hip.z}, kRight);
+                const float r = 0.75f * l.thick[0];
+                ellipsoid(l.parent, engine::translation((skin + hip) * 0.5f), {0.5f * std::max(hip.x - skin.x, 0.0f) + r, 0.8f * r, 1.3f * r}, coatOf(CreatureColor::Body));
+            }
+            std::array<Vec3, kMaxLimbSegments> roots{};  // (a bat wing's joints, out on the flank)
+            Vec3 leadTip{}, lastTip{};
+            float arm = 0.0f;  // (a bat wing's, shoulder to wrist)
             for (int i = 0; i < l.segments; ++i) {
                 const Vec3 a = l.joint[static_cast<std::size_t>(i)], b = l.joint[static_cast<std::size_t>(i + 1)];
                 const Vec3 d = b - a;
@@ -887,14 +1284,47 @@ private:
                 // As deep as its size says, but a folded wing never trails on the ground.
                 const float room = (std::min(a.y, b.y) - 0.02f) / 1.2f;
                 const float tall = std::max(std::min(1.9f * thick * f.size, room), 0.5f * thick), thin = 0.42f * thick + 0.008f;
-                const Mat4 on = orient(a + kRight * (flank + 0.4f * thin), d, kRight);  // x up the wing, y along it, z out
+                const Mat4 on = orient(a + kRight * (bat ? 0.0f : flank + 0.4f * thin), d, kRight);  // x up the wing, y along it, z out
                 lieWidth_ = std::max(lieWidth_, std::max(a.x, b.x) + flank + 1.4f * thin);
                 const auto at = [&](float up, float along, float out) { return on * engine::translation({up, along, out}); };
-                switch (static_cast<WingStyle>(f.style)) {
-                    case WingStyle::Bat:
-                        limb(bone, transformPoint(on, {0.0f, 0.0f, 0.0f}), transformPoint(on, {0.0f, len, 0.0f}), 0.5f * thick, arm);
-                        ellipsoid(bone, at(-0.75f * tall, 0.5f * len, 0.0f), {0.85f * tall, 0.6f * len, 0.5f * thin}, wing);
+                switch (bat ? WingStyle::Bat : static_cast<WingStyle>(f.style)) {
+                    case WingStyle::Bat: {
+                        // The arm, and at its end the hand: the last segment is the fan. (The
+                        // hand a sheet's thickness further out, so it lies over the sail folded
+                        // under it.)
+                        const float sheet = std::max(0.3f * l.thick[static_cast<std::size_t>(l.segments - 1)], 0.006f);
+                        const Vec3 root = transformPoint(on, {0.0f, 0.0f, 0.0f}) + kRight * (last && i > 0 ? sheet : 0.0f);
+                        roots[static_cast<std::size_t>(i)] = root;
+                        if (!last) {
+                            // (A strap on the flank while the wing is shut, as flat as the fan:
+                            // spread, it is the wing's thick leading edge.)
+                            const float r = 0.45f * thick;
+                            const std::size_t before = out_.mesh.vertices.size();
+                            ellipsoid(bone, orient(root + d * 0.5f, d, {0.0f, 1.0f, 0.0f}), {kWingArmFlat * thick, 0.5f * len + 0.9f * r, kArmDepth * r},
+                                      coatOf(CreatureColor::Body));
+                            // (Its ink is its upper side's: under it hangs the sail, where a line
+                            // would cut along the wing.)
+                            for (std::size_t v = before; v < out_.mesh.vertices.size(); ++v) {
+                                const float under = (root.y - out_.mesh.vertices[v].position.y) / (kArmDepth * r);
+                                out_.mesh.vertices[v].color.a = static_cast<std::uint8_t>(std::lround(255.0f * engine::clamp(0.3f + 2.0f * under, 0.0f, 1.0f)));
+                            }
+                            arm += len;
+                            break;
+                        }
+                        // As long as the wing's size says, and open no deeper than keeps its lowest
+                        // fingertip off the ground at the bottom of a beat.
+                        const float reach = len * (0.6f + 0.4f * f.size);
+                        const float dip = (arm + 0.3f * reach) * std::sin(std::max(kWingBeat - kWingRaise, 0.0f));
+                        const float depth = std::min(kFanDepth * reach, std::max(a.y - dip - 0.06f, 0.3f * reach));
+                        lastTip = batHand(bone, root, d, reach, depth, thick, skinOf(CreatureColor::Wings), skinOf(CreatureColor::Body));
+                        leadTip = root + normalize(Vec3{d.x, 0.0f, d.z}) * reach;
+                        const float whole = arm + reach;
+                        // (How far out, and how high at the top of a beat: the body's own rise at a
+                        // run counted in.)
+                        out_.shape.wingSpan = std::max({out_.shape.wingSpan, hip.x + flank + whole,
+                                                        hip.y + whole * (std::sin(kWingRaise + kWingBeat) + 0.1f) + kFanRise * reach});
                         break;
+                    }
                     case WingStyle::Fairy:
                         ellipsoid(bone, at(0.45f * tall, 0.55f * len, 0.0f) * engine::rotationZ(0.3f), {0.8f * tall, 0.62f * len, 0.4f * thin}, wing);
                         ellipsoid(bone, at(0.5f * tall, 0.62f * len, 0.3f * thin) * engine::rotationZ(0.3f), {0.36f * tall, 0.26f * len, 0.3f * thin}, inner, kDetail);
@@ -909,6 +1339,7 @@ private:
                         break;
                 }
             }
+            if (bat) wingSail(l, roots, leadTip, lastTip, std::max(0.3f * l.thick[static_cast<std::size_t>(l.segments - 1)], 0.006f));
             mirrorFrom(from);
         }
     }
@@ -1154,6 +1585,40 @@ private:
 };
 
 }  // namespace
+
+BatWingPose batWingPose(const SkeletonLimb& l, float spread) {
+    BatWingPose p;
+    const int hand = std::max(l.segments, 1) - 1;
+    // A wing folded in a Z doesn't open all its joints in step: the forearm leads, the upper
+    // arm follows and the hand comes round last, so the wrist swings out from the flank
+    // behind the shoulder and stays behind it all the way, the hand trailing back along the
+    // body. Half open, the wing is held back beside the flank, not out beside the neck.
+    const auto share = [&](int i) {
+        if (hand < 2) return spread;
+        return i == 1 ? 1.0f - (1.0f - spread) * (1.0f - spread) : spread * spread;
+    };
+    float before = 0.0f;  // how far the bone before has turned from where it lies folded
+    for (int i = 0; i <= hand; ++i) {
+        const Vec3 run = l.joint[static_cast<std::size_t>(i + 1)] - l.joint[static_cast<std::size_t>(i)];
+        const float folded = std::atan2(run.x, run.z);  // from straight back, round to its side
+        const float open = kWingSwing + (hand > 0 ? kWingUnfold * static_cast<float>(i) / static_cast<float>(hand) : 0.0f);
+        const float turned = (open - folded) * share(i);
+        p.turn[static_cast<std::size_t>(i)] = {0.0f, turned - before, 0.0f};
+        before = turned;
+    }
+    p.turn[0].z = kWingRaise * spread;
+    // How deep the hand's fan hangs, of how it is built (the fingers spread late: the arm
+    // unfolds first, with the hand still gathered), and what hangs from the arm before it.
+    const float fan = engine::lerp(kWingGather, kWingFan, spread * spread);
+    p.scale.y = hand > 0 ? engine::lerp(kWingTuck, kWingFan, spread) : fan;
+    p.hand.y = fan / p.scale.y;
+    // The hand pitches up as the wing opens: its leading finger droops while it's shut and
+    // rises kFanRise when open. (Under the first bone's scale, which deepens the pitch too;
+    // a wing of one bone is pitched after its own scale.)
+    const float pitch = hand > 0 ? kFanRise / kWingFan + kFanDroop : kFanRise + kWingFan * kFanDroop;
+    p.turn[static_cast<std::size_t>(hand)].x = -std::atan(pitch) * spread;
+    return p;
+}
 
 float lightness(Pal c) {
     const engine::Rgb8 rgb = color(c);

@@ -185,6 +185,7 @@ void drive(const CreatureBuild& b, std::span<const Stretch> stretches, See&& see
     PlayerState body, prevBody;
     CreatureMotion motion, prevMotion;
     float stride = b.shape.stride, time = 0.0f;
+    motion.stride = stride;  // (as the simulation has it from a creature's first tick)
     engine::Pose pose;
     BoneMatrices transforms, skin;
     for (const Stretch& s : stretches) {
@@ -367,6 +368,21 @@ TEST_CASE("locomotion: the families' ways of going fall out of their skeletons")
         CHECK(m.sprawl < 0.05f);
         CHECK(m.spring < 0.3f);
     }
+    // The reptiles. A lizard's legs stand out at the sides of a long low body: it scuttles, its
+    // spine bending with the steps, and never bounds. A snake has none: it winds along. A
+    // drake's are under it: it walks and gallops, and its big wings are no legs.
+    CHECK(of("lizard").legs == 2);
+    CHECK(of("lizard").manner == Manner::Scuttle);
+    CHECK(of("lizard").sprawl > 0.7f);
+    CHECK(of("lizard").hop < 0.05f);
+    CHECK(of("snake").legs == 0);
+    CHECK(of("snake").manner == Manner::Slither);
+    CHECK(of("snake").slither > 0.9f);
+    CHECK(of("snake").wave > 0.5f * of("snake").length);
+    CHECK(of("drake").legs == 2);
+    CHECK(of("drake").manner == Manner::Walk);
+    CHECK(of("drake").sprawl < 0.05f);
+    CHECK(of("drake").flutter > 0.9f);
     // A cow and a boar lumber, a sheep is in between, a deer, a fox, a wolf and a goat are light.
     for (const char* heavy : {"cow", "boar"}) {
         CHECK(of(heavy).heavy > 0.6f);
@@ -409,8 +425,9 @@ TEST_CASE("locomotion: bodies nobody wrote a family for move as their skeletons 
     CHECK(beetle.legs == 3);
     CHECK(beetle.manner == Manner::Scuttle);
     CHECK(beetle.scuttle > 0.9f);
-    // Legs out at the sides of a long low spine: it walks, bending from side to side.
-    CHECK(lizard.manner == Manner::Walk);
+    // Legs out at the sides of a long low spine: it scuttles, bending from side to side (no
+    // tripods: `scuttle` is the three pairs' share).
+    CHECK(lizard.manner == Manner::Scuttle);
     CHECK(lizard.sprawl > 0.5f);
     CHECK(lizard.hop < 0.05f);
     // An upright spine over one pair of long legs strides; fold those legs and it hops.
@@ -511,7 +528,7 @@ TEST_CASE("locomotion: planted feet don't slide, walking or running, on any body
         const float walk = speedAt(b.shape.move, 0.1f), run = speedAt(b.shape.move, 0.9f);
         bodies.push_back({name, std::move(b), walk, run});
     }
-    CHECK(bodies.size() == 16);
+    CHECK(bodies.size() == 18);  // (the lizard and the drake among them; the snake has no feet)
     for (const Body& body : bodies) {
         for (const float speed : {body.walk, body.run}) {
             const Footing f = footing(body.build, speed);
@@ -520,6 +537,186 @@ TEST_CASE("locomotion: planted feet don't slide, walking or running, on any body
             CHECK(f.slide < 0.08f);          // the foot stays where it is
             CHECK(f.above < 0.05f * leg);    // and it is on the ground then
         }
+    }
+}
+
+// How well a winding body keeps to its track: of what its joints (the spine's and the
+// tail's, but the skull) cover over the ground at a steady speed, the share that is
+// sideways to the body there (0: every joint goes where the one ahead of it went), and how
+// far the body swings to either side, against its length.
+struct Winding {
+    float slip = 0.0f, swing = 0.0f;
+};
+Winding winding(const CreatureBuild& b, float speed) {
+    const CreatureShape& sh = b.shape;
+    std::vector<int> chain;  // the tail's tip end first, the neck last
+    for (int i = sh.tailBones - 1; i >= 0; --i) chain.push_back(sh.tail[static_cast<std::size_t>(i)]);
+    for (int i = 1; i < sh.spineBones; ++i) chain.push_back(sh.spine[static_cast<std::size_t>(i)]);
+    std::vector<std::vector<Vec3>> frames;
+    const std::array<Stretch, 2> stretches = {Stretch{2.0f, speed}, Stretch{3.0f, speed}};
+    drive(b, stretches, [&](const Shown& f) {
+        if (f.time < 2.0f) return;
+        std::vector<Vec3> at;
+        for (const int bone : chain) at.push_back(f.position + engine::transformPoint((*f.transforms)[static_cast<std::size_t>(bone)], {}));
+        frames.push_back(std::move(at));
+    });
+    Winding out;
+    float sideways = 0.0f, went = 0.0f;
+    for (std::size_t i = 1; i < frames.size(); ++i) {
+        for (std::size_t k = 1; k + 1 < chain.size(); ++k) {
+            const Vec3 d = frames[i][k] - frames[i - 1][k];
+            Vec3 along = frames[i][k + 1] - frames[i][k - 1];
+            along.y = 0.0f;
+            along = normalize(along);
+            const Vec3 flat{d.x, 0.0f, d.z};
+            sideways += engine::length(flat - along * dot(flat, along));
+            went += engine::length(flat);
+            out.swing = std::max(out.swing, std::fabs(frames[i][k].x));
+        }
+    }
+    out.slip = went > 0.0f ? sideways / went : 1.0f;
+    out.swing /= std::max(sh.move.length, 1e-3f);
+    return out;
+}
+
+TEST_CASE("locomotion: a winding body follows its track, rears to strike and lies flat when it dies") {
+    struct Body {
+        std::string name;
+        CreatureBuild build;
+        float walk, run;
+    };
+    std::vector<Body> bodies;
+    for (const CreatureDef& def : gameDb().species()) {
+        CreatureBuild b = buildCreature(baseGenome(def), gameDb(), {});
+        if (b.shape.legPairs == 0 && b.shape.move.slither > 0.5f) bodies.push_back({def.id, std::move(b), def.walkSpeed, def.runSpeed});
+    }
+    {
+        CreatureBuild b = buildBody(snakePlan());
+        const float walk = speedAt(b.shape.move, 0.1f), run = speedAt(b.shape.move, 0.9f);
+        bodies.push_back({"made snake", std::move(b), walk, run});
+    }
+    CHECK(bodies.size() == 2);  // the snake family, and the hand-typed one
+    for (const Body& body : bodies) {
+        const CreatureBuild& b = body.build;
+        const CreatureShape& sh = b.shape;
+        float girth = 0.0f;
+        for (int i = 0; i <= sh.spineBones; ++i) girth = std::max(girth, sh.girth[static_cast<std::size_t>(i)]);
+        // Going straight on, every joint goes where the one ahead of it went.
+        for (const float speed : {body.walk, body.run}) {
+            const Winding w = winding(b, speed);
+            INFO(body.name << " at " << speed << " m/s: slip " << w.slip << ", swing " << w.swing);
+            CHECK(w.slip < 0.12f);
+            CHECK(w.swing > 0.03f);  // and it does wind
+        }
+        // The line itself: joints a bone apart, bent to the inside of a turn at both ends.
+        CreatureMotion m;
+        m.walkAmount = 1.0f;
+        m.stride = sh.move.wave;
+        for (const float bend : {-1.0f, 0.0f, 1.0f}) {
+            float head = 0.0f, tail = 0.0f;
+            for (int k = 0; k < 16; ++k) {
+                m.walkPhase = engine::kTwoPi * static_cast<float>(k) / 16.0f;
+                m.bend = bend;
+                const WindingLine line = windingLine(sh, b.rig, m);
+                REQUIRE(line.count == sh.spineBones + 1 + (sh.tailBones > 0 ? sh.tailBones + 1 : 0));
+                for (int i = 1; i < line.count; ++i) {
+                    const auto a = static_cast<std::size_t>(i - 1), c = static_cast<std::size_t>(i);
+                    CHECK(line.z[c] < line.z[a]);  // it never doubles back
+                }
+                head += line.x[static_cast<std::size_t>(line.count - 1)] / 16.0f;
+                tail += line.x[0] / 16.0f;
+            }
+            INFO(body.name << " bend " << bend << ": head " << head << ", tail " << tail);
+            // (+ is a turn to its left, which is -x for a body facing -z. Its own place is
+            // nearer its head, so the tail lies further in.)
+            const float least = 0.02f * sh.move.length;
+            if (bend > 0.0f) CHECK((head < -least && tail < -4.0f * least));
+            if (bend < 0.0f) CHECK((head > least && tail > 4.0f * least));
+            if (bend == 0.0f) CHECK((std::fabs(head) < least && std::fabs(tail) < least));
+        }
+        // Gathering to strike it rears its head up, its tail still on the ground.
+        const auto extent = [&](const CreatureMotion& motion, float& low, float& high, float& headY) {
+            engine::Pose pose;
+            BoneMatrices transforms, skin;
+            animateCreature(sh, b.rig, motion, pose);
+            poseMatrices(b.rig, pose, transforms, skin);
+            low = 1e9f, high = -1e9f;
+            for (const engine::SkinnedVertex& v : b.mesh.vertices) {
+                const float y = engine::transformPoint(skin[v.bone], v.position).y;
+                low = std::min(low, y), high = std::max(high, y);
+            }
+            headY = engine::transformPoint(transforms[static_cast<std::size_t>(sh.headBone)], {}).y;
+        };
+        float low = 0.0f, high = 0.0f, headY = 0.0f, restHead = 0.0f;
+        CreatureMotion still;
+        extent(still, low, high, restHead);
+        CreatureMotion gather;
+        gather.windup = 1.0f;
+        extent(gather, low, high, headY);
+        {
+            INFO(body.name << " rearing: head " << headY << " from " << restHead << ", low " << low);
+            CHECK(headY > restHead + 1.5f * girth);
+            CHECK(low > -0.6f * girth);
+        }
+        // Lying still it rests in an S, not in a straight line: stretches of it lie well to
+        // the left of the line from its tail's tip to its head, others well to the right.
+        // Wary, the curves are tighter and the head is up. (`swing`: how far its stretches
+        // turn from that line, on average, radians.)
+        const auto curves = [&](const CreatureMotion& motion, float& swing, int& sides) {
+            const WindingLine line = windingLine(sh, b.rig, motion);
+            const auto last = static_cast<std::size_t>(line.count - 1);
+            const float whole = std::atan2(-(line.x[last] - line.x[0]), -(line.z[last] - line.z[0]));
+            bool left = false, right = false;
+            swing = 0.0f;
+            for (std::size_t i = 0; i < last; ++i) {
+                const float turn = std::atan2(-(line.x[i + 1] - line.x[i]), -(line.z[i + 1] - line.z[i])) - whole;
+                swing += std::fabs(turn) / static_cast<float>(last);
+                left = left || turn > 0.3f, right = right || turn < -0.3f;
+            }
+            sides = (left ? 1 : 0) + (right ? 1 : 0);
+        };
+        const auto headAt = [&](const CreatureMotion& motion) {
+            engine::Pose pose;
+            BoneMatrices transforms, skin;
+            animateCreature(sh, b.rig, motion, pose);
+            poseMatrices(b.rig, pose, transforms, skin);
+            return engine::transformPoint(transforms[static_cast<std::size_t>(sh.headBone)], {});
+        };
+        for (int k = 0; k < 8; ++k) {
+            CreatureMotion rest;
+            rest.walkPhase = engine::kTwoPi * static_cast<float>(k) / 8.0f;
+            float lazy = 0.0f, wound = 0.0f, straight = 0.0f;
+            int sides = 0, other = 0;
+            curves(rest, lazy, sides);
+            CreatureMotion wary = rest;
+            wary.alert = 1.0f;
+            curves(wary, wound, other);
+            // Striking, it straightens and its front shoots out: the head goes forward by a good
+            // part of its length while the tail's tip stays where it lay.
+            CreatureMotion coiled = wary, struck = wary;
+            coiled.windup = 1.0f;
+            struck.windup = 1.0f, struck.strike = 0.5f;
+            curves(struck, straight, other);
+            const Vec3 from = headAt(rest), drawn = headAt(coiled), out = headAt(struck);
+            INFO(body.name << " at phase " << k << ": lying, it swings " << lazy << " to " << sides << " sides, wary " << wound << ", striking "
+                           << straight << "; head z " << from.z << " resting, " << drawn.z << " drawn back, " << out.z << " struck");
+            CHECK(lazy > 0.3f);
+            CHECK(sides == 2);
+            CHECK(wound > 1.05f * lazy);
+            CHECK(headAt(wary).y > from.y + 0.5f * girth);
+            CHECK(straight < 0.4f * lazy);
+            CHECK(out.z < from.z - 0.12f * sh.move.length);
+            CHECK(out.z < drawn.z - 0.15f * sh.move.length);
+            CHECK(std::fabs(windingLine(sh, b.rig, struck).z[0] - windingLine(sh, b.rig, coiled).z[0]) < 1e-4f);
+        }
+        // Dead, it lies flat on the ground along the line it lay in.
+        CreatureMotion dead;
+        dead.dead = 1.0f;
+        dead.walkPhase = 1.3f;
+        extent(dead, low, high, headY);
+        INFO(body.name << " dead: " << low << " .. " << high << ", girth " << girth);
+        CHECK(low > -0.6f * girth);
+        CHECK(high < 3.2f * girth);
     }
 }
 

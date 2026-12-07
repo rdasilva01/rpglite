@@ -144,6 +144,27 @@ loot goat
   hide 1
   bone 1
 
+loot lizard
+  always scale 1
+  rolls 0-1
+  raw_meat 1
+  bone 1
+
+loot snake
+  always scale 1-2
+  rolls 0-1
+  fang 1
+  raw_meat 1
+
+loot drake
+  always scale 3-5
+  always fang 2
+  rolls 2
+  raw_meat 2 2-3
+  bone 2 2
+  hide 1
+  coin 1 5-12
+
 loot slime
   always slime_gel 1-2
   rolls 0-1

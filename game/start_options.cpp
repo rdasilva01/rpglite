@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/core/log.h"
@@ -63,7 +64,7 @@ constexpr std::string_view kTestOptions[] = {
     "--spawn-near-ore", "--autoharvest", "--reload-after", "--trade", "--coins", "--buy", "--sell", "--hover",
     "--move", "--forge", "--forge-script", "--forge-step", "--learn", "--record", "--shift", "--hurt",
     "--guide-unlock", "--equip", "--equip-every", "--keys", "--keys-step", "--genome", "--creatures-page",
-    "--creatures-turn", "--creatures-move", "--creatures-pitch",
+    "--creatures-turn", "--creatures-move", "--creatures-pitch", "--creatures-pose",
 };
 
 }  // namespace
@@ -259,6 +260,9 @@ bool parseStartOptions(int argc, char** argv, engine::AppConfig& config, RpgOpti
             options.creaturesPitch = static_cast<float>(std::atof(argv[++i]));  // degrees
         } else if (std::strcmp(arg, "--creatures-move") == 0 && hasValue) {
             options.creaturesMove = argv[++i];  // walk|trot|run|<m/s>
+            options.view = View::Creatures;
+        } else if (std::strcmp(arg, "--creatures-pose") == 0 && hasValue) {
+            options.creaturesPose = argv[++i];  // alert|windup|strike|hurt|dead|bend[:<amount>]
             options.view = View::Creatures;
         } else if (std::strcmp(arg, "--creatures-page") == 0 && hasValue) {
             // families | elements[:<family>] | strains[:<family>[:<regions>]] | rare: the Creatures view's page
@@ -1254,9 +1258,9 @@ void RpgApp::spawnNearCreature() {
         engine::logError("--spawn-near-creature: no creature '%s' in data/creatures.txt", options_.spawnNearCreature.c_str());
         return;
     }
-    const std::optional<SpawnGroup> group = nearestSpawnGroup(seed_, from, db, species, ofWorld ? 8000.0f : 4000.0f, animal);
+    const std::optional<SpawnGroup> group = nearestSpawnGroup(seed_, from, db, species, 8000.0f, animal);
     if (!group) {
-        engine::logError("--spawn-near-creature: no %s within %d km", options_.spawnNearCreature.c_str(), ofWorld ? 8 : 4);
+        engine::logError("--spawn-near-creature: no %s within 8 km", options_.spawnNearCreature.c_str());
         return;
     }
     species = group->species;
@@ -1471,6 +1475,20 @@ void RpgApp::applyCreaturesPage() {
     } else if (!options_.creaturesMove.empty()) {
         page.speed = static_cast<float>(std::atof(options_.creaturesMove.c_str()));
         if (page.speed <= 0.0f) engine::logError("--creatures-move expects walk, trot, run or a speed in m/s, got '%s'", options_.creaturesMove.c_str());
+    }
+    if (!options_.creaturesPose.empty()) {
+        const std::size_t colon = options_.creaturesPose.find(':');
+        const std::string what = options_.creaturesPose.substr(0, colon);
+        static constexpr std::pair<const char*, BestiaryPage::Hold> kHolds[] = {
+            {"alert", BestiaryPage::Hold::Alert}, {"windup", BestiaryPage::Hold::Windup}, {"strike", BestiaryPage::Hold::Strike},
+            {"hurt", BestiaryPage::Hold::Hurt},   {"dead", BestiaryPage::Hold::Dead},     {"bend", BestiaryPage::Hold::Bend}};
+        for (const auto& [name, hold] : kHolds) {
+            if (what == name) page.hold = hold;
+        }
+        if (page.hold == BestiaryPage::Hold::None) {
+            engine::logError("--creatures-pose expects alert, windup, strike, hurt, dead or bend, got '%s'", what.c_str());
+        }
+        if (colon != std::string::npos) page.held = engine::clamp(static_cast<float>(std::atof(options_.creaturesPose.c_str() + colon + 1)), -1.0f, 1.0f);
     }
     bestiaryPage_ = std::move(page);
     bestiaryDirty_ = true;

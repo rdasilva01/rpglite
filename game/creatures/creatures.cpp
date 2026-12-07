@@ -512,6 +512,19 @@ void Creatures::tick(float dt, const CreaturePlayer& player, const CreatureWorld
         const float want = strideAt(c.move, speed, c.scale);
         c.stride += (want - c.stride) * std::min(1.0f, (want > c.stride ? 30.0f : 8.0f) * dt);
         c.motion.stride = c.stride / c.scale;
+        if (c.move.slither > 0.0f) {
+            // A winding body lies along the path it came by: how hard that turns over its
+            // length (1: a quarter turn). Going straight on, the bend passes down the body
+            // and out at the tail; lying still, it stays in the curve it stopped in.
+            const float whole = std::max(c.move.length * c.scale, 0.05f);
+            const float turned = angleDelta(c.prevBody.facing, c.body.facing);
+            if (std::fabs(turned) > 1e-4f) {
+                const float went = std::max(speed * dt, 0.02f * whole);
+                approach(c.motion.bend, engine::clamp(turned * whole / (0.5f * engine::kPi * went), -1.0f, 1.0f), 5.0f, dt);
+            } else {
+                approach(c.motion.bend, 0.0f, speed / (0.5f * whole), dt);
+            }
+        }
         approach(c.motion.air, c.body.onGround ? 0.0f : 1.0f, c.body.onGround ? 18.0f : 10.0f, dt);
         approach(c.motion.graze, c.state == State::Graze ? 1.0f : 0.0f, 3.0f, dt);
         const bool afloat = def.swims && world.ground &&

@@ -173,20 +173,68 @@ void keepFace(Genome& g) {
     if (kept != pitch) g.set(Gene::HeadBend, g.value(Gene::HeadBend) + kept - pitch);
 }
 
-Genome strayGenome(const CreatureDb& db, int family, int other, float wild, std::uint32_t seed, int third, float recolor) {
+// One of a family's looks (by weight) and, of each part its typical creature has, one of
+// that part's styles: the typical genome wears the first of each.
+void pickVariant(Genome& g, const CreatureDef& def, std::uint32_t seed) {
+    const auto roll = [&](std::uint32_t salt) { return engine::unitFloat(engine::hashCombine(seed, salt)); };
+    const auto oneOf = [&](std::size_t n, std::uint32_t salt) {
+        return std::min(n - 1, static_cast<std::size_t>(roll(salt) * static_cast<float>(n)));
+    };
+    for (const FamilyPart& p : def.parts) {
+        if (p.rare || p.styles.size() < 2 || g[partStyleGene(p.kind)] == 0) continue;
+        g[partStyleGene(p.kind)] = p.styles[oneOf(p.styles.size(), 0x57E0u + static_cast<std::uint32_t>(p.kind))];
+    }
+    int look = 0;
+    if (def.looks.size() > 1) {
+        float total = 0.0f;
+        for (const CreatureLook& l : def.looks) total += l.weight;
+        float pick = roll(0x100Cu) * total;
+        look = static_cast<int>(def.looks.size()) - 1;
+        for (std::size_t i = 0; i < def.looks.size(); ++i) {
+            if (pick < def.looks[i].weight) {
+                look = static_cast<int>(i);
+                break;
+            }
+            pick -= def.looks[i].weight;
+        }
+    }
+    for (std::size_t c = 0; c < kCreatureColors; ++c) {
+        const auto part = static_cast<CreatureColor>(c);
+        const ColorPicks& picks = def.colors(part, look);
+        // (Parts that follow another one's color take the same pick of it.)
+        g[colorGene(part)] = picks[oneOf(picks.size(), 0xC010u + static_cast<std::uint32_t>(def.colorSource(part, look)))];
+    }
+}
+
+Genome strayGenome(const CreatureDb& db, int family, int other, float wild, std::uint32_t seed, int third, float recolor, bool wings) {
     if (family < 0 || family >= static_cast<int>(db.size())) return {};
+    const CreatureDef& def = db.species()[static_cast<std::size_t>(family)];
     const float w = std::clamp(wild, 0.0f, 1.0f);
     const float s = std::clamp(wild - 1.0f, 0.0f, 1.0f);  // past 1: how strange
     const auto known = [&](int f) { return f >= 0 && f < static_cast<int>(db.size()) && f != family; };
     const auto roll = [&](std::uint32_t salt) { return engine::unitFloat(engine::hashCombine(seed, salt)); };
     const auto typical = [&](int f) { return baseGenome(db.species()[static_cast<std::size_t>(f)]); };
     Genome g = typical(family);
+    // What its family holds on to: a share of its build, and the parts it names.
+    const float give = 1.0f - std::clamp(def.keeps, 0.0f, 1.0f);
+    if (w > kCrossFrom) pickVariant(g, def, engine::hashCombine(seed, 0x0A11u));
+    const Genome own = g;
     if (w > kCrossFrom && known(other)) {
-        CrossRule rule{0.25f * w + 0.15f * s, 0.4f * w + 0.2f * s, 0.45f * w + 0.3f * s, 0.25f};
-        rule.coatChance = recolor;
+        CrossRule rule{(0.25f * w + 0.15f * s) * give, (0.4f * w + 0.2f * s) * give, 0.45f * w + 0.3f * s, 0.25f};
+        // (A family that holds on to its build wears another's coat less often too.)
+        rule.coatChance = recolor < 0.0f || give >= 1.0f ? recolor : recolor * (0.4f + 0.6f * give);
         rule.keepParts = true;
         g = crossGenomes(g, typical(other), rule, engine::hashCombine(seed, 0xC2055u));
     }
+    const auto keepOwn = [&] {
+        for (std::size_t k = 0; k < kCreaturePartKinds; ++k) {
+            if (!((def.keptParts >> k) & 1u)) continue;
+            const auto kind = static_cast<CreaturePartKind>(k);
+            g[partStyleGene(kind)] = own[partStyleGene(kind)];
+            g[partSizeGene(kind)] = own[partSizeGene(kind)];
+        }
+    };
+    keepOwn();
     if (s > 0.0f) {
         // A part or two of a third family's, on the body as it is.
         if (known(third) && third != other) {
@@ -194,6 +242,7 @@ Genome strayGenome(const CreatureDb& db, int family, int other, float wild, std:
             rule.coatChance = 0.0f;
             rule.keepParts = true;
             g = crossGenomes(g, typical(third), rule, engine::hashCombine(seed, 0x3D1Bu));
+            keepOwn();
         }
         // Parts nobody gave it: one, two for the strangest.
         constexpr CreaturePartKind kExtras[] = {CreaturePartKind::Horns, CreaturePartKind::Crest, CreaturePartKind::Mane,
@@ -209,13 +258,12 @@ Genome strayGenome(const CreatureDb& db, int family, int other, float wild, std:
             g.set(partSizeGene(kind), 0.95f + 0.3f * roll(0xE8A0u + i));
             --extras;
         }
-        // Wings, on the strangest that have a pair of limbs to spare.
-        if (s > 0.5f && g[Gene::Wings] == 0 && roll(0x3195u) < 0.35f * s) {
+        // Wings, on the strangest that have a pair of limbs to spare (where they may have them).
+        if (wings && s > 0.5f && g[Gene::Wings] == 0 && roll(0x3195u) < 0.35f * s) {
             g.set(Gene::WingSize, 0.9f + 0.25f * roll(0x3196u));
-            if (growWings(g, g.value(Gene::WingSize))) {
-                const std::size_t styles = creaturePartStyles(CreaturePartKind::Wings).size();
-                g[Gene::Wings] = static_cast<std::uint8_t>(1U + engine::hashCombine(seed, 0x3197u) % (styles - 1));
-            }
+            const std::size_t styles = creaturePartStyles(CreaturePartKind::Wings).size();
+            g[Gene::Wings] = static_cast<std::uint8_t>(1U + engine::hashCombine(seed, 0x3197u) % (styles - 1));
+            if (!growWings(g, g.value(Gene::WingSize))) g[Gene::Wings] = 0;
         }
         // An element of its own, showing on a few of its parts: a base one, or a hybrid for
         // the strangest. Never one made of more than two (the prism): that one is bred, or a
@@ -235,9 +283,10 @@ Genome strayGenome(const CreatureDb& db, int family, int other, float wild, std:
             }
         }
     }
-    // Its build varies, but its head doesn't shrink far: a face is what makes it an animal.
+    // Its build varies (less, the more its family holds on to), but its head doesn't shrink
+    // far: a face is what makes it an animal.
     const Genome before = g;
-    g = varyBuild(g, 0.25f + 0.4f * w + 0.35f * s, engine::hashCombine(seed, 0x7A2Fu));
+    g = varyBuild(g, (0.25f + 0.4f * w + 0.35f * s) * (0.4f + 0.6f * give), engine::hashCombine(seed, 0x7A2Fu));
     const int skull = std::clamp<int>(g[Gene::Spine], 1, kMaxSpineBones) - 1;
     for (const Gene gene : {boneGene(skull, BoneGene::Width), boneGene(skull, BoneGene::Height)}) {
         g[gene] = static_cast<std::uint8_t>(std::max<int>(g[gene], before[gene] - 4));
@@ -346,12 +395,27 @@ bool growWings(Genome& g, float size) {
     LimbPlan& l = p.limb[static_cast<std::size_t>(p.limbs++)];
     l = {};
     l.kind = LimbKind::Wing;
-    l.at = at, l.segments = 2;
-    l.side = 0.7f, l.set = 0.55f;
-    l.length = {0.34f * body * size, 0.4f * body * size, 0.1f};
-    l.thick = {0.34f * thick, 0.22f * thick, 0.12f * thick, 0.1f * thick};
-    l.bend = {-40.0f, 0.0f};
-    l.rake = 14.0f, l.foot = 0.0f;
+    l.at = at, l.foot = 0.0f;
+    if (g[Gene::Wings] == static_cast<std::uint8_t>(WingStyle::Bat)) {
+        // A wing of skin: an upper arm, a forearm and a hand, which folds in a Z (LimbPlan::
+        // membrane). The hand is about as long as the body behind the shoulder, so the folded
+        // wing ends at the rump.
+        float trunk = 0.0f;
+        for (int b = 0; b < at; ++b) trunk += p.bones[static_cast<std::size_t>(b)].length;
+        const float hand = std::max(0.85f * trunk, 0.35f * body) * size;
+        l.segments = 3;
+        l.side = 0.6f, l.set = 0.7f;
+        l.length = {0.57f * hand, 0.64f * hand, hand};
+        l.thick = {0.34f * thick, 0.28f * thick, 0.22f * thick, 0.14f * thick};
+        l.bend = {0.0f, 0.0f};
+    } else {
+        l.segments = 2;
+        l.side = 0.7f, l.set = 0.55f;
+        l.length = {0.34f * body * size, 0.4f * body * size, 0.1f};
+        l.thick = {0.34f * thick, 0.22f * thick, 0.12f * thick, 0.1f * thick};
+        l.bend = {-40.0f, 0.0f};
+        l.rake = 14.0f;
+    }
     setSkeleton(g, p);
     return true;
 }

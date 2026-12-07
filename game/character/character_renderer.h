@@ -36,7 +36,7 @@ private:
 
 // One character to draw this frame.
 struct CharacterInstance {
-    const CharacterModel* model = nullptr;
+    const CharacterModel* model = nullptr;  // none: only its shadow is drawn (a long body's shadow in pieces)
     engine::Mat4 world;  // translation(feet) * rotationY(facing)
     BoneMatrices skin;   // poseMatrices' skinning matrices
     float flash = 0.0f;  // white hit flash, 0..1

@@ -99,7 +99,7 @@ shop tanner
   sells fur_cloak 1 20%
   sells bone_charm 1 30%
   sells fang_necklace 1 20%
-  buys hide wool feather bone fang antler slime_gel
+  buys hide wool feather bone fang antler scale slime_gel
   buys leather cloth leather_gloves leather_boots leather_hood leather_pants leather_jerkin fur_cloak
   buys wool_cap wool_tunic wool_trousers wool_cloak bone_charm fang_necklace
 

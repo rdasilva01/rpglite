@@ -79,9 +79,15 @@ void keepFace(Genome& genome);
 //     one, or a hybrid for the strangest. Never one made of more than two (the prism): no
 //     kind of animal is that; it is bred, or one creature's rare find (wildGenome).
 //   - Then its build varies as a whole (varyBuild, by 0.25 + 0.4 x wild, up to 1 at wild 2).
+//   - Its family holds on to what its `keeps` line says: that share of its build (the
+//     measures lean and the build varies that much less) and the parts it names, as it has them.
+//   - Above kCrossFrom it wears one of its family's looks and, of each part its typical
+//     creature has, one of that part's styles: its own, by the seed.
+//   - `wings` false: it grows none (it keeps the ones its family has).
 // A pure function of its arguments; always a valid genome of `family`.
 inline constexpr float kCrossFrom = 0.3f;
-Genome strayGenome(const CreatureDb& db, int family, int other, float wild, std::uint32_t seed, int third = -1, float recolor = -1.0f);
+Genome strayGenome(const CreatureDb& db, int family, int other, float wild, std::uint32_t seed, int third = -1, float recolor = -1.0f,
+                   bool wings = true);
 // A random creature of a family, close to it: strayGenome toward another family of its sort
 // the seed picks, an animal toward an animal, a monster toward a monster (`other`, where
 // given, receives it: -1 when it wasn't crossed). wild 0 is the family with a build of its
@@ -97,8 +103,9 @@ Genome randomGenome(const CreatureDb& db, int family, std::uint32_t seed, float 
 // `chaos`); nothing else like it lives in the wild.
 Genome chaosGenome(const CreatureDb& db, int family, std::uint32_t seed);
 // Grows a pair of wings on a genome that has none: a new pair of limbs at its shoulders,
-// sized to its body (`size`: the wing part's). False when it has no pair to spare; true
-// when it had wings already.
+// sized to its body (`size`: the wing part's), laid out for the wing style it has by then (a
+// bat's: three bones that fold in a Z, LimbPlan::membrane). False when it has no pair to
+// spare; true when it had wings already.
 bool growWings(Genome& genome, float size = 1.0f);
 // Gives a genome an aspect, as a pet earns one: the aspect gene, and the aspect's accent
 // parts following its colors (0 takes it away; parts that followed it keep doing so, and

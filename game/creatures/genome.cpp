@@ -19,7 +19,7 @@ constexpr std::string_view kCrestStyles[] = {"comb", "tuft", "spines", "cap"};
 constexpr std::string_view kWoolStyles[] = {"puffs"};
 constexpr std::string_view kSpotStyles[] = {"patches", "dots", "stripes"};
 constexpr std::string_view kBeardStyles[] = {"tuft"};
-constexpr std::string_view kNoseStyles[] = {"button", "pig", "beak", "bill"};
+constexpr std::string_view kNoseStyles[] = {"button", "pig", "beak", "bill", "nostrils"};
 
 constexpr std::string_view kColorNames[] = {"body", "belly", "head", "snout", "legs", "feet",  "ears",  "inner", "horns",
                                             "tail", "tip",   "spots", "wool", "mane", "crest", "wings", "eyes"};
@@ -115,7 +115,7 @@ struct GeneTable {
             put(partStyleGene(kind), name, choice(static_cast<int>(creaturePartStyles(kind).size()) - (kind == CreaturePartKind::Nose ? 1 : 0)));
             put(partSizeGene(kind), name + "_size", {{}, S, 63, 32, GeneScale::Factor, 0.0f, 2.4f});
         }
-        put(Gene::Coat, "coat", choice(2));
+        put(Gene::Coat, "coat", choice(kCoats - 1));
         put(Gene::Pattern, "pattern", choice(63));
         put(Gene::EyeSize, "eye_size", {{}, S, 63, 32, GeneScale::Factor, 0.0f, 1.35f});
         put(Gene::Blush, "blush", choice(1, 1));
@@ -307,6 +307,7 @@ SkeletonPlan skeletonOf(const Genome& g) {
         for (int i = 0; i <= kMaxLimbSegments; ++i) l.thick[static_cast<std::size_t>(i)] = g.value(limbGene(k, LimbGene::Thick, i));
         for (int i = 0; i + 1 < kMaxLimbSegments; ++i) l.bend[static_cast<std::size_t>(i)] = g.value(limbGene(k, LimbGene::Bend, i));
         l.rake = g.value(limbGene(k, LimbGene::Rake)), l.foot = g.value(limbGene(k, LimbGene::Foot));
+        l.membrane = l.kind == LimbKind::Wing && g[Gene::Wings] == static_cast<std::uint8_t>(WingStyle::Bat);
     }
     return p;
 }
@@ -348,6 +349,10 @@ bool hasLimb(const Genome& g, LimbKind kind) {
     return false;
 }
 
+bool wingedGenome(const Genome& g) {
+    return g[Gene::Wings] != 0 && hasLimb(g, LimbKind::Wing);
+}
+
 CreatureForm formOf(const Genome& g) {
     CreatureForm f;
     f.pep = g.value(Gene::Pep);
@@ -359,7 +364,7 @@ CreatureForm formOf(const Genome& g) {
         f.parts[k].style = std::min<int>(g[style], geneInfo(style).max);
         f.parts[k].size = g.value(partSizeGene(kind));
     }
-    f.coat = static_cast<Coat>(std::min<int>(g[Gene::Coat], 2));
+    f.coat = static_cast<Coat>(std::min<int>(g[Gene::Coat], kCoats - 1));
     f.pattern = g[Gene::Pattern];
     f.eyeSize = g.value(Gene::EyeSize);
     f.blush = g[Gene::Blush] != 0;

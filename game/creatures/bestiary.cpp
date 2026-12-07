@@ -250,14 +250,19 @@ void genomesPage(const CreatureDb& db, const std::vector<Genome>& genomes, const
     }
 }
 
-// A world's own animals. Every band, a row each with only their names (band 0), or one band
-// alone, four to a row, with what each is made of and its kind and element under its name.
+// A world's own animals. Every band with only their names (band 0: up to six to a row, a
+// band of more in even rows, so the names stay apart), or one band alone, four to a row, with
+// what each is made of and its kind and element under its name.
 void worldPage(const CreatureDb& db, std::uint32_t seed, int band, std::vector<PickRow>& rows) {
     const WorldAnimals world = makeWorldAnimals(seed, db);
     const WorldRules& rules = db.world();
-    constexpr std::size_t kPerRow = 4;
+    constexpr std::size_t kPerRow = 4, kOverviewRow = 6;
     for (std::size_t b = 0; b < rules.bands.size(); ++b) {
         if (band > 0 && static_cast<int>(b) != band - 1) continue;
+        std::size_t count = 0;
+        for (const WorldAnimal& a : world.animals) count += a.band == static_cast<int>(b) ? 1u : 0u;
+        const std::size_t lines = std::max<std::size_t>((count + kOverviewRow - 1) / kOverviewRow, 1);
+        const std::size_t perRow = band > 0 ? kPerRow : (count + lines - 1) / lines;
         char title[64];
         if (band > 0) {
             std::snprintf(title, sizeof title, "World %u: from %.0f m", seed, static_cast<double>(rules.bands[b].from));
@@ -277,7 +282,7 @@ void worldPage(const CreatureDb& db, std::uint32_t seed, int band, std::vector<P
             p.genome = a.genome;
             p.id = 0xA400ULL + static_cast<std::uint64_t>(a.index);
             p.label = a.name;
-            p.room = std::max(2.0f, 0.21f * static_cast<float>(a.name.size()) + 0.3f);  // (room for its name beside its neighbors')
+            p.room = std::max(2.0f, 0.27f * static_cast<float>(a.name.size()) + 0.35f);  // (room for its name beside its neighbors')
             if (band > 0) {
                 const auto family = [&](int f) { return db.species()[static_cast<std::size_t>(f)].name; };
                 p.sublabel = family(a.family);
@@ -290,7 +295,7 @@ void worldPage(const CreatureDb& db, std::uint32_t seed, int band, std::vector<P
                 p.room = 2.2f;
             }
             row.push_back(std::move(p));
-            if (band > 0 && row.size() == kPerRow) close();
+            if (row.size() == perRow) close();
         }
         close();
     }
@@ -439,6 +444,7 @@ void Bestiary::build(const CreatureDb& db, const MaterialLookup& layerOf, std::u
     m.addQuad({-w, 0.0f, zFront}, {w, 0.0f, zFront}, {w, 0.0f, zBack}, {-w, 0.0f, zBack}, surface("grass", Pal::Grass, 2.0f));
     // (Not under creatures that move on the spot: the lawn runs under them, and wraps.)
     run_ = page.run, speed_ = page.speed;
+    hold_ = page.hold, held_ = page.held;
     travel_ = prevTravel_ = {};
     for (const Row& row : rows_) {
         if (page.moving()) break;
@@ -515,7 +521,8 @@ void Bestiary::tick(float dt, bool toggleTurn) {
 // their feet to the top of their horns and wings).
 Vec3 Bestiary::target() const {
     if (close_) return {0.0f, 0.5f * tallest_ - 0.12f, 0.0f};
-    const float midZ = rows_.empty() ? 0.0f : 0.5f * rows_.front().z + 0.9f;
+    // (A little in front of the rows' middle: the last row's names and notes go under it.)
+    const float midZ = rows_.empty() ? 0.0f : 0.5f * rows_.front().z + 1.4f;
     return {-0.3f * titleRoom_, 0.6f, midZ};
 }
 
@@ -557,17 +564,36 @@ void Bestiary::collect(float alpha, std::vector<CharacterInstance>& out) {
             motion.run = runAt(shape.move, speed, e.scale);
             motion.stride = strideAt(shape.move, speed, e.scale) / e.scale;
         }
+        if (hold_ != BestiaryPage::Hold::None) {
+            motion.graze = 0.0f;
+            motion.alert = hold_ == BestiaryPage::Hold::Alert ? held_ : (hold_ == BestiaryPage::Hold::Windup || hold_ == BestiaryPage::Hold::Strike ? 1.0f : 0.0f);
+            if (hold_ == BestiaryPage::Hold::Windup) motion.windup = held_;
+            if (hold_ == BestiaryPage::Hold::Strike) motion.strike = held_;
+            if (hold_ == BestiaryPage::Hold::Hurt) motion.hurt = held_;
+            if (hold_ == BestiaryPage::Hold::Dead) motion.dead = held_, motion.lookYaw = 0.0f, motion.walkAmount = 0.0f;
+            if (hold_ == BestiaryPage::Hold::Bend) motion.bend = held_;
+        }
         animateCreature(shape, e.model->model.rig(), motion, pose_);
         CharacterInstance c;
         c.model = &e.model->model;
         c.world = creatureWorld(e.position, kFacing + turn, e.scale);
         poseMatrices(e.model->model.rig(), pose_, transforms_, c.skin);
-        c.inkBack = kCreatureInkBack;
-        const CreatureShadow shadow = creatureShadow(shape);
+        c.inkBack = creatureInkBack(shape, e.scale);
+        std::array<CreatureShadow, kMaxCreatureShadows> shadows;
+        const int pieces = creatureShadows(shape, e.model->model.rig(), motion, shadows);
         const Mat4 turned = engine::rotationY(kFacing + turn);
-        c.shadow = engine::translation(e.position + Vec3{0.0f, 0.03f, 0.0f} + engine::transformDir(turned, {0.0f, 0.0f, shadow.center * e.scale})) *
-                   turned * engine::scaling({shadow.halfWidth * e.scale, 1.0f, shadow.halfLength * e.scale});
+        const auto shadowOf = [&](const CreatureShadow& shadow) {
+            return engine::translation(e.position + Vec3{0.0f, 0.03f, 0.0f} +
+                                       engine::transformDir(turned, {shadow.aside * e.scale, 0.0f, shadow.center * e.scale})) *
+                   turned * engine::rotationY(shadow.turn) * engine::scaling({shadow.halfWidth * e.scale, 1.0f, shadow.halfLength * e.scale});
+        };
+        c.shadow = shadowOf(shadows[0]);
         out.push_back(c);
+        for (int k = 1; k < pieces; ++k) {  // (the rest of a winding body's shadow)
+            CharacterInstance more;
+            more.shadow = shadowOf(shadows[static_cast<std::size_t>(k)]);
+            out.push_back(more);
+        }
     }
 }
 
@@ -593,13 +619,13 @@ void Bestiary::drawLabels(engine::UiBatch& batch, const ui::Canvas& canvas, cons
     const auto under = [&](const Entry& e) {
         return projectToScreen(viewProj, e.position + Vec3{0.0f, 0.0f, 0.75f}, canvas.pixelWidth, canvas.pixelHeight);
     };
-    // (Names that would run into each other, a row of long ones, are all written a size smaller.)
+    // (Names that would run into each other, or nearly, a row of long ones, are all written a size smaller.)
     int nameScale = s;
     for (const Entry& e : entries_) {
         const std::optional<engine::Vec2> at = under(e);
         if (!at || e.label.empty()) continue;
         const float w = batch.textWidth(e.label, s), x = at->x - 0.5f * w;
-        const Box box{x - u, at->y, x + w + u, at->y + u * 9.0f};
+        const Box box{x - 2.0f * u, at->y, x + w + 2.0f * u, at->y + u * 9.0f};
         if (!clear(box)) nameScale = small;
         placed.push_back(box);
     }

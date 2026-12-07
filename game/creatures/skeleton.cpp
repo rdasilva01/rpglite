@@ -215,7 +215,8 @@ Skeleton buildSkeleton(const SkeletonPlan& plan) {
         SkeletonLimb out;
         out.kind = l.kind, out.segments = in.segments, out.at = in.at;
         out.parent = in.at == 0 ? sk.root : sk.spine[static_cast<std::size_t>(in.at - 1)];
-        out.bend = in.shape.bend;
+        out.membrane = l.kind == LimbKind::Wing && l.membrane;
+        if (!out.membrane) out.bend = in.shape.bend;
         out.sole = in.sole;
         // Arms hang a little out from the body. Wings lie folded along it: from the shoulder
         // back along the spine there, a little out and down, their joints bending up or down.
@@ -227,15 +228,85 @@ Skeleton buildSkeleton(const SkeletonPlan& plan) {
         SkinChain chain;
         chain.paired = true;
         chain.smooth = 0.5f;
+        // A wing of skin folds like a screen instead, level: straight back from the shoulder,
+        // and with three segments the forearm doubled forward again to beside the shoulder
+        // and the hand back over it (a Z seen from above, shut: forearm and hand lie on one
+        // line, so folded they are one bar and nothing shows between them).
+        // It hangs upright from that level arm, so its leaves stand out past the widest the
+        // body gets beside the folded wing, as deep as it hangs there (kFoldDeep of the hand's
+        // length): its hinges are where its leaves are, and it lies on the flank, not in it.
+        // The shoulder itself stays on the body where the wing hangs: with an arm before the
+        // hand, the upper arm slants out from there to its elbow, clear of the ribs between.
+        // And it folds away on its own body: a wing whose folded hand would end past the
+        // rump (a stray's, on a body shorter than its family's) is that much smaller, all of
+        // it, so no folded wing lies along the tail like a plank.
+        std::array<Vec3, kMaxLimbSegments + 1> folded{};
+        float fit = 1.0f;
+        if (out.membrane) {
+            constexpr float kFoldDeep = 0.26f, kFitLeast = 0.4f;
+            {
+                float back = 0.0f;
+                for (int i = 0; i < in.segments; ++i) back += (in.segments == 3 && i == 1 ? -1.0f : 1.0f) * std::max(l.length[static_cast<std::size_t>(i)], 0.01f);
+                const float room = joint[0].z + 0.55f * std::min(width(0), height(0)) - hip.z;
+                if (back > room) fit = std::max(room / back, kFitLeast);
+            }
+            const auto segment = [&](int i) { return std::max(l.length[static_cast<std::size_t>(i)], 0.01f) * fit; };
+            // (The body's half width beside the wing: at the spine's sections, and halfway between them.)
+            struct Beside {
+                float back = 0.0f, wide = 0.0f;
+            };
+            std::array<Beside, 2 * kMaxSpineBones + 1> flank;
+            int flanks = 0;
+            float reach = 0.0f;  // (how far back the folded wing ends: its hand's tip)
+            for (int i = 0; i < in.segments; ++i) reach += (in.segments == 3 && i == 1 ? -1.0f : 1.0f) * segment(i);
+            const float deep = kFoldDeep * segment(in.segments - 1), half = kWingArmFlat * std::max(l.thick[0], 0.004f);
+            float wide = 0.0f;
+            for (int j = 0; j < 2 * n + 1; ++j) {
+                const int a = j / 2, b = std::min((j + 1) / 2, n);
+                const Vec3 at = (joint[static_cast<std::size_t>(a)] + joint[static_cast<std::size_t>(b)]) * 0.5f;
+                if (at.z < hip.z - 0.02f || at.z > hip.z + std::max(reach, segment(0)) + 0.02f) continue;
+                const float w = 0.5f * (width(a) + width(b)), h = 0.5f * (height(a) + height(b));
+                Beside beside{at.z - hip.z, 0.0f};
+                for (const float down : {0.0f, 0.5f, 1.0f}) {
+                    const float r = (hip.y - deep * down - at.y) / h;
+                    if (std::fabs(r) < 1.0f) beside.wide = std::max(beside.wide, w * std::sqrt(1.0f - r * r));
+                }
+                flank[static_cast<std::size_t>(flanks++)] = beside;
+                wide = std::max(wide, beside.wide);
+            }
+            const float leaf = std::max(hip.x, wide + half);  // where the arm lies, past its elbow
+            float root = leaf;
+            if (in.segments >= 2) {
+                const float r = (hip.y - joint[static_cast<std::size_t>(in.at)].y) / height(in.at);
+                root = std::max(hip.x, (std::fabs(r) < 1.0f ? width(in.at) * std::sqrt(1.0f - r * r) : 0.0f) + half);
+                for (int j = 0; j < flanks; ++j) {  // (the ribs between its shoulder and its elbow: it lies on them)
+                    const float t = flank[static_cast<std::size_t>(j)].back / segment(0);
+                    if (t > 0.0f && t < 0.95f) root = std::max(root, (flank[static_cast<std::size_t>(j)].wide - leaf * t) / (1.0f - t));
+                }
+                root = std::clamp(root, leaf - 0.7f * segment(0), leaf);
+            }
+            for (int i = 0; i < in.segments; ++i) {
+                Vec3 run{0.0f, 0.0f, 1.0f};
+                if (i == 0) {
+                    run = Vec3{leaf - root, 0.0f, std::sqrt(segment(0) * segment(0) - (leaf - root) * (leaf - root))} * (1.0f / segment(0));
+                } else if (in.segments == 3 && i == 1) {
+                    run = Vec3{0.0f, 0.0f, -1.0f};
+                }
+                folded[static_cast<std::size_t>(i + 1)] = folded[static_cast<std::size_t>(i)] + run * segment(i);
+            }
+            const Vec3 shoulder{root, hip.y, hip.z};
+            for (Vec3& j : folded) j += shoulder;
+        }
         for (int i = 0; i <= in.segments; ++i) {
             const Vec3 p = in.shape.joint[static_cast<std::size_t>(i)];
-            out.joint[static_cast<std::size_t>(i)] = l.kind == LimbKind::Wing ? hip + along * -p.y + over * -p.z
-                                                                               : hip + Vec3{-p.y * std::sin(splay), p.y * std::cos(splay), p.z};
+            out.joint[static_cast<std::size_t>(i)] = out.membrane               ? folded[static_cast<std::size_t>(i)]
+                                                     : l.kind == LimbKind::Wing ? hip + along * -p.y + over * -p.z
+                                                                                : hip + Vec3{-p.y * std::sin(splay), p.y * std::cos(splay), p.z};
             const float thick = std::max(l.thick[static_cast<std::size_t>(i)], 0.004f);
             chain.joints.push_back({out.joint[static_cast<std::size_t>(i)], thick, thick});
         }
         for (int i = 0; i < in.segments; ++i) {
-            out.length[static_cast<std::size_t>(i)] = std::max(l.length[static_cast<std::size_t>(i)], 0.01f);
+            out.length[static_cast<std::size_t>(i)] = std::max(l.length[static_cast<std::size_t>(i)], 0.01f) * fit;
             out.thick[static_cast<std::size_t>(i)] = std::max(l.thick[static_cast<std::size_t>(i)], 0.004f);
             const std::string name = "limb" + std::to_string(k + 1) + "_" + std::to_string(i + 1);
             const int parentR = i == 0 ? out.parent : out.right[static_cast<std::size_t>(i - 1)];

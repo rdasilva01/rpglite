@@ -89,7 +89,8 @@ bool CreatureModels::request(const CreatureDb& db, const Genome& mesh, const Mat
                     if (layer >= 0) data->layers.emplace(name, layer);
                 }
             };
-            resolve(coatName(Coat::Fur)), resolve(coatName(Coat::Feathers)), resolve("wool");
+            for (int coat = 1; coat < kCoats; ++coat) resolve(coatName(static_cast<Coat>(coat)));
+            resolve("wool");
         }
         data_ = std::move(data);
     }
@@ -182,8 +183,9 @@ void CreatureView::collect(const Creatures& creatures, float alpha, const engine
         const float s = c.scale;
         const CreatureShape& shape = m->shape;
         const Vec3 p = body.position;
-        const float r = std::max({-shape.boundsMin.x, shape.boundsMax.x, -shape.boundsMin.z, shape.boundsMax.z}) * s;
-        if (!frustum.intersectsBox(p + Vec3{-r, shape.boundsMin.y * s - 0.5f, -r}, p + Vec3{r, shape.boundsMax.y * s, r})) {
+        // (Wings that spread reach past the rest pose.)
+        const float r = std::max({-shape.boundsMin.x, shape.boundsMax.x, -shape.boundsMin.z, shape.boundsMax.z, shape.wingSpan}) * s;
+        if (!frustum.intersectsBox(p + Vec3{-r, shape.boundsMin.y * s - 0.5f, -r}, p + Vec3{r, std::max(shape.boundsMax.y, shape.wingSpan) * s, r})) {
             continue;
         }
         // The dead lie still for a while, then sink and shrink away.
@@ -192,18 +194,27 @@ void CreatureView::collect(const Creatures& creatures, float alpha, const engine
         CharacterInstance inst;
         inst.model = &m->model;
         inst.world = creatureWorld(p - Vec3{0.0f, sink * 0.6f * c.height, 0.0f}, body.facing, s * (1.0f - 0.4f * sink));
-        animateCreature(shape, m->model.rig(), blendCreatureMotion(c.prevMotion, c.motion, alpha), pose_);
+        const CreatureMotion motion = blendCreatureMotion(c.prevMotion, c.motion, alpha);
+        animateCreature(shape, m->model.rig(), motion, pose_);
         poseMatrices(m->model.rig(), pose_, transforms_, inst.skin);
         inst.flash = c.flash;
-        inst.inkBack = kCreatureInkBack;
+        inst.inkBack = creatureInkBack(shape, s);
         const bool afloat = ground && ground(p.x, p.z) < p.y - 0.05f && c.motion.swim > 0.5f;
-        if (sink < 0.9f && !afloat) {
-            const CreatureShadow shadow = creatureShadow(shape);
+        std::array<CreatureShadow, kMaxCreatureShadows> shadows;
+        const int pieces = sink < 0.9f && !afloat ? creatureShadows(shape, m->model.rig(), motion, shadows) : 0;
+        const auto shadowOf = [&](const CreatureShadow& shadow) {
             const float size = s * (1.0f - sink);
-            const Vec3 under = p + engine::transformDir(engine::rotationY(body.facing), {0.0f, 0.0f, shadow.center * s});
-            inst.shadow = blobShadow({under.x, p.y, under.z}, ground, shadow.halfWidth * size, shadow.halfLength * size, body.facing);
-        }
+            const Vec3 under = p + engine::transformDir(engine::rotationY(body.facing), {shadow.aside * s, 0.0f, shadow.center * s});
+            return blobShadow({under.x, p.y, under.z}, ground, shadow.halfWidth * size, shadow.halfLength * size, body.facing + shadow.turn);
+        };
+        if (pieces > 0) inst.shadow = shadowOf(shadows[0]);
         out.push_back(inst);
+        // (The rest of a winding body's shadow: instances without a model draw only that.)
+        for (int k = 1; k < pieces; ++k) {
+            CharacterInstance more;
+            more.shadow = shadowOf(shadows[static_cast<std::size_t>(k)]);
+            out.push_back(more);
+        }
         ++drawn_;
     }
 }

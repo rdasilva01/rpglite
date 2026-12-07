@@ -446,9 +446,20 @@ entry wildlife
   unlock obtain wool
   unlock obtain raw_meat
   hint Hunt an animal to learn more.
-  text Sheep and rabbits graze the meadows, ducks the shores, deer, foxes and boars the forests, goats the mountains; chickens and cows keep near farms.
+  text Sheep and rabbits graze the meadows, ducks the shores, deer, foxes and boars the forests, goats the mountains; lizards bask on sand and rock and snakes wind through the grass; chickens and cows keep near farms.
   text Most flee when you come close. Walk slowly and they notice you later; run and they notice you sooner.
-  tip Animals drop meat, wool, hides, feathers and antlers.
+  tip Animals drop meat, wool, hides, feathers, antlers and scales.
+
+entry reptiles
+  title Lizards and snakes
+  icon scale
+  unlock kill lizard
+  unlock kill snake
+  unlock obtain scale
+  hint Something small basks on the warm stones and is gone when you come near.
+  text Lizards scuttle over sand, rock and dry ground, alone or a few together, and dart away long before you reach them.
+  text Snakes wind through the grass alone. One leaves you be until hit; then it draws back into its coils and strikes.
+  tip Both drop scales. A snake may leave a fang too.
 
 entry boars
   title Boars
@@ -464,6 +475,15 @@ entry wolves
   hint Packs roam cold, remote forests. Beware them.
   text Wolves hunt in packs: one attacks while the others circle, taking turns. Watch for the crouch before a lunge, and roll.
   text They give up the chase far from home or near a settlement.
+
+entry drakes
+  title Drakes
+  icon fang
+  unlock kill drake
+  hint Winged, fanged beasts are said to live in the high country, a long way from anywhere. Travel far to learn more.
+  text Drakes live alone or in pairs in remote, rocky high country, three kilometers and more from where you first woke. Nothing like them lives nearer.
+  text A drake minds its own business until hit. Then it spreads its wings and fights: it takes far more blows than a wolf and bites twice as hard. For all their wings, drakes stay on the ground.
+  tip Drakes drop scales, fangs, meat and a few coins.
 
 entry slimes
   title Slimes

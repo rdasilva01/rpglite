@@ -163,6 +163,7 @@ struct WorldBand {
     float from = 0.0f;  // meters from the world's spawn where it starts
     float wild = 0.5f;  // how far its animals stray from their families (strayGenome: 0..2, past 1 strange)
     int animals = 0;    // how many the world has for it
+    std::vector<int> always;  // families it always has an animal of (they come first among its animals)
 };
 struct WorldRules {
     std::vector<WorldBand> bands;  // by `from`, ascending; none: every group is its family
@@ -205,13 +206,24 @@ struct CreatureDef {
     float settlementDistance = 0.0f;  // near: within this of a settlement's edge; away: at least this
     std::uint8_t settlementKinds = 0x7;  // near: bit per SettlementKind (hut, village, town)
     float weight = 1.0f;  // how common, among the families that fit a spot
+    // How far from the world's spawn its groups live (meters; rangeTo 0: no end): a family of
+    // the far country never spawns nearer, and no world animal is based on it in a nearer band.
+    float rangeFrom = 0.0f, rangeTo = 0.0f;
+    bool inRange(float distance) const { return distance >= rangeFrom && (rangeTo <= 0.0f || distance < rangeTo); }
+    // What a world animal based on it keeps of it: this share of its build (0: its measures
+    // lean toward other families as far as its band says; 1: only parts and colors change),
+    // and these parts as the family has them, bit per CreaturePartKind (a cross never swaps
+    // them for another family's).
+    float keeps = 0.0f;
+    std::uint16_t keptParts = 0;
     std::string loot;     // loot table (data/loot.txt); empty: drops nothing
     std::optional<bool> solid;  // blocks the player; default: bigger ones do
     bool grazes = true;   // lowers its head to graze (or peck, or sniff) when idle
     bool swims = false;   // paddles on the water's surface instead of stopping at the shore
 
     std::uint32_t key() const { return familyKey(id); }
-    // A hunter on four legs or more: the kind without blushing cheeks.
+    // A hunter on four legs or more, or one of a kind that always shows its fangs: the kind
+    // without blushing cheeks.
     bool fierce() const;
     // The colors a part may take in a look, following the part's fallbacks. Never empty.
     const ColorPicks& colors(CreatureColor part, int look) const;

@@ -148,6 +148,9 @@ struct RpgOptions {
     // the lawn running under them: each at an easy walk, half a run or flat out for its
     // own legs, or all at that speed. Empty: they idle.
     std::string creaturesMove;
+    // --creatures-pose alert|windup|strike|hurt|dead|bend[:<amount>]: they hold that much
+    // (0..1, default 1; bend: -1..1, a winding body's turn) of that moment.
+    std::string creaturesPose;
     // --time <hours>: the hour the game starts at (default mid-morning). --day-minutes <m>:
     // real minutes per game day. --weather rain|clear: force the weather (default: the
     // seed's schedule).

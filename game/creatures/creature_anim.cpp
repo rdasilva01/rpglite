@@ -178,6 +178,139 @@ void solveLeg(const SkeletonLimb& l, bool left, const Mat4& parent, Vec3 parentR
 
 }  // namespace
 
+WindingLine windingLine(const CreatureShape& sh, const engine::Rig& rig, const CreatureMotion& m, float wind) {
+    WindingLine line;
+    const int n = sh.spineBones, tails = sh.tailBones;
+    // The joints at rest, from the tail's tip to the skull (z only: the body lies along it).
+    std::array<float, kMaxWindingJoints> rest{};
+    int count = 0;
+    if (tails > 0) {
+        std::array<float, kMaxTailBones + 1> tail{};
+        for (int i = 0; i < tails; ++i) tail[static_cast<std::size_t>(i)] = rig.restPivot(sh.tail[static_cast<std::size_t>(i)]).z;
+        // (The last bone is about as long as the one before it, and ends inside the body's bounds.)
+        const float last = tails > 1 ? tail[static_cast<std::size_t>(tails - 1)] - tail[static_cast<std::size_t>(tails - 2)]
+                                     : std::max(sh.boundsMax.z - tail[0], 0.02f);
+        tail[static_cast<std::size_t>(tails)] = tail[static_cast<std::size_t>(tails - 1)] + std::max(last, 0.01f);
+        for (int i = tails; i >= 0; --i) rest[static_cast<std::size_t>(count++)] = tail[static_cast<std::size_t>(i)];
+    }
+    line.rump = count;
+    for (int i = 0; i <= n; ++i) rest[static_cast<std::size_t>(count++)] = sh.joints[static_cast<std::size_t>(i)].z;
+    line.count = count;
+    // (Joints must run forward: a tail that curls back over the body is taken as it lies.)
+    for (int i = 1; i < count; ++i) {
+        rest[static_cast<std::size_t>(i)] = std::min(rest[static_cast<std::size_t>(i)], rest[static_cast<std::size_t>(i - 1)] - 1e-3f);
+    }
+    const float back = rest[0], front = rest[static_cast<std::size_t>(count - 1)];
+    const float whole = std::max(back - front, 1e-3f);
+    const float wave = std::max(m.stride > 0.0f ? m.stride : sh.move.wave, 0.25f * whole);
+    // As wide as a tenth of the wave going along, deeper lying still (a lazy S); wary, and
+    // gathering to strike, it draws its curves tighter (hurt, it coils); striking, it
+    // straightens out of them.
+    const float amount = engine::clamp(m.walkAmount, 0.0f, 1.0f);
+    const float gather = m.windup > 0.001f ? ease(engine::clamp(m.windup, 0.0f, 1.0f)) : 0.0f;
+    const float dart = m.strike > 0.001f ? std::sin(engine::clamp(m.strike, 0.0f, 1.0f) * engine::kPi) : 0.0f;
+    const float tight = 1.0f + 0.2f * engine::clamp(m.alert, 0.0f, 1.0f) + 0.3f * gather;
+    const float wide = wave * wind * (engine::lerp(kWindRest, kWindWidth, amount) * tight + 0.5f * kWindWidth * engine::clamp(m.hurt, 0.0f, 1.0f)) *
+                       (1.0f - 0.9f * dart);
+    // The path's bend: both ends lie toward the inside of the turn, no further than a
+    // quarter turn of the whole body.
+    const float bend = engine::clamp(m.bend, -1.0f, 1.0f) * (0.5f * engine::kPi / whole) * wind;
+    const auto at = [&](float z) {
+        // The head keeps nearer the line it goes along than the body behind it.
+        const float along = (z - front) / whole;  // 0 at the skull .. 1 at the tail's tip
+        const float share = kWindHead + (1.0f - kWindHead) * ease(engine::clamp(along / 0.3f, 0.0f, 1.0f));
+        const float reach = std::min(std::fabs(z), whole);
+        return wide * share * std::sin(m.walkPhase - engine::kTwoPi * z / wave) - 0.5f * bend * reach * reach;
+    };
+    // From the joint nearest the creature's own place (the model's origin), both ways.
+    int middle = 0;
+    for (int i = 1; i < count; ++i) {
+        if (std::fabs(rest[static_cast<std::size_t>(i)]) < std::fabs(rest[static_cast<std::size_t>(middle)])) middle = i;
+    }
+    const auto put = [&](int i, float z) {
+        line.z[static_cast<std::size_t>(i)] = z;
+        line.x[static_cast<std::size_t>(i)] = at(z);
+    };
+    put(middle, rest[static_cast<std::size_t>(middle)]);
+    const auto march = [&](int from, int to) {
+        const float span = std::fabs(rest[static_cast<std::size_t>(to)] - rest[static_cast<std::size_t>(from)]);
+        const float z0 = line.z[static_cast<std::size_t>(from)], x0 = line.x[static_cast<std::size_t>(from)];
+        const float way = to > from ? -1.0f : 1.0f;
+        float step = span;
+        for (int k = 0; k < 4; ++k) {
+            const float dx = at(z0 + way * step) - x0;
+            step = span * step / std::max(std::sqrt(step * step + dx * dx), 1e-5f);
+        }
+        put(to, z0 + way * std::max(step, 0.2f * span));
+    };
+    for (int i = middle + 1; i < count; ++i) march(i - 1, i);
+    for (int i = middle - 1; i >= 0; --i) march(i + 1, i);
+    if (dart > 0.0f) {
+        // Straightened, it is longer from end to end: the tail's tip stays where it lay
+        // and all of that goes forward.
+        CreatureMotion coiled = m;
+        coiled.strike = 0.0f;
+        const float slack = line.z[0] - windingLine(sh, rig, coiled, wind).z[0];
+        for (int i = 0; i < count; ++i) line.z[static_cast<std::size_t>(i)] -= slack;
+    }
+    return line;
+}
+
+namespace {
+
+// A winding body lying dead: along the line it wound in, turned over onto its side by `roll`,
+// every stretch of it about itself, its raised front sunk to the ground. Adds `weight` of
+// that pose's rotations to `pose` (the caller fades its own by as much) and returns where
+// the root lies then, from its place at rest.
+Vec3 lieWound(const CreatureShape& sh, const engine::Rig& rig, const WindingLine& line, float roll, float weight, engine::Pose& pose) {
+    const int n = sh.spineBones, tails = sh.tailBones, rump = line.rump;
+    const Vec3 side{1.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f};
+    // The frame of a stretch that lay along `rest` and now lies along `dir`, rolled about itself.
+    const auto turned = [&](Vec3 rest, Vec3 dir) {
+        const Vec3 flat = across(dir, engine::cross(dir, up), side);
+        const Vec3 over = flat * std::cos(roll) + engine::cross(flat, dir) * std::sin(roll);
+        return between(across(rest, side, side), rest, over, dir);
+    };
+    const auto lies = [&](int k, float y) {
+        return Vec3{line.x[static_cast<std::size_t>(k)], y, line.z[static_cast<std::size_t>(k)]};
+    };
+    const auto put = [&](int bone, const Mat4& parent, const Mat4& frame) {
+        add(pose, bone, engine::eulerFromRotation(engine::transposedRotation(parent) * frame) * weight);
+    };
+    // The root: level, along the line at the rump.
+    const int a = tails > 0 ? rump - 1 : rump, b = tails > 0 ? rump : rump + 1;
+    const Vec3 lead = lies(b, 0.0f) - lies(a, 0.0f);
+    const Vec3 ahead{0.0f, 0.0f, -1.0f};
+    const Mat4 base = turned(ahead, engine::length(lead) > 1e-5f ? normalize(lead) : ahead);
+    put(sh.rootBone, Mat4{}, base);
+    // The spine: every joint as high as the body is wide there.
+    Mat4 parent = base;
+    for (int i = 0; i < n; ++i) {
+        const auto j = static_cast<std::size_t>(i);
+        const Vec3 rest = sh.joints[j + 1] - sh.joints[j];
+        const Vec3 dir = lies(rump + i + 1, sh.girth[j + 1]) - lies(rump + i, sh.girth[j]);
+        if (engine::length(rest) < 1e-5f || engine::length(dir) < 1e-5f) continue;
+        const Mat4 frame = turned(normalize(rest), normalize(dir));
+        put(sh.spine[j], parent, frame);
+        parent = frame;
+    }
+    // The tail, as high as it lay.
+    parent = base;
+    for (int i = 0; i < tails; ++i) {
+        const Vec3 from = rig.restPivot(sh.tail[static_cast<std::size_t>(i)]);
+        const Vec3 to = i + 1 < tails ? rig.restPivot(sh.tail[static_cast<std::size_t>(i + 1)]) : from + Vec3{0.0f, 0.0f, 1.0f};
+        const Vec3 rest = from - to;  // (toward the head, like the spine's)
+        const Vec3 dir = lies(rump - 1 - i, from.y) - lies(rump - 2 - i, i + 1 < tails ? to.y : from.y);
+        if (engine::length(rest) < 1e-5f || engine::length(dir) < 1e-5f) continue;
+        const Mat4 frame = turned(normalize(rest), normalize(dir));
+        put(sh.tail[static_cast<std::size_t>(i)], parent, frame);
+        parent = frame;
+    }
+    return Vec3{line.x[static_cast<std::size_t>(rump)], sh.girth[0] - sh.bodyY, line.z[static_cast<std::size_t>(rump)] - sh.joints[0].z};
+}
+
+}  // namespace
+
 CreatureMotion blendCreatureMotion(const CreatureMotion& from, const CreatureMotion& to, float t) {
     CreatureMotion m = to;
     m.walkPhase = engine::lerp(from.walkPhase, to.walkPhase, t);
@@ -194,6 +327,7 @@ CreatureMotion blendCreatureMotion(const CreatureMotion& from, const CreatureMot
     m.dead = engine::lerp(from.dead, to.dead, t);
     m.swim = engine::lerp(from.swim, to.swim, t);
     m.stride = engine::lerp(from.stride, to.stride, t);
+    m.bend = engine::lerp(from.bend, to.bend, t);
     return m;
 }
 
@@ -347,31 +481,44 @@ void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const Crea
         }
     }
     float reachZ = 1.0f;  // an incher's stretch along itself
+    std::array<float, kMaxTailBones> tailWind{};  // a winding body's tail: each bone's turn
     if (!legged) {
-        // No legs. A long body winds: a wave of turns runs down the spine from the head and
-        // on down the tail, as many bones as it has sharing about one wave, the middle of
-        // the body keeping its line.
+        // No legs. A long body winds along a track: a wave that lies still on the ground,
+        // one to a cycle (the cycle covers `stride`, so that is the wave's length), which
+        // every joint from the skull to the tail's tip follows. So the body goes where its
+        // head went and nothing slides sideways; standing, it lies in the curve it stopped
+        // in, deeper (a lazy S), drawn tighter when it is wary, and it strikes by
+        // straightening out of it (windingLine). Turning, the track bends with the path
+        // (`bend`). The joints are put on it one bone's length apart, from the one nearest
+        // the creature's own place both ways.
         if (wind > 0.0f) {
-            const float w = wind * amount;
-            const int bones = n + sh.tailBones;
-            const float k = engine::kTwoPi / static_cast<float>(std::max(bones, 3)) * 1.15f;
-            const float swing = (bones >= 5 ? 0.5f : 0.38f) * w;
-            float turned = 0.0f, drift = 0.0f, sum = 0.0f;
-            std::array<float, kMaxSpineBones> turn{};
-            for (int i = 0; i < n; ++i) {
-                turn[static_cast<std::size_t>(i)] = swing * std::sin(phase + k * static_cast<float>(i + 1));
-                sum += turn[static_cast<std::size_t>(i)];
-            }
-            const float lead = -0.5f * sum - 0.5f * swing * std::sin(phase);
-            turned = lead;
-            for (int i = 0; i < n; ++i) {
-                turned += turn[static_cast<std::size_t>(i)];
-                const float bone = length(sh.joints[static_cast<std::size_t>(i + 1)] - sh.joints[static_cast<std::size_t>(i)]);
-                drift += -bone * std::sin(turned) * (1.0f - (static_cast<float>(i) + 0.5f) / static_cast<float>(n));
-                add(pose, spine(i), {0.0f, turn[static_cast<std::size_t>(i)], 0.0f});
-            }
+            const WindingLine line = windingLine(sh, rig, m, wind);
+            const int tails = sh.tailBones;
+            // The turn of each stretch between two joints, rump to skull and rump to tail tip.
+            const auto turnOf = [&](int a, int b) {  // (b ahead of a)
+                const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
+                return std::atan2(-(line.x[j] - line.x[i]), -(line.z[j] - line.z[i]));
+            };
+            const int rump = line.rump;
+            // The root carries both the spine and the tail: it turns with the stretch between their roots.
+            const float lead = tails > 0 ? turnOf(rump - 1, rump) : turnOf(rump, rump + 1);
             add(pose, root, {0.0f, lead, 0.0f});
-            pose.rootOffset.x -= drift;
+            pose.rootOffset.x += line.x[static_cast<std::size_t>(rump)];
+            pose.rootOffset.z += line.z[static_cast<std::size_t>(rump)] - sh.joints[0].z;
+            float turned = lead;
+            for (int i = 0; i < n; ++i) {
+                const float here = turnOf(rump + i, rump + i + 1);
+                add(pose, spine(i), {0.0f, here - turned, 0.0f});
+                turned = here;
+            }
+            // (The head looks a little straighter ahead than its neck lies.)
+            add(pose, head, {0.0f, -0.35f * turned, 0.0f});
+            turned = lead;
+            for (int i = 0; i < tails; ++i) {
+                const float here = turnOf(rump - 2 - i, rump - 1 - i);
+                tailWind[static_cast<std::size_t>(i)] = here - turned;
+                turned = here;
+            }
         }
         // In between it inches: it gathers itself up and reaches out again.
         if (inch > 0.0f) {
@@ -407,11 +554,22 @@ void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const Crea
         squashY += 0.04f * std::sin(t * 3.2f) * (1.0f - amount) + 0.08f * m.alert - 0.32f * windup + 0.28f * strike - 0.3f * m.hurt;
         pose.rootOffset += Vec3{0.0f, 0.0f, 0.1f * sh.length} * windup + Vec3{0.0f, 0.45f * sh.height, -0.5f * sh.length} * strike;
     } else {
-        lunge = 0.1f * sh.length * windup - 0.22f * sh.length * strike + 0.08f * sh.length * m.hurt;
-        pose.rootOffset += Vec3{0.0f, -0.05f * sh.height * windup + 0.04f * sh.height * strike, lunge};
-        add(pose, root, {0.12f * windup - 0.15f * strike + 0.2f * m.hurt, 0.0f, 0.0f});
-        add(pose, spine(neck), {-0.35f * windup + 0.3f * strike, 0.0f, 0.0f});
-        add(pose, head, {0.25f * strike + 0.25f * m.hurt, 0.0f, 0.0f});
+        // (A winding body doesn't tip as a whole: its tail would leave the ground.)
+        const float whole = 1.0f - wind;
+        lunge = (0.1f * windup - 0.22f * strike + 0.08f * m.hurt) * sh.length * (0.5f + 0.5f * whole);
+        pose.rootOffset += Vec3{0.0f, (-0.05f * windup + 0.04f * strike) * sh.height * whole, lunge};
+        add(pose, root, Vec3{0.12f * windup - 0.15f * strike + 0.2f * m.hurt, 0.0f, 0.0f} * whole);
+        add(pose, spine(neck), Vec3{-0.35f * windup + 0.3f * strike, 0.0f, 0.0f} * whole);
+        add(pose, head, {0.25f * strike * whole + 0.25f * m.hurt * (1.0f - 0.6f * wind), 0.0f, 0.0f});
+        if (wind > 0.0f && n > 1) {
+            // It rears its front up instead, the head held level over it: a little when it
+            // is wary, high to strike; then it darts out flat.
+            const float rear = wind * std::max({windup, 0.45f * m.alert, 0.5f * m.hurt}) * (1.0f - strike) * (1.0f - m.swim);
+            const int front = std::max(1, (n + 1) / 3);
+            const float each = 1.15f * rear / static_cast<float>(front);
+            for (int i = n - front; i < n; ++i) add(pose, spine(i), {each, 0.0f, 0.0f});
+            add(pose, head, {-0.85f * each * static_cast<float>(front), 0.0f, 0.0f});
+        }
     }
 
     // --- squash and stretch: the first spine bone carries the whole body ---
@@ -444,8 +602,9 @@ void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const Crea
             turn += Vec3{i == 0 ? 0.05f * std::sin(t * 1.7f) : 0.0f, 0.2f * std::sin(t * 4.0f - 0.8f * k) * (0.4f + amount), 0.0f} * bird;
         }
         if (wind > 0.0f) {
-            const float wave = engine::kTwoPi / static_cast<float>(std::max(n + sh.tailBones, 3)) * 1.15f;
-            turn += Vec3{0.0f, -(i == 0 ? 0.25f : 0.5f) * std::sin(phase - wave * k) * amount + 0.1f * std::sin(t * 1.4f - 0.7f * k), 0.0f} * wind;
+            // (Lying still, the tail's end stirs.)
+            const float stir = 0.07f * std::sin(t * 1.4f - 0.7f * k) * (k + 1.0f) / static_cast<float>(sh.tailBones) * (1.0f - amount);
+            turn += Vec3{0.0f, tailWind[static_cast<std::size_t>(i)] + stir * wind, 0.0f};
         }
         if (wagging > 0.0f) {
             const float wag = 0.32f * std::sin(t * 2.6f - 0.9f * k) * (0.6f + 0.4f * amount) * share + (i == 0 ? 0.5f * twitch(t, 0.9f, 1.0f) : 0.0f);
@@ -470,6 +629,34 @@ void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const Crea
             // Folded along the body; they shiver open now and then, half open when it's alert
             // or gathering to strike, and open wide and beat when it runs or is thrown.
             const float shiver = twitch(t, 0.55f, 1.7f + static_cast<float>(k));
+            if (l.membrane) {
+                // A dragon's: it lies folded on the flank like a screen, opens wide to warn
+                // (alert, gathering to strike) and holds there, and beats slow and deep when
+                // it runs or is thrown. batWingPose unfolds the arm and opens the fan of the
+                // hand and the sail between hand, arm and flank with it.
+                const float show = std::max(0.9f * m.alert, std::max(windup, 0.8f * strike));
+                const float open = engine::clamp(std::max({flap, show, 0.22f * shiver}), 0.0f, 1.0f);
+                const float beating = engine::clamp(std::max(flap, 0.2f * show), 0.0f, 1.0f);
+                const float rate = 9.0f * (1.0f - 0.35f * mv.heavy);
+                const float beat = std::sin(t * rate + 0.6f * static_cast<float>(k));
+                const BatWingPose wing = batWingPose(l, ease(open));
+                const int hand = l.segments - 1;
+                for (int i = 0; i < l.segments; ++i) {
+                    Vec3 turn = wing.turn[static_cast<std::size_t>(i)];
+                    if (i == 0) turn.z += kWingBeat * beat * beating - 0.3f * strike;
+                    // The hand trails the beat, rolling about its leading finger (under the
+                    // wing's scale, which would take most of a plain roll out again).
+                    if (i == hand && i > 0) turn.z += std::atan(wing.scale.y * std::tan(0.14f * std::sin(t * rate - 0.9f) * beating));
+                    addPair(pose, l.right[static_cast<std::size_t>(i)], l.left[static_cast<std::size_t>(i)], turn);
+                }
+                scale(pose, l.right[0], wing.scale);
+                scale(pose, l.left[0], wing.scale);
+                if (hand > 0) {
+                    scale(pose, l.right[static_cast<std::size_t>(hand)], wing.hand);
+                    scale(pose, l.left[static_cast<std::size_t>(hand)], wing.hand);
+                }
+                continue;
+            }
             const float open = engine::clamp(std::max(flap, 0.6f * shiver + 0.3f * m.alert + 0.5f * windup), 0.0f, 1.0f);
             const float beat = std::sin(t * engine::lerp(17.0f, 26.0f, bird));
             addPair(pose, l.right[0], l.left[0], {0.0f, 0.95f * open, open * (0.25f + 0.45f * beat)});
@@ -489,11 +676,18 @@ void animateCreature(const CreatureShape& sh, const engine::Rig& rig, const Crea
     if (m.dead > 0.001f && !soft) {
         const float d = engine::clamp(m.dead, 0.0f, 1.0f);
         fall = std::min(ease(d) + 0.08f * std::sin(d * engine::kPi * 2.0f) * d, 1.05f);  // it bounces a little at the end
-        for (Vec3& r : pose.rotation) r = r * (1.0f - std::min(fall, 1.0f));
-        for (Vec3& sc : pose.scale) sc = lerp(sc, Vec3{1.0f, 1.0f, 1.0f}, std::min(fall, 1.0f));
-        pose.rootOffset = pose.rootOffset * (1.0f - std::min(fall, 1.0f)) + Vec3{0.0f, -sh.lieDrop * fall, 0.0f};
-        add(pose, root, {0.0f, 0.0f, m.deadSide * 1.45f * fall});
-        add(pose, spine(neck), {-0.15f * fall, 0.0f, 0.0f});
+        const float lain = std::min(fall, 1.0f);
+        for (Vec3& r : pose.rotation) r = r * (1.0f - lain);
+        for (Vec3& sc : pose.scale) sc = lerp(sc, Vec3{1.0f, 1.0f, 1.0f}, lain);
+        if (wind > 0.5f) {
+            // A winding body stays in the curve it lay in and turns over where it is.
+            const Vec3 lying = lieWound(sh, rig, windingLine(sh, rig, m, wind), m.deadSide * 1.45f * fall, lain, pose);
+            pose.rootOffset = pose.rootOffset * (1.0f - lain) + lying * lain;
+        } else {
+            pose.rootOffset = pose.rootOffset * (1.0f - lain) + Vec3{0.0f, -sh.lieDrop * fall, 0.0f};
+            add(pose, root, {0.0f, 0.0f, m.deadSide * 1.45f * fall});
+            add(pose, spine(neck), {-0.15f * fall, 0.0f, 0.0f});
+        }
         addPair(pose, sh.earR, sh.earL, {0.5f * fall, 0.0f, -0.3f * fall});
     }
 
@@ -581,15 +775,81 @@ engine::Mat4 creatureWorld(Vec3 position, float yaw, float scale) {
     return engine::translation(position) * engine::rotationY(yaw) * engine::scaling({scale, scale, scale});
 }
 
+float creatureInkBack(const CreatureShape& shape, float scale) {
+    float thin = shape.girth[0];
+    for (int i = 1; i <= shape.spineBones; ++i) thin = std::min(thin, shape.girth[static_cast<std::size_t>(i)]);
+    return std::min(kCreatureInkBack, kInkBackLow * (shape.clearance + kInkBackEdge * thin) * scale);
+}
+
 CreatureShadow creatureShadow(const CreatureShape& shape) {
     const float round = std::max(shape.radius, 0.3f * shape.length) * 1.1f;
     const float across = std::max(-shape.boundsMin.x, shape.boundsMax.x), along = 0.5f * (shape.boundsMax.z - shape.boundsMin.z);
     CreatureShadow s;
     s.halfLength = std::max(round, 0.82f * along);
     s.halfWidth = std::clamp(0.9f * across, 0.55f * round, round);
+    // (A winding body is all length: its shadow is as wide as it winds.)
+    if (shape.legPairs == 0 && shape.move.slither > 0.5f) s.halfWidth = std::min(s.halfWidth, 1.2f * across + 0.5f * kWindRest * shape.move.wave);
     // (A body about as long as it is wide keeps its disc where it was.)
     s.center = s.halfLength > round ? 0.5f * (shape.boundsMin.z + shape.boundsMax.z) : 0.0f;
     return s;
+}
+
+int creatureShadows(const CreatureShape& shape, const engine::Rig& rig, const CreatureMotion& motion,
+                    std::array<CreatureShadow, kMaxCreatureShadows>& out) {
+    out[0] = creatureShadow(shape);
+    if (shape.legPairs > 0 || shape.move.slither <= 0.5f) return 1;
+    const WindingLine line = windingLine(shape, rig, motion, shape.move.slither);
+    const int last = line.count - 1;
+    if (last < 1) return 1;
+    const auto at = [&](int i) { return Vec3{line.x[static_cast<std::size_t>(i)], 0.0f, line.z[static_cast<std::size_t>(i)]}; };
+    // How far to each side of the straight line from joint a to joint b the body winds between them.
+    struct Winding {
+        float chord = 0.0f, left = 0.0f, right = 0.0f;
+    };
+    const auto winding = [&](int a, int b) {
+        Winding w;
+        const Vec3 d = at(b) - at(a);
+        w.chord = length(d);
+        if (w.chord < 1e-4f) return w;
+        for (int i = a + 1; i < b; ++i) {
+            const Vec3 p = at(i) - at(a);
+            const float off = (p.x * d.z - p.z * d.x) / w.chord;
+            w.left = std::min(w.left, off), w.right = std::max(w.right, off);
+        }
+        return w;
+    };
+    // The body's half width at a joint of the line: the tail thins to its tip.
+    const auto girth = [&](int i) {
+        if (i >= line.rump) return shape.girth[static_cast<std::size_t>(std::min(i - line.rump, shape.spineBones))];
+        return shape.girth[0] * engine::lerp(0.35f, 1.0f, static_cast<float>(i) / static_cast<float>(std::max(line.rump, 1)));
+    };
+    // The more it winds, the more pieces: each lies under its own stretch of the body, from
+    // joint to joint, so the shadow follows the bends and not the ground they go round.
+    const Winding whole = winding(0, last);
+    if (whole.chord < 1e-4f) return 1;
+    const int pieces = std::clamp(1 + static_cast<int>(std::lround(7.0f * (whole.right - whole.left) / whole.chord)), 1, std::min(kMaxCreatureShadows, last));
+    int count = 0;
+    for (int k = 0; k < pieces; ++k) {
+        const int a = k * last / pieces, b = (k + 1) * last / pieces;
+        const Winding w = winding(a, b);
+        if (b <= a || w.chord < 1e-4f) continue;
+        float thick = 0.0f;
+        for (int i = a; i <= b; ++i) thick += girth(i);
+        thick /= static_cast<float>(b - a + 1);
+        const Vec3 d = (at(b) - at(a)) * (1.0f / w.chord);
+        const float middle = 0.5f * (w.left + w.right);
+        // (An ellipse ends in a point: each reaches into its neighbor, and a little past the
+        // body's own ends: the tail's tip, and the skull, whose head looks its own way.)
+        const float before = a == 0 ? 0.6f * girth(0) : 0.15f * w.chord, after = b == last ? 0.6f * girth(last) : 0.15f * w.chord;
+        const Vec3 center = (at(a) + at(b)) * 0.5f + Vec3{d.z, 0.0f, -d.x} * middle + d * (0.5f * (after - before));
+        CreatureShadow& s = out[static_cast<std::size_t>(count++)];
+        s.halfLength = 0.5f * (w.chord + before + after);
+        s.halfWidth = 1.25f * thick + 0.35f * (w.right - w.left);
+        s.center = center.z, s.aside = center.x;
+        s.turn = std::atan2(-d.x, -d.z);
+    }
+    if (count == 0) out[0] = creatureShadow(shape);
+    return std::max(count, 1);
 }
 
 }  // namespace rpg

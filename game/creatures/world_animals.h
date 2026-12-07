@@ -31,8 +31,17 @@ namespace rpg {
 // mostly far out (`share`). Farm animals (families a settlement rule places `near`) are
 // always themselves.
 //
+// Families with a `range` (the drake) live only that far from the spawn: an animal is based
+// on one, and leans toward one, only in the bands that start within it, and a band may
+// name families it always has an animal of (its `band` line: every world's far bands have a
+// dragon of their own). Where a kind has a winged family that lives only far out (the
+// reptiles' drake), that range is where the kind's wings begin: nearer the spawn none of
+// that kind's animals grows wings, and none has both horns and tusks unless its family
+// does. So lizards and snakes live from the spawn on, and what reads as a dragon only far.
+//
 // Names are two words ("Mossback"): the second a part the animal really has (a horn only on
-// one with horns, a fleece only on one with wool), the first a word for how it looks or
+// one with horns, a fleece only on one with wool, a wing only on a winged one, a scale only
+// on a scaled one), the first a word for how it looks or
 // where it lives, or, for an animal that carries an element, one of that element's `names`
 // in the data ("Emberfleece" is of fire or magma). No other animal gets an element's word.
 
@@ -47,6 +56,7 @@ struct WorldAnimal {
     int band = 0;            // an index into WorldRules::bands
     float wild = 0.5f;       // its band's
     float heading = 0.0f;    // the direction from the spawn it is most at home in, radians (atan2(z, x))
+    float from = 0.0f;       // meters from the spawn: it lives no nearer (its family's range; one that grew wings: its kind's wings')
     Genome genome;           // its typical member
 };
 

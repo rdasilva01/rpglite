@@ -137,9 +137,12 @@ std::vector<SpawnGroup> spawnGroupsInCell(std::uint32_t seed, int cellX, int cel
         // Which species fit here, by weight.
         const HabitatSample sample = sampleHabitat(seed, p.x, p.y);
         if (sample.height < kSeaLevel + 0.5f) continue;
+        // (A family of the far country lives only within its range of the world's spawn.)
+        const float fromSpawn = engine::length(p - world.spawn);
         float total = 0.0f;
         for (std::size_t i = 0; i < db.size(); ++i) {
-            weights[i] = habitatFits(db.species()[i], sample) ? db.species()[i].weight : 0.0f;
+            const CreatureDef& family = db.species()[i];
+            weights[i] = family.inRange(fromSpawn) && habitatFits(family, sample) ? family.weight : 0.0f;
             total += weights[i];
         }
         if (total <= 0.0f) continue;
@@ -222,12 +225,22 @@ std::optional<SpawnGroup> nearestSpawnGroup(std::uint32_t seed, Vec2 from, const
     const int rings = static_cast<int>(std::ceil(maxDistance / kSpawnCell));
     std::optional<SpawnGroup> best;
     float bestDistance = maxDistance;
+    // A family of the far country (and a world animal that lives no nearer): cells wholly
+    // nearer the world's spawn than that hold none.
+    const WorldAnimals& world = worldAnimals(seed, db);
+    float least = species >= 0 && species < static_cast<int>(db.size()) ? db.species()[static_cast<std::size_t>(species)].rangeFrom : 0.0f;
+    if (animal >= 0 && animal < static_cast<int>(world.animals.size())) least = std::max(least, world.animals[static_cast<std::size_t>(animal)].from);
+    const Vec2 spawn = world.spawn;
     for (int ring = 0; ring <= rings; ++ring) {
         // Anything found in an earlier ring is closer than all of this ring's cells.
         if (best && static_cast<float>(ring - 1) * kSpawnCell > bestDistance) break;
         for (int j = -ring; j <= ring; ++j) {
             for (int i = -ring; i <= ring; ++i) {
                 if (std::max(std::abs(i), std::abs(j)) != ring) continue;
+                if (least > 0.0f) {
+                    const Vec2 center{(static_cast<float>(cx + i) + 0.5f) * kSpawnCell, (static_cast<float>(cz + j) + 0.5f) * kSpawnCell};
+                    if (engine::length(center - spawn) + 0.75f * kSpawnCell < least) continue;
+                }
                 for (SpawnGroup& g : spawnGroupsInCell(seed, cx + i, cz + j, db)) {
                     if (species >= 0 && g.species != species) continue;
                     if (animal == kAnyWorldAnimal ? g.animal < 0 : g.animal != animal) continue;

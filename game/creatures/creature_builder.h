@@ -48,6 +48,7 @@ struct CreatureShape {
     int spineBones = 0;
     std::array<int, kMaxSpineBones> spine{};
     std::array<engine::Vec3, kMaxSpineBones + 1> joints;  // the spine's, rump to skull, at rest
+    std::array<float, kMaxSpineBones + 1> girth{};        // the body's half width at each of them
     int neckFrom = 0;  // the spine bones from this one on are the neck: ahead of the foremost limbs
     int tailBones = 0;
     std::array<int, kMaxTailBones> tail{};
@@ -55,7 +56,52 @@ struct CreatureShape {
     std::array<SkeletonLimb, kMaxLimbPairs> limbs;
     int legPairs = 0;
     int earR = -1, earL = -1;
+    // Bat wings: each wing is built shut (its hand's fan and the sail from it to the body
+    // pressed up under its arm), and the pose opens it by scaling the wing's first bone along
+    // Y by up to this (kWingFan; batWingPose), and shuts it further folded. 0: its wings have no fan.
+    float wingFan = 0.0f;
+    // ...and how far from the model's middle line, and as high, such a wing's tip gets
+    // spread and beating: past the rest pose's bounds (what is drawn is culled by it). Only a
+    // built creature's shape has it (buildCreature: it takes the skin's flank); creatureShape
+    // alone leaves it 0.
+    float wingSpan = 0.0f;
 };
+
+// How much deeper a bat wing's open fan is than the folded one, how far down it hangs for
+// its leading finger's length, how steeply that finger rises when the fan is open, and how
+// much it droops toward its tip while the wing lies folded.
+inline constexpr float kWingFan = 4.0f;
+inline constexpr float kFanDepth = 0.95f;
+inline constexpr float kFanRise = 0.4f;
+inline constexpr float kFanDroop = 0.07f;
+// How a bat wing spreads: its arm swings out from the flank to kWingSwing from straight back
+// and rises (the first bone's yaw and roll, radians), and the joints after it unfold to
+// kWingUnfold further round by the hand (yaws: the folded wing's hinges are upright).
+inline constexpr float kWingSwing = 1.2f;
+inline constexpr float kWingRaise = 0.32f;
+inline constexpr float kWingUnfold = 0.18f;
+inline constexpr float kWingBeat = 0.42f;  // how far up and down from there a beat rolls the arm
+
+// Folded, a bat wing is pressed further shut than it is built: its hand's fan to
+// kWingGather of that (the fingers gathered into a bundle along the flank), and what hangs
+// from the arm before the hand to kWingTuck of it, so the sail's inner leaves draw up into
+// the arm and a folded wing is its arm, its gathered fingers and one outline.
+inline constexpr float kWingGather = 0.6f;
+inline constexpr float kWingTuck = 0.25f;
+
+// A bat wing's pose (SkeletonLimb::membrane), `spread` 0 as it lies folded .. 1 wide: the
+// turn of each of its right bones (Euler; mirrorRotation gives the left one's), the scale
+// of its first bone, which opens the whole wing downward (its hand's fan and its sail are
+// built shut), and the hand's own scale on top of that (a wing of one bone has the one).
+// Every hinge turns about the vertical, which those scales leave alone, so the wing opens
+// like a folding screen whatever is on it. creature_anim poses wings with it and adds the
+// beat; the builder lays the sail out as it hangs at spread 1.
+struct BatWingPose {
+    std::array<engine::Vec3, kMaxLimbSegments> turn;
+    engine::Vec3 scale{1.0f, 1.0f, 1.0f};
+    engine::Vec3 hand{1.0f, 1.0f, 1.0f};
+};
+BatWingPose batWingPose(const SkeletonLimb& wing, float spread);
 
 // A family's typical body (spawning spaces groups by it).
 CreatureShape creatureShape(const CreatureDef& def);

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <set>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "engine/core/file.h"
+#include "engine/math/hash.h"
 #include "engine/math/scalar.h"
 #include "game/character/character_anim.h"
 #include "game/creatures/creature_anim.h"
@@ -205,13 +207,27 @@ void checkStands(const CreatureBuild& b) {
 }
 
 // Faces whose winding disagrees with their vertices' normals, of all that have an area.
+// The share of a build's triangles that face against their corners' normals, at rest. A
+// folded wing of skin's sail isn't counted where it hangs between two bones: it is laid out
+// spread, and such a triangle may lie folded over at rest (the sail test checks it spread).
 float inwardShare(const CreatureBuild& b) {
     int inward = 0, counted = 0;
     const auto& idx = b.mesh.indices;
+    const auto onSail = [&](const engine::SkinnedVertex& v) {
+        for (int k = 0; k < b.shape.limbCount; ++k) {
+            const SkeletonLimb& l = b.shape.limbs[static_cast<std::size_t>(k)];
+            if (!l.membrane) continue;
+            for (int i = 0; i < l.segments; ++i) {
+                if (v.bone == l.right[static_cast<std::size_t>(i)] || v.bone == l.left[static_cast<std::size_t>(i)]) return true;
+            }
+        }
+        return false;
+    };
     for (std::size_t i = 0; i + 2 < idx.size(); i += 3) {
         const engine::SkinnedVertex& a = b.mesh.vertices[idx[i]];
         const engine::SkinnedVertex& c = b.mesh.vertices[idx[i + 1]];
         const engine::SkinnedVertex& d = b.mesh.vertices[idx[i + 2]];
+        if ((a.bone != c.bone || a.bone != d.bone) && (onSail(a) || onSail(c) || onSail(d))) continue;
         const Vec3 face = engine::cross(c.position - a.position, d.position - a.position);
         if (engine::length(face) < 1e-7f) continue;
         ++counted;
@@ -1166,14 +1182,24 @@ TEST_CASE("wild genomes: in the game's world, elements follow the land") {
                         ++counts[db.element(e).id];
                         // Its parts carry the land's element (a hybrid land: its parents'),
                         // but for a stray part or a rare find.
+                        // (A world animal's individual has its own rolls: the rare find is its own.)
                         WildNotes notes;
-                        wildGenome(db, g.species, seed, m.id, WildSpot{rx, rz, land}, &notes);
+                        if (g.animal < 0) {
+                            wildGenome(db, g.species, seed, m.id, WildSpot{rx, rz, land}, &notes);
+                        } else {
+                            const WorldAnimal own = worldAnimals(seed, db).animals[static_cast<std::size_t>(g.animal)];
+                            wildIndividual(db, own.genome, own.key, seed, m.id, WildSpot{rx, rz, land}, &notes);
+                        }
                         if (notes.rareElement) {
                             ++outOfPlace;
                             CHECK(db.element(e).rare > 0.0f);
                             CHECK(mix.elemental == mix.parts);
                         } else {
                             REQUIRE(land != 0);
+                            CAPTURE(def.id);
+                            CAPTURE(g.animal);
+                            CAPTURE(db.element(e).id);
+                            CAPTURE(db.element(land).id);
                             const std::vector<int>& bases = db.element(land).bases;
                             int native = 0;
                             for (const int base : bases) native += mix.count(base);
@@ -1404,7 +1430,7 @@ TEST_CASE("creature builder: every part builds on every kind of body") {
             checkStands(winged);
             CHECK(winged.shape.limbCount == plain.shape.limbCount + 1);
             CHECK(winged.shape.legPairs == plain.shape.legPairs);
-            CHECK(winged.rig.size() == eared.rig.size() + 4);  // two segments a side
+            CHECK(winged.rig.size() == eared.rig.size() + 6);  // a wing of skin: three bones a side
             CHECK(winged.mesh.vertices.size() > eared.mesh.vertices.size());
             CHECK(sameBones(creatureShape(g), winged.shape));
         }
@@ -1420,7 +1446,7 @@ TEST_CASE("creature builder: every part builds on every kind of body") {
                 all.set(partSizeGene(kind), size);
             }
             growWings(all);
-            all[Gene::Coat] = static_cast<std::uint8_t>(round % 3);
+            all[Gene::Coat] = static_cast<std::uint8_t>(round % kCoats);
             all[Gene::Pattern] = static_cast<std::uint8_t>(round * 11);
             REQUIRE(validGenome(all));
             const CreatureBuild b = buildCreature(all, db, {}, kCoarse);
@@ -1622,6 +1648,282 @@ TEST_CASE("creature animation: wings fold and beat, tails wag and ears flick, on
     }
 }
 
+TEST_CASE("creature builder: a bat wing is one sail from the body out, and lies folded along the flank") {
+    const CreatureDb& db = gameDb();
+    const CreatureDef* def = db.find("drake");
+    REQUIRE(def);
+    const CreatureBuild b = buildCreature(meshGenome(baseGenome(*def)), db, {}, kCoarse);
+    const CreatureShape& sh = b.shape;
+    REQUIRE(sh.wingFan > 1.0f);
+    const SkeletonLimb* wing = nullptr;
+    for (int k = 0; k < sh.limbCount; ++k) {
+        if (sh.limbs[static_cast<std::size_t>(k)].kind == LimbKind::Wing) wing = &sh.limbs[static_cast<std::size_t>(k)];
+    }
+    REQUIRE(wing);
+    REQUIRE(wing->membrane);
+    REQUIRE(wing->segments == 3);  // an upper arm, a forearm and a hand
+    const auto last = static_cast<std::size_t>(wing->segments - 1);
+    const int handR = wing->right[last], handL = wing->left[last];
+    float arm = 0.0f;
+    for (int i = 0; i < wing->segments; ++i) arm += wing->length[static_cast<std::size_t>(i)];
+    const auto onWing = [&](int bone, bool right) {
+        for (int i = 0; i < wing->segments; ++i) {
+            if ((right ? wing->right : wing->left)[static_cast<std::size_t>(i)] == bone) return true;
+        }
+        return false;
+    };
+    const auto onSpine = [&](int bone) {
+        for (int i = 0; i < sh.spineBones; ++i) {
+            if (sh.spine[static_cast<std::size_t>(i)] == bone) return true;
+        }
+        return bone == sh.rootBone;
+    };
+    // The sail's panels to the body: triangles with a corner riding a bone of the wing and a
+    // corner riding the spine, each on that bone alone (nothing else joins the two: the wing's
+    // other pieces are each on one bone).
+    const auto rides = [](const engine::SkinnedVertex& v) { return v.bone2 == v.bone || v.weight == 0; };
+    std::vector<std::size_t> panelsR, panelsL, wingR;  // (wingR: every face of the right wing)
+    const auto& idx = b.mesh.indices;
+    // ...and its leaves: no face of a wing joins the hand to the upper arm (the forearm's leaf
+    // lies between theirs), so folded, nothing is stretched across the fold.
+    int across = 0;
+    for (std::size_t i = 0; i + 2 < idx.size(); i += 3) {
+        bool body = false, right = false, left = false, hand = false, upper = false;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const engine::SkinnedVertex& v = b.mesh.vertices[idx[i + k]];
+            if (!rides(v)) continue;
+            body = body || onSpine(v.bone);
+            right = right || onWing(v.bone, true);
+            left = left || onWing(v.bone, false);
+            hand = hand || v.bone == handR || v.bone == handL;
+            upper = upper || v.bone == wing->right[0] || v.bone == wing->left[0];
+        }
+        if (body && right) panelsR.push_back(i);
+        if (body && left) panelsL.push_back(i);
+        if (right) wingR.push_back(i);
+        if (hand && upper) ++across;
+        if (hand && body) ++across;
+    }
+    CHECK(panelsR.size() >= 4);  // both faces of the panel to the flank, at least
+    CHECK(panelsR.size() == panelsL.size());
+    CHECK(across == 0);
+
+    BoneMatrices transforms, skin;
+    const auto posed = [&](const CreatureMotion& m) {
+        engine::Pose pose;
+        animateCreature(sh, b.rig, m, pose);
+        poseMatrices(b.rig, pose, transforms, skin);
+    };
+    const auto at = [&](std::uint32_t vertex) { return engine::skinnedPosition(b.mesh.vertices[vertex], skin); };
+    const auto area = [&](const std::vector<std::size_t>& panels) {
+        float sum = 0.0f;
+        for (const std::size_t i : panels) sum += 0.5f * engine::length(engine::cross(at(idx[i + 1]) - at(idx[i]), at(idx[i + 2]) - at(idx[i])));
+        return sum;
+    };
+    // How far the wings' own vertices get from the middle line, how high, how low, and how far
+    // forward and back.
+    struct Reach {
+        float out = 0.0f, up = 0.0f, low = 1e9f, front = 1e9f, back = -1e9f;
+    };
+    const auto reachOf = [&] {
+        Reach r;
+        for (std::uint32_t i = 0; i < b.mesh.vertices.size(); ++i) {
+            const engine::SkinnedVertex& v = b.mesh.vertices[i];
+            if (!onWing(v.bone, true) && !onWing(v.bone, false)) continue;
+            const Vec3 p = at(i);
+            r.out = std::max(r.out, std::fabs(p.x)), r.up = std::max(r.up, p.y), r.low = std::min(r.low, p.y);
+            r.front = std::min(r.front, p.z), r.back = std::max(r.back, p.z);
+        }
+        return r;
+    };
+    // The share of the wings' triangles that face against their corners' normals, as posed.
+    const auto inward = [&] {
+        int against = 0, counted = 0;
+        for (std::size_t i = 0; i + 2 < idx.size(); i += 3) {
+            bool wingy = false;
+            Vec3 normal;
+            for (std::size_t k = 0; k < 3; ++k) {
+                const engine::SkinnedVertex& v = b.mesh.vertices[idx[i + k]];
+                wingy = wingy || onWing(v.bone, true) || onWing(v.bone, false);
+                normal += engine::normalize(engine::skinNormal(engine::vertexSkin(v, skin), v.normal));
+            }
+            if (!wingy) continue;
+            const Vec3 face = engine::cross(at(idx[i + 1]) - at(idx[i]), at(idx[i + 2]) - at(idx[i]));
+            if (engine::length(face) < 1e-7f) continue;
+            ++counted;
+            if (engine::dot(face, normal) < 0.0f) ++against;
+        }
+        return counted ? static_cast<float>(against) / static_cast<float>(counted) : 1.0f;
+    };
+
+    // At rest (a moment its wings don't shiver) the wings lie folded in a Z against the flank:
+    // the upper arm back along the ribs, the forearm doubled forward to the shoulder, the hand
+    // back again over them, level.
+    {
+        const Vec3 shoulder = wing->joint[0], elbow = wing->joint[1], wrist = wing->joint[2], tip = wing->joint[3];
+        CHECK(elbow.z > shoulder.z + 0.9f * wing->length[0]);
+        CHECK(std::fabs(wrist.z - shoulder.z) < 0.25f * wing->length[1]);
+        CHECK(wrist.x == doctest::Approx(elbow.x));  // (doubled straight back: the hand lies over it)
+        CHECK(elbow.x >= shoulder.x);
+        CHECK(tip.z > wrist.z + 0.99f * wing->length[2]);
+        CHECK(tip.x == doctest::Approx(wrist.x));
+        for (int i = 1; i <= 3; ++i) CHECK(wing->joint[static_cast<std::size_t>(i)].y == doctest::Approx(shoulder.y));
+        // Every hinge is upright: batWingPose turns each bone about the vertical alone, the
+        // hand's pitch aside, and opens the wing by a scale on its first bone and the hand's
+        // own on top: folded, the fan is gathered and what hangs from the arm drawn up into it.
+        for (const float open : {0.0f, 0.3f, 1.0f}) {
+            const BatWingPose p = batWingPose(*wing, open);
+            CHECK(p.turn[0].x == 0.0f);
+            CHECK(p.turn[1].x == 0.0f);
+            CHECK(p.turn[1].z == 0.0f);
+            CHECK(p.turn[2].z == 0.0f);
+            CHECK(p.scale.y == doctest::Approx(engine::lerp(kWingTuck, kWingFan, open)));
+            CHECK(p.scale.y * p.hand.y == doctest::Approx(engine::lerp(kWingGather, kWingFan, open * open)));
+            CHECK(p.scale.x == 1.0f);
+            CHECK(p.hand.x == 1.0f);
+            if (open == 0.0f) {
+                for (int i = 0; i < 3; ++i) CHECK(engine::length(p.turn[static_cast<std::size_t>(i)]) == 0.0f);
+            }
+        }
+    }
+    CreatureMotion rest;
+    float still = 0.0f;
+    for (int i = 0; i < 200; ++i) {
+        rest.time = 0.05f * static_cast<float>(i);
+        engine::Pose pose;
+        animateCreature(sh, b.rig, rest, pose);
+        if (engine::length(pose.rotation[static_cast<std::size_t>(wing->right[0])]) < 1e-3f) {
+            still = rest.time;
+            break;
+        }
+    }
+    rest.time = still;
+    posed(rest);
+    const Reach folded = reachOf();
+    const float foldedArea = area(panelsR), wingFolded = area(wingR);
+    // Spread to warn (gathering to strike): one sail from the flank and the shoulder out to the fingertips.
+    CreatureMotion warn = rest;
+    warn.windup = 1.0f;
+    posed(warn);
+    const Reach spread = reachOf();
+    const float spreadArea = area(panelsR), wingSpread = area(wingR);
+    MESSAGE("a drake's wing: arm " << arm << " m; folded it reaches " << folded.out << " m out and " << folded.up << " m up (the body is "
+                                   << sh.boundsMax.x << " wide, " << sh.height << " tall); spread " << spread.out << " out, " << spread.up
+                                   << " up, its lowest point " << spread.low << "; panels to the body: " << panelsR.size() << " triangles, "
+                                   << foldedArea << " m2 folded, " << spreadArea << " m2 spread; wingSpan " << sh.wingSpan);
+    // Folded it is a narrow leaf close to the body, from the shoulder to about the hip (the
+    // hind legs' joint): not a plank past the rump, standing off the flank.
+    float bodyWide = 0.0f;
+    for (const engine::SkinnedVertex& v : b.mesh.vertices) {
+        if (onSpine(v.bone) && onSpine(v.bone2)) bodyWide = std::max(bodyWide, std::fabs(v.position.x));
+    }
+    const float hipZ = sh.joints[0].z, shoulderZ = wing->joint[0].z;
+    MESSAGE("folded: from " << folded.front - shoulderZ << " to " << folded.back - shoulderZ << " m behind the shoulder (the hip is "
+                            << hipZ - shoulderZ << " behind it), " << folded.up - folded.low << " m deep, " << folded.out - bodyWide
+                            << " m past the body's widest; spread " << spread.up - spread.low << " m deep");
+    CHECK(folded.out < bodyWide + 0.12f);
+    CHECK(folded.back < hipZ + 0.25f * (hipZ - shoulderZ));
+    CHECK(folded.back > shoulderZ + 0.7f * (hipZ - shoulderZ));
+    CHECK(folded.front > shoulderZ - 0.35f * (hipZ - shoulderZ));
+    CHECK(folded.up - folded.low < 0.4f * (spread.up - spread.low));
+    CHECK(spread.out > folded.out + 0.4f * arm);
+    CHECK(spreadArea > 0.1f * arm * arm);
+    CHECK(wingSpread > 2.0f * wingFolded);
+    CHECK(area(panelsL) == doctest::Approx(spreadArea).epsilon(0.02));
+    CHECK(spread.low > -0.01f);
+    // Spread, where it is seen, every face of the wings looks the way its normals say.
+    CHECK(inward() < 0.02f);
+    // Half open, the hand's leaf has turned no way but about the upright: it hangs as deep as
+    // the wing's scale has it, no deeper.
+    CreatureMotion half = rest;
+    half.alert = 0.5f;
+    posed(half);
+    const Reach halfway = reachOf();
+    CHECK(halfway.up - halfway.low > folded.up - folded.low);
+    CHECK(halfway.up - halfway.low < spread.up - spread.low);
+    CHECK(halfway.out > folded.out);
+    CHECK(halfway.out < spread.out);
+    // ...and all of it is behind the shoulder: the forearm swings the wrist out and back, so a
+    // wing half open never stands out beside the neck.
+    MESSAGE("half open: from " << halfway.front - shoulderZ << " m behind the shoulder, " << halfway.out << " m out");
+    CHECK(halfway.front > shoulderZ - wing->thick[0]);  // (its arm's own round end at the shoulder)
+    for (int i = 1; i <= 10; ++i) {
+        CreatureMotion opening = rest;
+        opening.alert = 0.1f * static_cast<float>(i);
+        posed(opening);
+        CHECK(reachOf().front > folded.front - 0.01f);
+    }
+    // Running, the wings beat: all of it stays within the span the view culls by, off the ground.
+    float out = 0.0f, up = 0.0f, low = 1e9f;
+    for (int i = 0; i < 80; ++i) {
+        CreatureMotion run;
+        run.time = 0.02f * static_cast<float>(i);
+        run.walkAmount = 1.0f, run.run = 1.0f;
+        run.walkPhase = 0.4f * static_cast<float>(i);
+        posed(run);
+        const Reach r = reachOf();
+        out = std::max(out, r.out), up = std::max(up, r.up), low = std::min(low, r.low);
+    }
+    MESSAGE("beating at a run: " << out << " m out, " << up << " m up, lowest " << low);
+    CHECK(out <= 1.02f * sh.wingSpan);
+    CHECK(up <= 1.02f * sh.wingSpan);
+    CHECK(out > 0.6f * sh.wingSpan);
+    CHECK(low > -0.03f);
+}
+
+TEST_CASE("skeleton: a wing of skin too long for its body is built smaller, so it folds away on it") {
+    const CreatureDb& db = gameDb();
+    const CreatureDef* def = db.find("drake");
+    REQUIRE(def);
+    const SkeletonPlan plan = skeletonOf(baseGenome(*def));
+    int pair = -1;
+    for (int k = 0; k < plan.limbs; ++k) {
+        if (plan.limb[static_cast<std::size_t>(k)].kind == LimbKind::Wing && plan.limb[static_cast<std::size_t>(k)].membrane) pair = k;
+    }
+    REQUIRE(pair >= 0);
+    const auto p = static_cast<std::size_t>(pair);
+    // Where a folded wing may end: about where the tail leaves the rump.
+    const auto built = [&](const SkeletonPlan& from) {
+        struct Built {
+            SkeletonLimb wing;
+            float rump = 0.0f, share = 0.0f;
+        };
+        const Skeleton sk = buildSkeleton(from);
+        Built out;
+        for (const SkeletonLimb& l : sk.limbs) {
+            if (l.kind == LimbKind::Wing) out.wing = l;
+        }
+        out.rump = sk.joints[0].z + 0.55f * std::min(from.rumpWidth, from.rumpHeight);
+        out.share = out.wing.length[0] / from.limb[p].length[0];
+        return out;
+    };
+    // The drake's own wing folds away on its body as its data has it.
+    const auto own = built(plan);
+    REQUIRE(own.wing.segments == 3);
+    CHECK(own.share == doctest::Approx(1.0f));
+    CHECK(own.wing.joint[3].z < own.rump);
+    // Twice as long, or on a body half as long, it is smaller, every bone by the same share, and
+    // its folded hand ends at the rump: never a plank along the tail.
+    SkeletonPlan longer = plan;
+    for (float& length : longer.limb[p].length) length *= 2.0f;
+    SkeletonPlan shorter = plan;
+    for (SpineBonePlan& bone : shorter.bones) bone.length *= 0.5f;
+    for (const SkeletonPlan& odd : {longer, shorter}) {
+        const auto fit = built(odd);
+        CHECK(fit.share < 0.95f);
+        CHECK(fit.share >= 0.4f - 1e-4f);
+        for (std::size_t i = 0; i < 3; ++i) CHECK(fit.wing.length[i] == doctest::Approx(odd.limb[p].length[i] * fit.share));
+        if (fit.share > 0.4f + 1e-3f) {
+            CHECK(fit.wing.joint[3].z <= fit.rump + 1e-3f);
+            CHECK(fit.wing.joint[3].z > fit.rump - 0.05f);  // (its upper arm slants out to the elbow: a little short of it)
+        }
+        // Still a Z seen from above: the forearm doubles forward, the hand lies back over it.
+        CHECK(fit.wing.joint[2].z < fit.wing.joint[1].z);
+        CHECK(fit.wing.joint[3].z > fit.wing.joint[2].z);
+        CHECK(fit.wing.joint[3].x == doctest::Approx(fit.wing.joint[2].x));
+    }
+}
+
 TEST_CASE("creatures: an individual lives by its genome") {
     const CreatureDb& db = testDb();
     const int critter = db.indexOf("critter");
@@ -1710,16 +2012,26 @@ std::vector<Gene> layoutGenes() {
 }
 
 // A stray keeps its family's layout; a strange one (wild past 1) may have grown a pair of
-// wings on it, and wears its element where it will.
-void checkLayout(const Genome& g, const Genome& base, bool strange) {
+// wings on it, and wears its element where it will. One that wears a look of its family's
+// (above kCrossFrom) has its wings in that look's color: one of the family's own.
+void checkLayout(const Genome& g, const Genome& base, bool strange, const CreatureDef* looks = nullptr) {
     Genome expect = base;
     if (strange && hasLimb(g, LimbKind::Wing) && !hasLimb(base, LimbKind::Wing)) {
+        expect[Gene::Wings] = g[Gene::Wings];  // (the wings grow as their style has them)
         REQUIRE(growWings(expect));
-        expect[Gene::Wings] = g[Gene::Wings];
         CHECK(g[Gene::Wings] != 0);
     }
     for (const Gene gene : layoutGenes()) {
         if (strange && gene == Gene::WingElement) continue;
+        if (looks && gene == Gene::WingColor) {
+            bool own = false;
+            for (int look = 0; look < std::max<int>(1, static_cast<int>(looks->looks.size())); ++look) {
+                const ColorPicks& picks = looks->colors(CreatureColor::Wings, look);
+                own = own || std::find(picks.begin(), picks.end(), g[gene]) != picks.end();
+            }
+            CHECK(own);
+            continue;
+        }
         CHECK(g[gene] == expect[gene]);
     }
 }
@@ -1919,7 +2231,7 @@ TEST_CASE("genome mix: random creatures stay close to their family, and every on
                 REQUIRE(validGenome(r));
                 CHECK(r == randomGenome(db, f, seed, wild));
                 CHECK(r.family == def.key());
-                checkLayout(r, base, wild > 1.0f);
+                checkLayout(r, base, wild > 1.0f, wild > kCrossFrom ? &def : nullptr);
                 // It never loses what its family has: a cross only adds and swaps (a shroomling keeps its cap).
                 for (std::size_t k = 0; k < kCreaturePartKinds; ++k) {
                     const Gene style = partStyleGene(static_cast<CreaturePartKind>(k));
@@ -2052,6 +2364,16 @@ TEST_CASE("faces: every creature has eyes that show, whatever rolled it") {
         keepFace(kept);
         CHECK(kept == base);
         cases.push_back({base, false, def.id});
+        // One wearing every part its family may have, the rare finds too, each at its biggest
+        // (a lizard's spines and ridge, a snake's rare horns, a drake's horns over its brow).
+        Genome full = base;
+        for (const FamilyPart& p : def.parts) {
+            full[partStyleGene(p.kind)] = p.styles.front();
+            full.set(partSizeGene(p.kind), p.size.hi);
+            if (p.kind == CreaturePartKind::Wings) growWings(full, p.size.hi);
+        }
+        REQUIRE(validGenome(full));
+        cases.push_back({full, false, def.id + " with everything it may have"});
         for (std::uint32_t seed = 0; seed < 2; ++seed) {
             cases.push_back({randomGenome(db, f, seed, 1.0f), true, def.id + " wild 1 seed " + std::to_string(seed)});
             cases.push_back({chaosGenome(db, f, seed), true, def.id + " chaos seed " + std::to_string(seed)});
@@ -2226,7 +2548,7 @@ TEST_CASE("world animals: every world has a roster of its own, and every animal 
             // Its body is its family's layout: the same bones, so it moves as its skeleton says.
             REQUIRE(validGenome(a.genome));
             const Genome base = baseGenome(def);
-            checkLayout(a.genome, base, a.wild > 1.0f);
+            checkLayout(a.genome, base, a.wild > 1.0f, a.wild > kCrossFrom ? &def : nullptr);
             // The strange ones have a third family in them; the others don't.
             CHECK((a.third >= 0) == (a.wild > 1.0f));
             if (a.third >= 0) CHECK(a.third != a.other);
@@ -2241,7 +2563,7 @@ TEST_CASE("world animals: every world has a roster of its own, and every animal 
             CHECK(b.shape.legPairs == creatureShape(base).legPairs);
             CHECK(b.shape.boundsMin.y > -0.02f);
             CHECK(b.shape.boundsMin.y < 0.05f);
-            if (b.shape.legPairs > 0) CHECK(b.shape.legLength > 0.03f);
+            if (b.shape.legPairs > 0) CHECK(b.shape.legLength > 0.02f);  // (a lizard's are short, out at its sides)
             CHECK(b.shape.stride > 0.05f);
             CHECK(std::isfinite(b.shape.stride));
             // A face: eyes that show.
@@ -2330,8 +2652,9 @@ TEST_CASE("world animals: the wild grows stranger with the distance from the spa
                             CHECK(a.family == mine.species);
                             for (const SpawnMember& member : mine.members) {
                                 ++farMembers;
+                                // (The land's element on a winged one's wings is no other layout.)
                                 bool same = true;
-                                for (const Gene gene : layoutGenes()) same = same && member.genome[gene] == a.genome[gene];
+                                for (const Gene gene : layoutGenes()) same = same && (gene == Gene::WingElement || member.genome[gene] == a.genome[gene]);
                                 if (!same) {
                                     ++odd;  // the far wilds' odd one out
                                     CHECK(isFar);
@@ -2517,7 +2840,7 @@ TEST_CASE("world animals: a name says what the animal is, and no kind of animal 
         return std::any_of(words.begin(), words.end(), [&](const std::string& w) { return name.starts_with(w); });
     };
     const auto many = [](const ElementDef& e) { return e.from.size() > 2; };
-    int elemental = 0, plain = 0, hybrids = 0, horned = 0, fleeced = 0;
+    int elemental = 0, plain = 0, hybrids = 0, horned = 0, fleeced = 0, fanged = 0, scaled = 0, clawed = 0, coiled = 0, wingedReptiles = 0;
     for (std::uint32_t seed = 1; seed <= 60; ++seed) {
         const WorldAnimals world = makeWorldAnimals(seed, db);
         for (const WorldAnimal& a : world.animals) {
@@ -2550,10 +2873,37 @@ TEST_CASE("world animals: a name says what the animal is, and no kind of animal 
             }
             if (a.name.ends_with("mane")) CHECK((has(CreaturePartKind::Mane) && !has(CreaturePartKind::Wool)));
             if (a.name.ends_with("crest")) CHECK(has(CreaturePartKind::Crest));
-            if (a.name.ends_with("tusk")) CHECK(has(CreaturePartKind::Tusks));
-            if (a.name.ends_with("coat")) CHECK(has(CreaturePartKind::Spots));
+            // (Tusks or fangs, as its teeth are; a patterned coat only on fur and feathers, scales on a scaled one.)
+            const bool fangs = g[Gene::Tusks] == static_cast<std::uint8_t>(TuskStyle::Fangs);
+            const bool scales = g[Gene::Coat] == static_cast<std::uint8_t>(Coat::Scales);
+            if (a.name.ends_with("tusk")) CHECK((has(CreaturePartKind::Tusks) && !fangs));
+            if (a.name.ends_with("fang")) {
+                CHECK(fangs);
+                ++fanged;
+            }
+            if (a.name.ends_with("coat")) CHECK((has(CreaturePartKind::Spots) && !scales));
+            if (a.name.ends_with("scale")) {
+                CHECK(scales);
+                ++scaled;
+            }
             if (a.name.ends_with("wing")) CHECK(has(CreaturePartKind::Wings));
             if (a.name.ends_with("tail")) CHECK(g[Gene::TailBones] > 0);
+            // A reptile's own words: claws on one with legs, coils on one without.
+            if (a.name.ends_with("claw")) {
+                CHECK(a.kind == AnimalKind::Reptile);
+                CHECK(hasLimb(g, LimbKind::Leg));
+                ++clawed;
+            }
+            if (a.name.ends_with("coil")) {
+                CHECK(a.kind == AnimalKind::Reptile);
+                CHECK_FALSE(hasLimb(g, LimbKind::Leg));
+                ++coiled;
+            }
+            if (a.name.ends_with("basker")) CHECK(a.kind == AnimalKind::Reptile);
+            if (a.kind == AnimalKind::Reptile && a.name.ends_with("wing")) {
+                CHECK(wingedGenome(g));
+                ++wingedReptiles;
+            }
         }
     }
     // (The far bands still have their elements, hybrids among them, and the names their parts.)
@@ -2562,6 +2912,11 @@ TEST_CASE("world animals: a name says what the animal is, and no kind of animal 
     CHECK(plain > elemental);
     CHECK(horned > 0);
     CHECK(fleeced > 0);
+    CHECK(fanged > 0);
+    CHECK(scaled > 0);
+    CHECK(clawed > 0);
+    CHECK(coiled > 0);
+    CHECK(wingedReptiles > 0);
 
     // The same goes for whatever else is rolled: strays at any dial, and fully random creatures.
     int strayHybrids = 0, chaosHybrids = 0;
@@ -2583,4 +2938,382 @@ TEST_CASE("world animals: a name says what the animal is, and no kind of animal 
     }
     CHECK(strayHybrids > 100);
     CHECK(chaosHybrids > 1000);
+}
+
+// --- reptiles, and dragons far out ------------------------------------------------------------------
+
+namespace {
+
+bool hasPart(const Genome& g, CreaturePartKind part) {
+    return g[partStyleGene(part)] != 0;
+}
+bool fangedGenome(const Genome& g) {
+    return g[Gene::Tusks] == static_cast<std::uint8_t>(TuskStyle::Fangs);
+}
+bool hornedAndTusked(const Genome& g) {
+    return hasPart(g, CreaturePartKind::Horns) && hasPart(g, CreaturePartKind::Tusks);
+}
+
+}  // namespace
+
+TEST_CASE("world animals: a family's range, what it keeps, and the families a band always has") {
+    // Two families that live anywhere, a winged, horned and fanged one of the far country, a
+    // farm animal and one without a kind.
+    const std::string body = "  spine 0.2x0.2 0.3 0.2x0.2 0.3 0.16x0.16\n  legs at=0 length=0.15,0.15\n  legs at=1 length=0.15,0.15\n";
+    const auto parsed = [&](const std::string& more, const std::string& bands, std::vector<std::string>& errors) {
+        CreatureDb db;
+        CreatureDb::parse("creature a\n" + body + "creature b\n" + body + "  feature ears round\ncreature far\n" + body +
+                              "  wings at=1 length=0.2,0.3\n  feature wings bat\n  feature horns nubs\n  feature tusks fangs\n" + more +
+                              "creature tame\n" + body + "  settlements near 60\ncreature loner\n" + body +
+                              "world\n  kind reptile a far tame\n  kind mammal b\n  band 0 0.4 2\n  band 1000 1.6 4\n" + bands,
+                          db, errors);
+        return db;
+    };
+    const auto errorsOf = [&](const std::string& more, const std::string& bands = "") {
+        std::vector<std::string> errors;
+        parsed(more, bands, errors);
+        return errors.size();
+    };
+    std::vector<std::string> errors;
+    const CreatureDb db = parsed("  range 2000\n  keeps 0.75 tusks horns\n", "  band 2000 1.9 6 far\n", errors);
+    for (const std::string& e : errors) MESSAGE(e);
+    REQUIRE(errors.empty());
+    const int a = db.indexOf("a"), far = db.indexOf("far");
+    REQUIRE(a >= 0);
+    REQUIRE(far >= 0);
+    const CreatureDef& dragon = db.species()[static_cast<std::size_t>(far)];
+    CHECK(dragon.rangeFrom == 2000.0f);
+    CHECK(dragon.rangeTo == 0.0f);
+    CHECK_FALSE(dragon.inRange(1999.0f));
+    CHECK(dragon.inRange(2000.0f));
+    CHECK(dragon.inRange(1e6f));
+    CHECK(dragon.keeps == doctest::Approx(0.75f));
+    CHECK(dragon.keptParts == ((1u << static_cast<unsigned>(CreaturePartKind::Tusks)) | (1u << static_cast<unsigned>(CreaturePartKind::Horns))));
+    CHECK(db.find("a")->inRange(0.0f));
+    CHECK(db.find("a")->keeps == 0.0f);
+    CHECK(db.find("a")->keptParts == 0);
+    const WorldRules& rules = db.world();
+    REQUIRE(rules.bands.size() == 3);
+    CHECK(rules.bands[0].always.empty());
+    CHECK(rules.bands[1].always.empty());
+    REQUIRE(rules.bands[2].always.size() == 1);
+    CHECK(rules.bands[2].always[0] == far);
+    // A range with an end.
+    {
+        std::vector<std::string> none;
+        const CreatureDb ended = parsed("  range 100 500\n", "", none);
+        CHECK(none.empty());
+        const CreatureDef& def = *ended.find("far");
+        CHECK_FALSE(def.inRange(99.0f));
+        CHECK(def.inRange(100.0f));
+        CHECK(def.inRange(499.0f));
+        CHECK_FALSE(def.inRange(500.0f));
+        // No band starts within it: nothing is based on it or leans toward it.
+        for (const WorldAnimal& w : makeWorldAnimals(9, ended).animals) {
+            CHECK(w.family != far);
+            CHECK(w.other != far);
+        }
+    }
+
+    // The rosters of many worlds.
+    const Genome typical = baseGenome(dragon);
+    REQUIRE(wingedGenome(typical));
+    int wingedMammals = 0, grewWings = 0, dragons = 0;
+    for (std::uint32_t seed = 1; seed <= 150; ++seed) {
+        const WorldAnimals world = makeWorldAnimals(seed, db);
+        REQUIRE(world.animals.size() == 12);
+        int first = -1;
+        for (const WorldAnimal& w : world.animals) {
+            CAPTURE(seed);
+            CAPTURE(w.name);
+            const float from = rules.bands[static_cast<std::size_t>(w.band)].from;
+            const bool winged = wingedGenome(w.genome);
+            if (from < dragon.rangeFrom) {
+                // The far family isn't there to be based on or leaned toward.
+                CHECK(w.family != far);
+                CHECK(w.other != far);
+                CHECK(w.third != far);
+                CHECK(w.from == 0.0f);
+                if (w.kind == AnimalKind::Reptile) {
+                    // Its kind's wings begin where its winged family lives: none here, however
+                    // strange the band, nor horns and fangs together.
+                    CHECK_FALSE(winged);
+                    CHECK_FALSE(hasLimb(w.genome, LimbKind::Wing));
+                    CHECK_FALSE(hornedAndTusked(w.genome));
+                } else if (winged) {
+                    ++wingedMammals;  // (another kind's strange ones grow them as ever)
+                }
+                continue;
+            }
+            if (first < 0) first = w.family;
+            if (w.family == far) {
+                // It keeps its wings (they are its bones), and its horns and fangs: no other
+                // family's style, and about its own size (they vary a little with its build).
+                ++dragons;
+                CHECK(winged);
+                for (const CreaturePartKind kept : {CreaturePartKind::Tusks, CreaturePartKind::Horns}) {
+                    CHECK(w.genome[partStyleGene(kept)] == typical[partStyleGene(kept)]);
+                    CHECK(std::abs(static_cast<int>(w.genome[partSizeGene(kept)]) - static_cast<int>(typical[partSizeGene(kept)])) <= 10);
+                }
+                CHECK(w.from == dragon.rangeFrom);
+            } else if (winged && w.kind == AnimalKind::Reptile) {
+                // One that grew wings lives where its kind's wings do.
+                ++grewWings;
+                CHECK(w.from == dragon.rangeFrom);
+            }
+        }
+        // The band's first animal is of the family it names.
+        CHECK(first == far);
+    }
+    CHECK(dragons >= 150);
+    CHECK(wingedMammals > 0);
+    CHECK(grewWings > 0);
+
+    // Where a group lives decides, though bands run into each other: an animal is never met
+    // nearer the spawn than it lives.
+    const WorldAnimals world = makeWorldAnimals(3, db);
+    int metFar = 0, metNear = 0;
+    for (const float distance : {900.0f, 1750.0f, 1900.0f, 1999.0f, 2000.0f, 2100.0f, 2600.0f}) {
+        for (std::uint32_t h = 0; h < 400; ++h) {
+            for (const int family : {a, far}) {
+                const int met = worldAnimalAt(world, db, family, world.spawn + Vec2{distance, 0.0f}, engine::hash32(h * 2U + 1U));
+                if (met < 0) continue;
+                const WorldAnimal& w = world.animals[static_cast<std::size_t>(met)];
+                CAPTURE(distance);
+                CAPTURE(w.name);
+                CHECK(w.family == family);
+                CHECK(w.from <= distance);
+                if (distance < dragon.rangeFrom) {
+                    CHECK_FALSE(wingedGenome(w.genome));
+                    ++metNear;
+                } else if (family == far) {
+                    ++metFar;
+                }
+            }
+        }
+    }
+    CHECK(metNear > 0);
+    CHECK(metFar > 0);
+
+    // Bad lines.
+    CHECK(errorsOf("  range\n") == 1);
+    CHECK(errorsOf("  range far\n") == 1);
+    CHECK(errorsOf("  range -5\n") == 1);
+    CHECK(errorsOf("  range 500 100\n") == 1);  // the end before the start
+    CHECK(errorsOf("  range 100 x\n") == 1);
+    CHECK(errorsOf("  range 100 200 300\n") == 1);
+    CHECK(errorsOf("  range 100 200\n") == 0);
+    CHECK(errorsOf("  keeps\n") == 1);
+    CHECK(errorsOf("  keeps 1.5\n") == 1);
+    CHECK(errorsOf("  keeps 0.5 toes\n") == 1);
+    CHECK(errorsOf("  keeps 0.5 wings tusks\n") == 0);
+    CHECK(errorsOf("", "  band 2000 1 2 a\n") == 0);
+    CHECK(errorsOf("", "  band 2000 1 2 nobody\n") == 1);
+    CHECK(errorsOf("", "  band 2000 1 2 loner\n") == 1);                // no kind: nothing is based on it
+    CHECK(errorsOf("", "  band 2000 1 2 tame\n") == 1);                 // a farm animal stays itself
+    CHECK(errorsOf("  range 2000\n", "  band 500 1 2 far\n") == 1);     // it doesn't live that near
+    CHECK(errorsOf("", "  band 2000 1 1 a far\n") == 1);                // more families than animals
+}
+
+TEST_CASE("world animals: reptiles live from the spawn on, and what reads as a dragon only far out") {
+    const CreatureDb& db = gameDb();
+    const WorldRules& rules = db.world();
+    const int drake = db.indexOf("drake"), lizard = db.indexOf("lizard"), snake = db.indexOf("snake");
+    REQUIRE(drake >= 0);
+    REQUIRE(lizard >= 0);
+    REQUIRE(snake >= 0);
+    const CreatureDef& dragon = db.species()[static_cast<std::size_t>(drake)];
+    const float range = dragon.rangeFrom;
+    REQUIRE(range >= 1000.0f);
+
+    // The data. Three reptiles in scales with nostrils. Lizards and snakes live anywhere, have no
+    // wings (not even as a rare find) and never horns and tusks together; the drake lives far
+    // out, with bat wings, horns and fangs, and no blushing cheeks.
+    for (const int f : {drake, lizard, snake}) {
+        const CreatureDef& def = db.species()[static_cast<std::size_t>(f)];
+        CAPTURE(def.id);
+        CHECK(def.animal == AnimalKind::Reptile);
+        CHECK(def.coat == Coat::Scales);
+        const Genome typical = baseGenome(def);
+        CHECK(typical[Gene::Nose] == static_cast<std::uint8_t>(NoseStyle::Nostrils));
+        CHECK(typical[Gene::Coat] == static_cast<std::uint8_t>(Coat::Scales));
+        if (f == drake) continue;
+        CHECK(def.rangeFrom == 0.0f);
+        CHECK_FALSE(def.fierce());
+        CHECK_FALSE(hasLimb(typical, LimbKind::Wing));
+        bool horns = false, tusks = false;
+        for (const FamilyPart& p : def.parts) {
+            CHECK(p.kind != CreaturePartKind::Wings);
+            horns = horns || p.kind == CreaturePartKind::Horns;
+            tusks = tusks || p.kind == CreaturePartKind::Tusks;
+        }
+        CHECK_FALSE((horns && tusks));
+    }
+    const Genome typical = baseGenome(dragon);
+    CHECK(wingedGenome(typical));
+    CHECK(typical[Gene::Wings] == static_cast<std::uint8_t>(WingStyle::Bat));
+    CHECK(fangedGenome(typical));
+    CHECK(hasPart(typical, CreaturePartKind::Horns));
+    CHECK(dragon.fierce());
+    CHECK(typical[Gene::Blush] == 0);
+    // A band starts where the drake's range does, and every band from there on names it.
+    REQUIRE(worldBandAt(rules, range) >= 1);
+    CHECK(rules.bands[static_cast<std::size_t>(worldBandAt(rules, range))].from == range);
+    for (const WorldBand& band : rules.bands) {
+        const bool named = std::find(band.always.begin(), band.always.end(), drake) != band.always.end();
+        CHECK(named == (band.from >= range));
+    }
+
+    // Over many worlds.
+    const int worlds = 200;
+    int atTheSpawn = 0, grewWings = 0, othersWinged = 0;
+    for (std::uint32_t seed = 1; seed <= static_cast<std::uint32_t>(worlds); ++seed) {
+        const WorldAnimals world = makeWorldAnimals(seed, db);
+        std::set<int> nearFamilies;
+        std::vector<int> dragonsIn(rules.bands.size(), 0);
+        bool first = false;
+        for (const WorldAnimal& a : world.animals) {
+            CAPTURE(seed);
+            CAPTURE(a.name);
+            const float from = rules.bands[static_cast<std::size_t>(a.band)].from;
+            const bool winged = wingedGenome(a.genome);
+            if (a.kind != AnimalKind::Reptile) {
+                if (winged) ++othersWinged;  // (other kinds' far animals grow wings as ever)
+                continue;
+            }
+            if (from < range) {
+                // Nearer than the drake lives: a lizard's or a snake's animal, without wings and
+                // without the drake's horns-and-fangs look, living from the spawn on.
+                CHECK(a.family != drake);
+                CHECK(a.other != drake);
+                CHECK(a.third != drake);
+                CHECK_FALSE(winged);
+                CHECK_FALSE(hasLimb(a.genome, LimbKind::Wing));
+                CHECK_FALSE(hornedAndTusked(a.genome));
+                CHECK(a.from == 0.0f);
+                nearFamilies.insert(a.family);
+                first = first || a.band == 0;
+                continue;
+            }
+            if (winged) CHECK(a.from >= range);
+            if (a.family == drake) {
+                // The world's own dragon: winged and fanged, whatever it leans toward.
+                CHECK(winged);
+                CHECK(fangedGenome(a.genome));
+                CHECK(a.from == range);
+            } else if (winged) {
+                ++grewWings;
+            }
+            if (winged && fangedGenome(a.genome)) ++dragonsIn[static_cast<std::size_t>(a.band)];
+        }
+        // Every roster has a lizard's and a snake's animal before the drake's range...
+        CHECK(nearFamilies.count(lizard) == 1);
+        CHECK(nearFamilies.count(snake) == 1);
+        // ...and from that range on, every band has at least one winged, fanged reptile.
+        for (std::size_t b = 0; b < rules.bands.size(); ++b) {
+            CAPTURE(seed);
+            CAPTURE(rules.bands[b].from);
+            if (rules.bands[b].from >= range) CHECK(dragonsIn[b] >= 1);
+        }
+        if (first) ++atTheSpawn;
+    }
+    MESSAGE("of " << worlds << " worlds, " << atTheSpawn << " have a reptile of their own in the nearest band; far out " << grewWings
+                  << " lizards' and snakes' animals grew wings, and " << othersWinged << " other animals");
+    // A reptile of the world's own may live right at the spawn: in many worlds one does.
+    CHECK(atTheSpawn * 3 > worlds);
+    CHECK(atTheSpawn < worlds);
+    CHECK(othersWinged > 0);
+
+    // In the world itself: no group of drakes nearer the spawn than their range, no winged
+    // reptile there at all, and the nearest drakes are winged and fanged.
+    int nearReptiles = 0;
+    for (const std::uint32_t seed : {1337u, 42u}) {
+        const Vec2 spawn = worldSpawn(seed);
+        const auto check = [&](int cx, int cz) {
+            for (const SpawnGroup& g : spawnGroupsInCell(seed, cx, cz, db)) {
+                const CreatureDef& def = db.species()[static_cast<std::size_t>(g.species)];
+                if (def.animal != AnimalKind::Reptile) continue;
+                const float distance = engine::length(g.home - spawn);
+                CAPTURE(seed);
+                CAPTURE(def.id);
+                CAPTURE(distance);
+                if (g.species == drake) CHECK(distance >= range);
+                if (distance < range) ++nearReptiles;
+                for (const SpawnMember& m : g.members) {
+                    if (distance < range) {
+                        CHECK_FALSE(wingedGenome(m.genome));
+                    } else if (g.species == drake && g.animal < 0) {
+                        CHECK(wingedGenome(m.genome));
+                        CHECK(fangedGenome(m.genome));
+                    }
+                }
+            }
+        };
+        // Around the spawn, and four strips out across where the drake's range begins.
+        const int sx = spawnCellOf(spawn.x), sz = spawnCellOf(spawn.y);
+        for (int j = -4; j <= 4; ++j) {
+            for (int i = -4; i <= 4; ++i) check(sx + i, sz + j);
+        }
+        const int lo = static_cast<int>((range - 500.0f) / kSpawnCell), hi = static_cast<int>((range + 500.0f) / kSpawnCell);
+        for (int step = lo; step <= hi; ++step) {
+            check(sx + step, sz), check(sx - step, sz), check(sx, sz + step), check(sx, sz - step);
+        }
+        // The nearest drakes (what --spawn-near-creature drake finds).
+        const std::optional<SpawnGroup> found = nearestSpawnGroup(seed, spawn, db, drake, 8000.0f);
+        REQUIRE(found);
+        CHECK(found->species == drake);
+        CHECK(engine::length(found->home - spawn) >= range);
+        for (const SpawnMember& m : found->members) {
+            CHECK(wingedGenome(m.genome));
+            CHECK(fangedGenome(m.genome));
+        }
+    }
+    CHECK(nearReptiles > 0);  // (lizards and snakes do live near the spawn)
+}
+
+// Run with: RPGLITE_GENOME=<word> rpglite_tests -tc="genome: body lines" --no-skip
+// Prints a genome's body as a family's lines for data/creatures.txt (meters at size 1), so a
+// creature found in the Creatures view, or one made by hand from genes, can become a family.
+TEST_CASE("genome: body lines" * doctest::skip()) {
+    const CreatureDb& db = gameDb();
+    const char* word = std::getenv("RPGLITE_GENOME");
+    REQUIRE_MESSAGE(word, "set RPGLITE_GENOME to a genome word");
+    std::string error;
+    const std::optional<Genome> genome = db.parseGenome(word, &error);
+    REQUIRE_MESSAGE(genome, error);
+    const SkeletonPlan p = skeletonOf(*genome);
+    const auto n = [](float v) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.3g", static_cast<double>(v));
+        return std::string(text);
+    };
+    std::string line = "  spine " + n(p.rumpWidth) + "x" + n(p.rumpHeight);
+    for (int i = 0; i < p.spine; ++i) {
+        const SpineBonePlan& b = p.bones[static_cast<std::size_t>(i)];
+        line += " " + n(b.length) + "/" + n(b.bend) + " " + n(b.width) + "x" + n(b.height);
+    }
+    std::printf("%s\n", line.c_str());
+    std::printf("  head bend=%s muzzle=%s section=%sx%s nose=%s set=%s\n", n(p.headBend).c_str(), n(p.muzzle).c_str(),
+                n(p.muzzleWidth).c_str(), n(p.muzzleHeight).c_str(), n(p.nose).c_str(), n(p.muzzleSet).c_str());
+    if (p.tail > 0) {
+        line = "  tail " + std::to_string(p.tail) + " length=" + n(p.tailLength) + " raise=" + n(p.tailRaise) + " curl=" + n(p.tailCurl) +
+               " flat=" + n(p.tailFlat) + " thick=";
+        for (int i = 0; i <= p.tail; ++i) line += (i ? "," : "") + n(p.tailThick[static_cast<std::size_t>(i)]);
+        std::printf("%s\n", line.c_str());
+    }
+    for (int k = 0; k < p.limbs; ++k) {
+        const LimbPlan& l = p.limb[static_cast<std::size_t>(k)];
+        line = std::string(l.kind == LimbKind::Leg ? "  legs" : l.kind == LimbKind::Arm ? "  arms" : "  wings") + " at=" + std::to_string(l.at) + " length=";
+        for (int s = 0; s < l.segments; ++s) line += (s ? "," : "") + n(l.length[static_cast<std::size_t>(s)]);
+        line += " thick=";
+        for (int s = 0; s <= l.segments; ++s) line += (s ? "," : "") + n(l.thick[static_cast<std::size_t>(s)]);
+        if (l.segments > 1) {
+            line += " bend=";
+            for (int s = 0; s + 1 < l.segments; ++s) line += (s ? "," : "") + n(l.bend[static_cast<std::size_t>(s)]);
+        }
+        line += " side=" + n(l.side) + " set=" + n(l.set) + " rake=" + n(l.rake) + " foot=" + n(l.foot);
+        std::printf("%s\n", line.c_str());
+    }
+    const CreatureForm form = formOf(*genome);
+    std::printf("  (size %s; the genome's own: its parts, colors and coat aren't printed)\n", n(form.size).c_str());
 }

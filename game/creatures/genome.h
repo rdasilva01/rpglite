@@ -20,8 +20,10 @@ namespace rpg {
 // lines), so a style keeps its number for good. New ones go last.
 
 // The texture of the coat on the body, head, legs, ears, tail and wings (the materials
-// fur_<color> and feathers_<color>; wool always uses wool_<color>).
-enum class Coat : std::uint8_t { Plain, Fur, Feathers };
+// fur_<color>, feathers_<color> and scales_<color>; wool always uses wool_<color>). A scaled
+// creature's belly is plain: smooth skin in its belly color.
+enum class Coat : std::uint8_t { Plain, Fur, Feathers, Scales };
+inline constexpr int kCoats = 4;
 
 // Parts: a style (0 = the creature has none) and a size each, on whatever skeleton the
 // creature has (see creature_builder.h). The tail isn't one: it is bones (skeleton.h). Wings
@@ -36,7 +38,7 @@ enum class WoolStyle : std::uint8_t { None, Puffs };
 enum class SpotStyle : std::uint8_t { None, Patches, Dots, Stripes };
 enum class BeardStyle : std::uint8_t { None, Tuft };
 // The nose has no "none": every face has one.
-enum class NoseStyle : std::uint8_t { Button, Pig, Beak, Bill };
+enum class NoseStyle : std::uint8_t { Button, Pig, Beak, Bill, Nostrils };
 
 enum class CreaturePartKind : std::uint8_t { Ears, Horns, Tusks, Wings, Mane, Crest, Wool, Spots, Beard, Nose, Count };
 inline constexpr std::size_t kCreaturePartKinds = static_cast<std::size_t>(CreaturePartKind::Count);
@@ -262,6 +264,8 @@ void setSkeleton(Genome& genome, const SkeletonPlan& plan);
 bool slotPresent(const Genome& genome, ElementSlot slot);
 // Whether one of its limb pairs is of a kind.
 bool hasLimb(const Genome& genome, LimbKind kind);
+// Whether it shows wings: the part, on a pair of wing limbs.
+bool wingedGenome(const Genome& genome);
 
 // The genome a model is built from: the genes that don't change the mesh (size, stats,
 // temper, and the dormant genes of bones and limbs it doesn't have) at their neutral level,

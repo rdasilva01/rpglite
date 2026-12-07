@@ -197,7 +197,8 @@ TEST_CASE("creatures: the data file parses, names real materials and loot, and e
     std::vector<std::string> errors;
     CHECK(CreatureDb::parse(*text, db, errors));
     for (const std::string& e : errors) MESSAGE(e);
-    CHECK(db.size() >= 10);
+    CHECK(db.size() >= 15);
+    for (const char* id : {"lizard", "snake", "drake"}) CHECK_MESSAGE(db.find(id) != nullptr, "no ", id);
     std::set<CreatureKind> kinds;
     std::set<Manner> manners;
     std::set<int> legPairs;
@@ -210,7 +211,7 @@ TEST_CASE("creatures: the data file parses, names real materials and loot, and e
         CHECK(db.indexOfKey(def.key()) == db.indexOf(def.id));
     }
     CHECK(kinds.size() == 2);
-    CHECK(manners.size() >= 4);   // walkers, hoppers, waddlers and bouncers: each by its body
+    CHECK(manners.size() >= 6);   // walkers, hoppers, waddlers, bouncers, a scuttler and one that winds: each by its body
     CHECK(legPairs.size() == 3);  // none (the slime), two legs and four
     CHECK(keys.size() == db.size());  // no two families share a key
 
@@ -227,7 +228,7 @@ TEST_CASE("creatures: the data file parses, names real materials and loot, and e
     };
     for (const std::string& name : db.materials()) CHECK_MESSAGE(hasMaterial(name), "missing material ", name);
     for (int c = 0; c < static_cast<int>(Pal::Count); ++c) {
-        for (const char* coat : {"fur", "feathers", "wool"}) {
+        for (const char* coat : {"fur", "feathers", "scales", "wool"}) {
             const std::string name = coatMaterial(coat, static_cast<Pal>(c));
             CHECK_MESSAGE(hasMaterial(name), "missing material ", name);
         }
@@ -635,6 +636,114 @@ TEST_CASE("creatures: neutral ones fight back when hit, and give up past their l
     }
 }
 
+TEST_CASE("creatures: a snake keeps to itself, bites back when struck and bends through its turns") {
+    const CreatureDb& db = gameDb();
+    const int snake = db.indexOf("snake");
+    REQUIRE(snake >= 0);
+    Creatures cs;
+    cs.spawnGroup(groupAt(snake, {0.0f, 0.0f}, 1, 0x9000), db, kFlat);
+    REQUIRE(cs.size() == 1);
+    const Creature* c = cs.all().front().get();
+    // A long thin body: it winds, blocks nobody, and what a blade or an arrow must find is
+    // low and narrow (its health bar sits just over it).
+    CHECK(c->move.manner == Manner::Slither);
+    CHECK_FALSE(c->solid);
+    CHECK(c->radius > 0.1f);
+    CHECK(c->radius < 0.3f);
+    CHECK(c->height < 0.3f);
+    CHECK(c->length > 2.0f * c->radius);
+    std::vector<Collider> colliders;
+    cs.collidersNear(0.0f, 0.0f, 3.0f, colliders);
+    CHECK(colliders.empty());
+    std::vector<CreatureTarget> targets;
+    cs.alongSegment({-2.0f, 2.1f, 0.0f}, {2.0f, 2.1f, 0.0f}, 0.05f, targets);  // a thrust at ankle height
+    CHECK(targets.size() == 1);
+    targets.clear();
+    cs.alongSegment({-2.0f, 2.7f, 0.0f}, {2.0f, 2.7f, 0.0f}, 0.05f, targets);  // ...and one at the waist passes over it
+    CHECK(targets.empty());
+
+    // Left alone it ignores the player beside it.
+    const CreatureWorld world = flatWorld();
+    CreatureEvents events;
+    Vec2 p{1.5f, 0.0f};
+    for (int i = 0; i < 60 * 3; ++i) cs.tick(kDt, playerAt(p), world, events);
+    CHECK(events.attacks.empty());
+    CHECK_FALSE(c->hostile);
+    // Struck, it turns on the player, rears and darts; chasing one who circles it, it bends.
+    CreatureHit blow;
+    blow.damage = 1.0f;
+    blow.source = {p.x, 2.0f, p.y};
+    cs.hit(c->id, blow, &events);
+    CHECK(c->hostile);
+    float bent = 0.0f, reared = 0.0f, darted = 0.0f;
+    for (int i = 0; i < 60 * 8; ++i) {
+        const float a = 0.02f * static_cast<float>(i);
+        p = xz(c->body.position) + Vec2{std::cos(a), std::sin(a)} * 2.2f;
+        cs.tick(kDt, playerAt(p), world, events);
+        bent = std::max(bent, std::fabs(c->motion.bend));
+        reared = std::max(reared, c->motion.windup);
+        darted = std::max(darted, c->motion.strike);
+        CHECK(std::fabs(c->motion.bend) <= 1.0f);
+    }
+    CHECK(bent > 0.05f);
+    // Standing still within its reach, the player is bitten.
+    for (int i = 0; i < 60 * 6 && events.attacks.empty(); ++i) {
+        cs.tick(kDt, playerAt(p), world, events);
+        reared = std::max(reared, c->motion.windup);
+        darted = std::max(darted, c->motion.strike);
+    }
+    REQUIRE_FALSE(events.attacks.empty());
+    CHECK(events.attacks.front().damage > 0.0f);
+    for (int i = 0; i < 20; ++i) {  // (the bite lands mid-dart)
+        cs.tick(kDt, playerAt(p), world, events);
+        darted = std::max(darted, c->motion.strike);
+    }
+    CHECK(reared > 0.9f);
+    CHECK(darted > 0.9f);
+    // Killed, it lies where it was.
+    blow.damage = 999.0f;
+    CHECK(cs.hit(c->id, blow, &events).killed);
+    for (int i = 0; i < 90; ++i) cs.tick(kDt, playerAt(p), world, events);
+    CHECK(c->motion.dead > 0.9f);
+}
+
+TEST_CASE("creatures: a drake leaves the player alone and answers a blow") {
+    const CreatureDb& db = gameDb();
+    const int drake = db.indexOf("drake");
+    REQUIRE(drake >= 0);
+    const CreatureDef& def = db.species()[static_cast<std::size_t>(drake)];
+    CHECK(def.temper == Temper::Neutral);
+    CHECK(def.groupMax <= 2);
+    Creatures cs;
+    cs.spawnGroup(groupAt(drake, {0.0f, 0.0f}, 1, 0xA000), db, kFlat);
+    REQUIRE(cs.size() == 1);
+    const Creature* c = cs.all().front().get();
+    // Wolf- to cow-sized, solid, with a big animal's health and a hard bite.
+    CHECK(c->solid);
+    CHECK(c->maxHealth == doctest::Approx(150.0f).epsilon(0.2));
+    CHECK(c->stats.damage == doctest::Approx(14.0f).epsilon(0.2));
+    const CreatureShape wolf = creatureShape(*db.find("wolf")), cow = creatureShape(*db.find("cow")), own = creatureShape(def);
+    CHECK(own.length > 0.9f * wolf.length);
+    CHECK(own.length < 1.3f * cow.length);
+    CHECK(own.height > wolf.height);
+    // Its wings: spread, a span well over its body's length (the built model knows it).
+    CHECK(buildCreature(baseGenome(def), db, {}, 600.0f).shape.wingSpan * 2.0f > 1.5f * own.length);
+    const CreatureWorld world = flatWorld();
+    CreatureEvents events;
+    const Vec2 p{3.0f, 0.0f};
+    for (int i = 0; i < 60 * 4; ++i) cs.tick(kDt, playerAt(p), world, events);
+    CHECK(events.attacks.empty());
+    CHECK_FALSE(c->hostile);
+    CreatureHit blow;
+    blow.damage = 1.0f;
+    blow.source = {p.x, 2.0f, p.y};
+    cs.hit(c->id, blow, &events);
+    CHECK(c->hostile);
+    for (int i = 0; i < 60 * 8 && events.attacks.empty(); ++i) cs.tick(kDt, playerAt(p), world, events);
+    REQUIRE_FALSE(events.attacks.empty());
+    CHECK(events.attacks.front().damage > 10.0f);
+}
+
 TEST_CASE("creatures: arc, segment and near queries") {
     Creatures cs;
     SpawnGroup g = groupAt(0, {0.0f, 0.0f}, 3, 0x6000);
@@ -714,6 +823,81 @@ TEST_CASE("creatures: poses keep feet on the ground, and the dead lie on it") {
         CHECK(low < 0.1f * b.shape.height + 0.02f);
         for (const engine::Vec3& r : pose.rotation) CHECK(std::isfinite(r.x + r.y + r.z));
       }
+    }
+}
+
+TEST_CASE("creatures: a low body keeps its ink line, and a winding one's shadow lies under it") {
+    const CreatureDb& db = gameDb();
+    std::string list;
+    for (const CreatureDef& def : db.species()) {
+        INFO(def.id);
+        const CreatureShape shape = creatureShape(baseGenome(def));
+        const float back = creatureInkBack(shape, 1.0f);
+        list += " " + def.id + " " + std::to_string(static_cast<int>(std::lround(back * 1000.0f)));
+        CHECK(back > 0.002f);
+        CHECK(back <= kCreatureInkBack);
+        // It follows the individual's size, up to the most it is.
+        CHECK(creatureInkBack(shape, 0.5f) <= back);
+        CHECK(creatureInkBack(shape, 4.0f) >= back);
+        if (back < kCreatureInkBack - 1e-5f) CHECK(creatureInkBack(shape, 0.5f) == doctest::Approx(0.5f * back));
+        // Never further back than its belly is off the ground plus its thinnest section: the
+        // line of a body lying on the ground stays above it.
+        float thin = 1e9f;
+        for (int i = 0; i <= shape.spineBones; ++i) thin = std::min(thin, shape.girth[static_cast<std::size_t>(i)]);
+        CHECK(back <= shape.clearance + thin + 1e-5f);
+    }
+    MESSAGE("ink pushed back, mm:" << list);
+    const auto inkOf = [&](const char* id) {
+        const CreatureDef* def = db.find(id);
+        REQUIRE(def);
+        return creatureInkBack(creatureShape(baseGenome(*def)), 1.0f);
+    };
+    CHECK(inkOf("snake") < 0.02f);  // (it lies on the ground; a lizard stands clear of it on its legs)
+    CHECK(inkOf("lizard") > inkOf("snake"));
+    for (const char* id : {"cow", "wolf", "deer", "drake", "sheep"}) CHECK(inkOf(id) == doctest::Approx(kCreatureInkBack));
+
+    // Shadows: every family's lie under its body, as wide as it; a snake winding along has
+    // more than one, end to end, none much wider than the snake.
+    for (const CreatureDef& def : db.species()) {
+        INFO(def.id);
+        const CreatureBuild b = buildCreature(meshGenome(baseGenome(def)), db, {}, 1300.0f);
+        const CreatureShadow whole = creatureShadow(b.shape);
+        CHECK(whole.halfWidth > 0.0f);
+        CHECK(whole.halfLength >= whole.halfWidth * 0.5f);
+        for (const float amount : {0.0f, 1.0f}) {
+            CreatureMotion m;
+            m.walkAmount = amount, m.walkPhase = 1.3f, m.time = 2.0f;
+            std::array<CreatureShadow, kMaxCreatureShadows> pieces;
+            const int count = creatureShadows(b.shape, b.rig, m, pieces);
+            REQUIRE(count >= 1);
+            REQUIRE(count <= kMaxCreatureShadows);
+            float length = 0.0f;
+            for (int i = 0; i < count; ++i) {
+                const CreatureShadow& s = pieces[static_cast<std::size_t>(i)];
+                CHECK(std::isfinite(s.halfWidth + s.halfLength + s.center + s.aside + s.turn));
+                CHECK(s.halfWidth > 0.0f);
+                CHECK(s.halfLength > 0.0f);
+                CHECK(s.halfWidth <= whole.halfWidth * 1.6f + 0.02f);
+                length += 2.0f * s.halfLength;
+            }
+            // In all they are about as long as the body, however it is cut.
+            CHECK(length > 0.6f * 2.0f * whole.halfLength);
+            CHECK(length < 1.8f * 2.0f * whole.halfLength);
+            if (b.shape.legPairs > 0 || b.shape.move.slither <= 0.5f) CHECK(count == 1);
+        }
+    }
+    {
+        const CreatureDef* snake = db.find("snake");
+        REQUIRE(snake);
+        const CreatureBuild b = buildCreature(meshGenome(baseGenome(*snake)), db, {}, 1300.0f);
+        int most = 0;
+        for (int k = 0; k < 16; ++k) {
+            CreatureMotion m;
+            m.walkAmount = 1.0f, m.walkPhase = engine::kTwoPi * static_cast<float>(k) / 16.0f;
+            std::array<CreatureShadow, kMaxCreatureShadows> pieces;
+            most = std::max(most, creatureShadows(b.shape, b.rig, m, pieces));
+        }
+        CHECK(most >= 2);
     }
 }
 
@@ -866,12 +1050,13 @@ creature walker
 }
 
 // The spawn digests: which groups, which ids, and where every member stands and faces.
-// Groups, members and ids are the game's before genomes (the build this step started
-// from): genomes changed what an individual is, not who spawns, so kill records in old
-// saves still name the same creatures. The places are the skeleton bodies': a group's home
-// is where it was, but its members stand apart by their family's body radius, which the
-// new bodies changed. If the families' habitats, weights, group sizes or typical bodies
-// change on purpose, these change too: print the new ones (the message below) and say so.
+// Genomes changed what an individual is, not who spawns: a group's attempt in its cell, its
+// home and its members' ids follow from the seed alone. Which family takes an attempt
+// follows from the families whose habitat fits there, by weight, so a new wild family
+// changes it: these are the digests with the reptiles (lizards and snakes share the land
+// from the spawn on; drakes live past their range, outside these cells). If the families'
+// habitats, weights, group sizes or typical bodies change on purpose, these change too:
+// print the new ones (the message below) and say so.
 TEST_CASE("creatures: who spawns where is unchanged by genomes") {
     // With the families alone (the data without its `world` block) every creature stands
     // where it always did. A world's own animals take some groups over: the same groups of
@@ -897,8 +1082,8 @@ TEST_CASE("creatures: who spawns where is unchanged by genomes") {
         int groups, members;
         std::uint32_t ids, places;
     };
-    for (const Golden& golden : {Golden{1337u, 174, 484, 0x16f3d257u, 0x291ffc0fu}, Golden{42u, 243, 709, 0xabcb1bd6u, 0xfba4b32bu},
-                                 Golden{7u, 209, 567, 0xe7869105u, 0x0c507a66u}}) {
+    for (const Golden& golden : {Golden{1337u, 174, 464, 0x80dbd089u, 0x66b085c7u}, Golden{42u, 243, 684, 0x412a7cb6u, 0x443abc9cu},
+                                 Golden{7u, 208, 525, 0x80f60e64u, 0x806f3aceu}}) {
       for (const CreatureDb* dbp : {&plain, &gameDb()}) {
         const CreatureDb& db = *dbp;
         std::uint32_t idDigest = 0x1234567u, placeDigest = 0x89abcdeu;

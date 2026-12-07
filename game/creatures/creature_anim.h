@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 #include "engine/anim/rig.h"
 #include "engine/math/mat4.h"
 #include "game/creatures/creature_builder.h"
@@ -26,7 +28,28 @@ struct CreatureMotion {
     float stride = 0.0f;         // meters the cycle covers now, at size 1 (strideAt; 0: what its run takes),
                                  // so planted feet move back exactly as fast as the body goes
     float pep = 1.0f;            // its Pep gene: calm .. bouncy
+    float bend = 0.0f;           // -1..1: how hard its path turns (+ = to its left), for a winding body,
+                                 // which lies along the path it came by: 1 a quarter turn over its length
 };
+
+// A winding body's line (a legless one that slithers): where each of its joints lies, from
+// the tail's tip (0) to the skull (count - 1), in model space at size 1; `rump` is the
+// spine's first joint. The line is a wave that stays where it is on the ground while the
+// body goes along it (one wave to a cycle, so `walkPhase` moves it back along the body
+// exactly as fast as the body goes forward), bent with the path (`bend`). Lying still it
+// rests in the same wave, held, its curves deeper (a lazy S); wary, and gathering to strike,
+// it draws them tighter; and striking it straightens out of them, its tail's tip staying
+// where it was, so the front of it shoots forward by all the slack the curves held.
+// animateCreature turns every bone along it; tests measure the track with it.
+inline constexpr int kMaxWindingJoints = kMaxSpineBones + kMaxTailBones + 2;
+inline constexpr float kWindWidth = 0.1f;  // the wave's half width going along, in waves
+inline constexpr float kWindRest = 0.16f;  // ...and lying still
+inline constexpr float kWindHead = 0.45f;  // how much of it the head swings by
+struct WindingLine {
+    int count = 0, rump = 0;
+    std::array<float, kMaxWindingJoints> x{}, z{};
+};
+WindingLine windingLine(const CreatureShape& shape, const engine::Rig& rig, const CreatureMotion& motion, float wind = 1.0f);
 
 CreatureMotion blendCreatureMotion(const CreatureMotion& from, const CreatureMotion& to, float t);
 
@@ -59,9 +82,25 @@ engine::Mat4 creatureWorld(engine::Vec3 position, float yaw, float scale);
 // its middle lies from the model's origin, along the model's z.
 struct CreatureShadow {
     float halfWidth = 0.0f, halfLength = 0.0f, center = 0.0f;
+    float aside = 0.0f;  // how far its middle lies to the side (the model's x), and
+    float turn = 0.0f;   // how far it is turned from the body's facing: a winding body's only
 };
 CreatureShadow creatureShadow(const CreatureShape& shape);
-// How far behind itself a creature's ink line is drawn (CharacterInstance::inkBack), meters.
+// The same as the creature is posed, into `out`; returns how many pieces it is in. A winding
+// body's lies under the line it lies in: one ellipse from its tail's tip to its head while
+// it is about straight, more of them end to end the more it winds, each under its own
+// stretch of the body (one ellipse under an S is a puddle the body lies along the edge of).
+inline constexpr int kMaxCreatureShadows = 4;
+int creatureShadows(const CreatureShape& shape, const engine::Rig& rig, const CreatureMotion& motion,
+                    std::array<CreatureShadow, kMaxCreatureShadows>& out);
+// How far behind itself a creature's ink line is drawn (CharacterInstance::inkBack), meters:
+// kCreatureInkBack, and less for a body that lies low (a snake, a lizard), at its size
+// `scale`. Seen from above, what is behind such a body's near edge is the ground it lies on,
+// and a line pushed further back than that would sink into it: the line stays within
+// kInkBackLow of how high that edge is (its belly's clearance and kInkBackEdge of its
+// thinnest section's half width: where a round body's outline is, looked down on steeply).
 inline constexpr float kCreatureInkBack = 0.04f;
+inline constexpr float kInkBackLow = 0.5f, kInkBackEdge = 0.4f;
+float creatureInkBack(const CreatureShape& shape, float scale);
 
 }  // namespace rpg

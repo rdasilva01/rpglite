@@ -28,7 +28,8 @@ namespace rpg {
 //   leg length    strides follow the legs (the characters' pendulum scaling, strideFor),
 //                 and the switch from walking to running comes earlier for short ones
 //                 (speed squared over leg length)
-//   splay         legs out at the sides of a long spine bend it left and right with each step
+//   splay         legs out at the sides of a long spine bend it left and right with each step:
+//                 a lizard's scuttle on two pairs
 //   weight        a thick body on short legs moves with clear weight shifts and little air
 //                 time; a light one is quick and bouncy
 
